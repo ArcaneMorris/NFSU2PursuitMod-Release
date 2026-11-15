@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 namespace {
 
@@ -46,13 +47,13 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.keyTestApply = I("Hotkeys", "TestMenuApply", c.keyTestApply);
     c.keyIncident = I("Hotkeys", "IncidentCapture", c.keyIncident);
     c.keySpeedbreaker = I("Hotkeys", "Speedbreaker", c.keySpeedbreaker);
+    c.keyAutopilot = I("Hotkeys", "Autopilot", c.keyAutopilot);
 
     c.maxHeat = I("Pursuit", "MaxHeat", c.maxHeat);
     if (c.maxHeat < 1) c.maxHeat = 1;
     if (c.maxHeat > 10) c.maxHeat = 10;
     c.blacklistRank = I("Pursuit", "BlacklistRank", c.blacklistRank);
     c.heatEscalationScale = F("Pursuit", "HeatEscalationScale", c.heatEscalationScale);
-    c.speedLimitKmh = F("Pursuit", "SpeedLimitKmh", c.speedLimitKmh);
     c.recruitRacers = B("Pursuit", "UseRacersAsCops", c.recruitRacers);
     if (Str("Pursuit", "CopModel", c.copModel, buf, sizeof(buf))) {
         char* e = buf + strlen(buf);
@@ -110,7 +111,6 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.minimap = B("HUD", "Minimap", c.minimap);
     c.minimapScale = F("HUD", "MinimapScale", c.minimapScale);
     c.autoTest = B("Test", "AutoTest", c.autoTest);
-    c.keyAutopilot = I("Test", "AutopilotKey", c.keyAutopilot);
     c.watchCops = B("Test", "WatchCops", c.watchCops);
     c.logModels = B("Test", "LogModels", c.logModels);
     c.serviceVehicles = B("Traffic", "ServiceVehicles", c.serviceVehicles);
@@ -119,41 +119,39 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.mwTraffic = B("Traffic", "MWTrafficManager", c.mwTraffic);
 }
 
+// The ini a player sees (B86, user 2026-11-15): options only. Developer and experimental switches (CopModel, CopPhysics,
+// CopRacerAI, UseRacersAsCops, CopModelOnly, CopDriver, CopPhysicsDriving, CopTorqueScale, CopHeadlightFarScale,
+// [HUD] Scale / RadarFlipX / MinimapTraffic and the whole [Test] section) are still read by LoadConfig when added by
+// hand, but are not written here.
 const char kDefaultIni[] =
     "; NFSU2 Pursuit Mod - Need for Speed Most Wanted's pursuit system in Underground 2 v1.2\n"
-    "; Key codes: https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes (decimal)\n"
+    "; Edit with the game closed. Key codes: https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes (decimal)\n"
+    "; Career progress (heat, bounty, unpaid fines) is kept in NFSU2PursuitStats.ini.\n"
     "\n[General]\n"
     "Enabled = 1\n"
-    "DebugLog = 1                 ; writes NFSU2Pursuit.log next to this file\n"
+    "DebugLog = 1                 ; writes NFSU2Pursuit.log next to this file (attach it to bug reports)\n"
     "RaceTypes = 0                ; 0 = career free roam (Bayview). The F7 overlay shows the current race type\n"
     "\n[Hotkeys]\n"
-    "ToggleMod = 120              ; F9\n"
+    "ToggleMod = 120              ; F9 - mod on / off\n"
+    "Speedbreaker = 71            ; G - Most Wanted's Speedbreaker (one of MW's two keys; Right Ctrl shifts down in drags)\n"
+    "Autopilot = 117              ; F6 - U2's autopilot drives your car\n"
+    "IncidentCapture = 122        ; F11 - screenshot + recent diagnostics\n"
     "StartPursuit = 119           ; F8 - forced start / next heat (debug menu session only)\n"
     "DebugOverlay = 118           ; F7 - debug menu (needs DebugMenu = 1)\n"
-    "TestMenuUp = 104             ; numpad 8, Num Lock on\n"
+    "TestMenuUp = 104             ; numpad 8, Num Lock on (debug menu)\n"
     "TestMenuDown = 98            ; numpad 2\n"
     "TestMenuLeft = 100           ; numpad 4\n"
     "TestMenuRight = 102          ; numpad 6\n"
     "TestMenuApply = 101          ; numpad 5\n"
-    "IncidentCapture = 122        ; F11 - screenshot + recent diagnostics\n"
-    "Speedbreaker = 71            ; G - Most Wanted's Speedbreaker (one of MW's two keys; Right Ctrl shifts down in drags)\n"
     "\n[Pursuit]\n"
     "; Heat levels, cop rosters, line of sight, bust and evade rules are Most Wanted's own,\n"
     "; extracted from MW's GLOBAL\\attributes.bin.\n"
     "MaxHeat = 5                  ; 5 = Most Wanted, 6 = Black Edition\n"
-    "BlacklistRank = 10           ; MW heat escalation bin: 15 = start of career (slow), 1 = endgame (fast)\n"
+    "BlacklistRank = 1            ; MW heat escalation bin: 15 = start of career (slow), 1 = endgame (fast)\n"
     "HeatEscalationScale = 1.0    ; multiplies MW's time per heat level\n"
-    "SpeedLimitKmh = 115          ; patrol units start a pursuit when they see you above this\n"
-    "UseRacersAsCops = 0\n"
-    "CopModel = COPMIDSIZE        ; the Most Wanted cop car, added as a car type of its own (CARS/COPMIDSIZE)\n"
-    "CopPhysics = GTO             ; racer whose handling the cop car uses (closest to MW's cop stats); empty = its own\n"
-    "CopRacerAI = 0               ; 1 = U2's racer AI drives units (experimental: they stall), 0 = the mod steers them\n"
-    "CopModelOnly = 1             ; 1 = only that model acts as police, 0 = any traffic car can be drafted\n"
     "LightBar = 1                 ; MW's flashing roof lights on the units of a pursuit\n"
     "CopEngine = 1                ; MW's cop engine sound (copied from Most Wanted's SOUND\\ENGINE)\n"
     "CopMass = 0                  ; cop car mass in kg (0 = MW's 2200; U2's racing cars average 1333)\n"
-    "CopTorqueScale = 1.0         ; x the cop engines' torque (1 = Most Wanted's; lower = weaker acceleration and pushing)\n"
-    "CopHeadlightFarScale = 0.02  ; cop headlight size cap at a distance (U2/MW: 0.05); lower = light bar stands out more\n"
     "MwCopRadar = 1               ; MW's radar detector at the top: pings when a unit is ahead within 300 m (MW HUD)\n"
     "Speedbreaker = 1             ; MW's Speedbreaker: the world slows to 1/4 while its charge lasts (recharges above 100 mph)\n"
     "MwPursuitCamera = 1          ; MW's camera swing and zoom onto a unit for 2 s when a pursuit starts\n"
@@ -162,11 +160,9 @@ const char kDefaultIni[] =
     "CopTopSpeedPerHeat = 18      ; extra km/h per heat level above 1 (capped at 225)\n"
     "LowHeatSightScale = 1.0      ; police line of sight at heat 1-2, as a share of Most Wanted's\n"
     "SightBlockedByBuildings = 1  ; buildings between the roads block the cops' view (MW line of sight)\n"
-    "CopDriver = 1                ; units are driven by the mod along Bayview's roads\n"
-    "CopPhysicsDriving = 1        ; units drive through U2's physics with MW's AI\n"
     "\n[Rewards]\n"
     "Fines = 1                    ; when busted you pay MW's fine for every infraction committed\n"
-    "BountyCashPercent = 0        ; MW bounty is rep only; e.g. 10 also pays 10% of it as cash on escape\n"
+    "BountyCashPercent = 10       ; MW bounty is rep only; e.g. 10 also pays 10% of it as cash on escape\n"
     "\n[Audio]\n"
     "Siren = 1\n"
     "SirenVolume = 55             ; 0-100\n"
@@ -183,27 +179,134 @@ const char kDefaultIni[] =
     "PoliceCars = 8               ; police cars in the world (MW's cap on pursuit units is 8)\n"
     "MWTrafficManager = 1         ; MW's traffic manager in free roam (density, spawn spots, cop car sharing); 0 = U2's respawner\n"
     "\n[HUD]\n"
-    "Scale = 1.0\n"
-    "RadarFlipX = 0               ; set to 1 if cops show on the wrong side of the radar\n"
-    "MinimapTraffic = 0           ; debug: civilian traffic as grey dots on the minimap (MW has none)\n"
     "MostWantedHUD = 1            ; Most Wanted's own heat meter and pursuit board (read from MW's files)\n"
     "Minimap = 1                  ; draw police on U2's own minimap (bottom left)\n"
     "MinimapScale = 0.0002366     ; map pixels per metre, per pixel of screen height\n"
     "\n[Debug]\n"
-    "DebugMenu = 0               ; 1 = F7 debug menu. The game then runs on a disposable COPY of your career (that launch is not saved)\n"
-    "\n[Test]\n"
-    "AutoTest = 0                 ; developer self-test, leave off\n"
-    "AutopilotKey = 0             ; developer test aid: virtual-key code, 0 = none\n"
-    "WatchCops = 0                ; developer diagnostics\n"
-    "LogModels = 0                ; developer diagnostics (scripts\\models.log)\n"
-    "NoBust = 0                   ; never bust (long pursuits for background tests)\n"
-    "CopEngineTemplate = 0        ; developer: 1 = police engines use U2 CAR_12 records, 2 = log 0x461300 calls\n"
-    "CopSteerSign = 1.0           ; developer: +1/-1, steering direction for the physics driver\n";
+    "DebugMenu = 0                ; 1 = F7 debug menu. The game then runs on a disposable COPY of your career (that launch is not saved)\n";
 
-void WriteDefaultConfig(const char* iniPath) {
+// Options no longer read (B86): removed from existing inis. [Stats] moves to its own file (MoveStats).
+const char* const kRetired[][2] = {
+    {"Pursuit", "SpeedLimitKmh"},   // B85: speeding is MW's speed sensor; nothing read it any more
+    {"Pursuit", "HeatChangeWait"},  // B75 reverted to MW
+    {"HUD", "ShowCivilians"},
+    {"Test", "AutopilotKey"},       // now [Hotkeys] Autopilot (F6)
+};
+
+namespace {
+std::string Trim(const std::string& s) {
+    size_t a = s.find_first_not_of(" \t"), b = s.find_last_not_of(" \t\r");
+    return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+// "[Name]" -> Name, else empty.
+std::string SectionOf(const std::string& line) {
+    std::string t = Trim(line);
+    return t.size() > 2 && t[0] == '[' && t.back() == ']' ? t.substr(1, t.size() - 2) : std::string();
+}
+// "Key = value ; comment" -> Key, else empty (comments, blank lines, headers).
+std::string KeyOf(const std::string& line) {
+    std::string t = Trim(line);
+    if (t.empty() || t[0] == ';' || t[0] == '[') return std::string();
+    size_t eq = t.find('=');
+    return eq == std::string::npos ? std::string() : Trim(t.substr(0, eq));
+}
+}  // namespace
+
+void UpdateConfig(const char* iniPath) {
     FILE* f = nullptr;
-    if (fopen_s(&f, iniPath, "r") == 0 && f) { fclose(f); return; }
-    if (fopen_s(&f, iniPath, "w") != 0 || !f) return;
-    fputs(kDefaultIni, f);
+    if (fopen_s(&f, iniPath, "rb") != 0 || !f) {
+        if (fopen_s(&f, iniPath, "w") != 0 || !f) return;
+        fputs(kDefaultIni, f);
+        fclose(f);
+        return;
+    }
+    std::string text;
+    char chunk[4096];
+    for (size_t n; (n = fread(chunk, 1, sizeof chunk, f)) > 0;) text.append(chunk, n);
     fclose(f);
+    const bool crlf = text.find("\r\n") != std::string::npos;
+    std::vector<std::string> lines;
+    for (size_t at = 0; at <= text.size();) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (nl == std::string::npos) { if (!line.empty()) lines.push_back(line); break; }
+        lines.push_back(line);
+        at = nl + 1;
+    }
+    bool changed = false;
+    // retired options
+    std::string sec;
+    for (size_t i = 0; i < lines.size();) {
+        std::string s = SectionOf(lines[i]);
+        if (!s.empty()) sec = s;
+        std::string k = KeyOf(lines[i]);
+        bool retired = false;
+        for (const auto& r : kRetired) retired |= !k.empty() && !_stricmp(sec.c_str(), r[0]) && !_stricmp(k.c_str(), r[1]);
+        if (retired) { lines.erase(lines.begin() + i); changed = true; } else ++i;
+    }
+    // missing options: inserted after the last option line of their section (a missing section goes at the end)
+    auto find = [&](const std::string& section, const std::string& key, size_t& insertAt) {
+        bool inSec = false;
+        insertAt = std::string::npos;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            std::string s = SectionOf(lines[i]);
+            if (!s.empty()) { inSec = !_stricmp(s.c_str(), section.c_str()); if (inSec) insertAt = i + 1; continue; }
+            if (!inSec) continue;
+            std::string k = KeyOf(lines[i]);
+            if (!k.empty() && !_stricmp(k.c_str(), key.c_str())) return true;
+            if (!Trim(lines[i]).empty()) insertAt = i + 1;
+        }
+        return false;
+    };
+    std::string defSec;
+    const char* p = kDefaultIni;
+    while (*p) {
+        const char* e = strchr(p, '\n');
+        std::string line(p, e ? size_t(e - p) : strlen(p));
+        p = e ? e + 1 : p + line.size();
+        std::string s = SectionOf(line);
+        if (!s.empty()) { defSec = s; continue; }
+        std::string k = KeyOf(line);
+        if (k.empty() || defSec.empty()) continue;
+        size_t at;
+        if (find(defSec, k, at)) continue;
+        if (at == std::string::npos) {
+            if (!lines.empty() && !Trim(lines.back()).empty()) lines.push_back("");
+            lines.push_back("[" + defSec + "]");
+            at = lines.size();
+        }
+        lines.insert(lines.begin() + at, line);
+        changed = true;
+    }
+    if (!changed) return;
+    std::string out;
+    for (const auto& l : lines) out += l + (crlf ? "\r\n" : "\n");
+    if (fopen_s(&f, iniPath, "wb") != 0 || !f) return;
+    fwrite(out.data(), 1, out.size(), f);
+    fclose(f);
+}
+
+void MoveStats(const char* iniPath, const char* statsPath) {
+    static const char* const kKeys[] = {"TotalBounty", "Heat", "HeatProgress", "UnservedFines", "UnservedInfractions"};
+    if (GetFileAttributesA(statsPath) == INVALID_FILE_ATTRIBUTES) {
+        FILE* f = nullptr;
+        if (fopen_s(&f, statsPath, "w") != 0 || !f) return;
+        fputs("; NFSU2 Pursuit Mod - career progress: heat, bounty and unpaid fines. Delete this file to start over.\n"
+              "[Stats]\n", f);
+        fclose(f);
+    }
+    char buf[64];
+    bool inIni = false, inStats = false;
+    for (const char* k : kKeys) {
+        inIni |= GetPrivateProfileStringA("Stats", k, "", buf, sizeof buf, iniPath) > 0;
+        inStats |= GetPrivateProfileStringA("Stats", k, "", buf, sizeof buf, statsPath) > 0;
+    }
+    if (!inIni) return;
+    bool ok = true;
+    if (!inStats)   // an older version kept them in the settings ini: move them (the stats file wins if both have them)
+        for (const char* k : kKeys)
+            if (GetPrivateProfileStringA("Stats", k, "", buf, sizeof buf, iniPath) > 0)
+                ok &= WritePrivateProfileStringA("Stats", k, buf, statsPath) != FALSE;
+    if (ok) WritePrivateProfileStringA("Stats", nullptr, nullptr, iniPath);
 }

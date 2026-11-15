@@ -37,7 +37,7 @@ namespace autotest { void Tick(); void PlayerDumpTick(); }
 
 Config g_cfg;
 namespace game { void** g_carTable = reinterpret_cast<void**>(kCarTable); }
-char g_iniPath[MAX_PATH];
+char g_statsPath[MAX_PATH];   // scripts\NFSU2PursuitStats.ini (career [Stats]; the DB1 sandbox redirects it)
 void Log(const char* fmt, ...);
 
 namespace {
@@ -326,11 +326,12 @@ bool Detour(DWORD target, void* fn, int len, DWORD* trampoline) {
 void Init(HMODULE self) {
     GetModuleFileNameA(self, g_dir, MAX_PATH);
     if (char* slash = strrchr(g_dir, '\\')) slash[1] = 0;
-    char* ini = g_iniPath;
-    char logPath[MAX_PATH];
-    sprintf_s(g_iniPath, "%sNFSU2Pursuit.ini", g_dir);
+    char ini[MAX_PATH], logPath[MAX_PATH];
+    sprintf_s(ini, "%sNFSU2Pursuit.ini", g_dir);
+    sprintf_s(g_statsPath, "%sNFSU2PursuitStats.ini", g_dir);   // B86: career progress in its own file
     sprintf_s(logPath, "%sNFSU2Pursuit.log", g_dir);
-    WriteDefaultConfig(ini);
+    MoveStats(ini, g_statsPath);   // an older version's [Stats] block moves out of the settings
+    UpdateConfig(ini);           // B86: adds options an older ini lacks, drops retired ones
     LoadConfig(g_cfg, ini);
     if (bgtest::Init()) g_cfg.autoTest = true;   // launched with -bgtest: unattended self-test, out of sight
     if (g_cfg.debugLog) g_log = _fsopen(logPath, "w", _SH_DENYNO);  // readable while the game runs
@@ -347,7 +348,7 @@ void Init(HMODULE self) {
         Log("mod disabled. Install the v1.2 patch (4,800,512-byte SPEED2.EXE) and try again.");
         return;
     }
-    if (!testsession::Init(g_iniPath, g_cfg.debugMenu)) {
+    if (!testsession::Init(g_statsPath, g_cfg.debugMenu)) {
         g_cfg.autoTest = false;
         g_cfg.enabled = false;
         Log("DB1 sandbox failed; mod/autotest disabled. Exit this launch and inspect the log.");

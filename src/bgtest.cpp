@@ -18,7 +18,7 @@
 #pragma comment(lib, "dxguid.lib")
 
 void Log(const char* fmt, ...);
-extern char g_iniPath[MAX_PATH];   // scripts\NFSU2Pursuit.ini (dllmain.cpp)
+extern char g_statsPath[MAX_PATH];   // scripts\NFSU2PursuitStats.ini (dllmain.cpp)
 
 namespace bgtest {
 namespace {
@@ -72,7 +72,7 @@ bool PatchImport(const char* dll, const char* name, void* hook) {
 // Windows remembers a program's mute between runs, so a test run leaves a marker (scripts\NFSU2Pursuit.ini.muted)
 // and the next normal run unmutes the game and removes it.
 void MarkerPath(char* out) {
-    // DB1 redirects g_iniPath to sandbox Stats. The process audio mute persists
+    // DB1 redirects g_statsPath to sandbox Stats. The process audio mute persists
     // across runs, so its recovery marker must stay beside the real game config.
     GetModuleFileNameA(nullptr, out, MAX_PATH);
     if (char* end = strrchr(out, '\\')) end[1] = 0;

@@ -39,10 +39,122 @@ off in game.
 
 ## Settings
 
-The first start creates `scripts\NFSU2Pursuit.ini` with every setting and a comment for each. Edit it with the game
-closed. The main ones are explained in [INSTALL.txt](INSTALL.txt): `MaxHeat`, `MWPath` and the F7 debug menu.
+The mod uses four ini files, all in your Underground 2 `scripts` folder. Edit them with the game closed.
 
-The ini's `[Stats]` block keeps your heat, bounty and unpaid fines. Deleting it loses that progress.
+| File | What it holds | Made by |
+|---|---|---|
+| `NFSU2Pursuit.ini` | Every setting, each with a comment | The mod, on the first start |
+| `NFSU2PursuitStats.ini` | Your pursuit career: heat, bounty, unpaid fines | The mod, on the first start |
+| `NFSU2Breakers.ini` | Where the pursuit breakers stand | The release zip (the author's spots) |
+| `NFSU2HidingSpots.ini` | Where the hiding spots are | The release zip (the author's spots) |
+
+- **Updating the mod:** your `NFSU2Pursuit.ini` keeps your values; new options are added with their defaults and
+  options the mod no longer uses are removed.
+- **Starting over:** deleting `NFSU2Pursuit.ini` resets the settings only. Deleting `NFSU2PursuitStats.ini` resets
+  your heat, bounty and fines.
+- v0.5.0 keeps the career block (`[Stats]`) inside `NFSU2Pursuit.ini`; later versions move it to
+  `NFSU2PursuitStats.ini` on their first start.
+
+### NFSU2Pursuit.ini
+
+Key codes are Windows [virtual-key codes](https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes)
+in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
+
+**[General]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Enabled` | 1 | The mod on or off |
+| `DebugLog` | 1 | Writes `NFSU2Pursuit.log`; attach it to bug reports |
+| `RaceTypes` | 0 | Where pursuits can happen: 0 = career free roam |
+
+**[Hotkeys]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ToggleMod` | 120 (F9) | Mod on / off in game |
+| `Speedbreaker` | 71 (G) | Most Wanted's Speedbreaker |
+| `Autopilot` | 117 (F6) | Underground 2's autopilot drives your car |
+| `IncidentCapture` | 122 (F11) | Saves a screenshot and recent diagnostics for a bug report |
+| `StartPursuit` | 119 (F8) | Starts a pursuit / raises the heat (debug menu only) |
+| `DebugOverlay` | 118 (F7) | Opens the debug menu (needs `DebugMenu = 1`) |
+| `TestMenuUp` / `Down` / `Left` / `Right` / `Apply` | numpad 8 / 2 / 4 / 6 / 5 | Debug menu keys. Without a numpad, e.g. 33 / 34 / 36 / 35 / 45 (Page Up / Page Down / Home / End / Insert) |
+
+**[Pursuit]** (heat levels, cop rosters, line of sight, bust and evade rules are Most Wanted's own)
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MaxHeat` | 5 | Highest heat level: 5 = Most Wanted, 6 = Black Edition |
+| `BlacklistRank` | 1 | How fast the heat rises, as in Most Wanted's career: 15 = start (slow) to 1 = endgame (fast) |
+| `HeatEscalationScale` | 1.0 | Multiplies the time per heat level |
+| `LightBar` | 1 | Flashing roof lights on pursuit units |
+| `CopEngine` | 1 | Most Wanted's cop engine sound |
+| `CopMass` | 0 | Cop car mass in kg; 0 = Most Wanted's 2200 |
+| `MwCopRadar` | 1 | Most Wanted's radar detector: pings when a unit is ahead within 300 m |
+| `Speedbreaker` | 1 | Most Wanted's Speedbreaker: the world slows to 1/4 while its charge lasts; it recharges above 100 mph |
+| `MwPursuitCamera` | 1 | The camera swings to a unit for 2 s when a pursuit starts |
+| `CopTrafficCars` | 4 | How many of the ~16 traffic cars are police cruisers |
+| `CopTopSpeedKmh` | 155 | Police top speed at heat 1 (km/h) |
+| `CopTopSpeedPerHeat` | 18 | Extra km/h per heat level above 1 (capped at 225) |
+| `LowHeatSightScale` | 1.0 | Police line of sight at heat 1-2, as a share of Most Wanted's |
+| `SightBlockedByBuildings` | 1 | Buildings between roads block the cops' view |
+
+**[Rewards]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Fines` | 1 | When busted you pay Most Wanted's fine for every infraction |
+| `BountyCashPercent` | 10 | Bounty is reputation in Most Wanted; this also pays that share of it as cash when you escape |
+
+**[Audio]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `Siren` / `SirenVolume` | 1 / 55 | Police sirens |
+| `Music` / `MusicVolume` | 1 / 70 | Most Wanted's interactive pursuit music, read from your Most Wanted install |
+| `CopChatter` / `CopChatterVolume` | 1 / 80 | Most Wanted's police radio, read from your Most Wanted install |
+| `RadioText` | 0 | Also prints radio lines on screen (always on when `CopChatter = 0`) |
+| `EngineRpmFollow` | 1 | Engine sound and rev needle follow the engine rpm; 0 = Underground 2's slow rate limit |
+| `MWPath` | empty | Your Most Wanted folder; empty = found automatically |
+
+**[Traffic]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `ServiceVehicles` | 1 | Underground 2's unused ambulance, fire truck and bus join traffic |
+| `CarPool` | 1 | Raises Underground 2's 22-car limit so the police get their own cars |
+| `PoliceCars` | 8 | Police cars in the world (Most Wanted's cap on pursuit units is 8) |
+| `MWTrafficManager` | 1 | Most Wanted's traffic manager in free roam; 0 = Underground 2's own |
+
+**[HUD]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MostWantedHUD` | 1 | Most Wanted's heat meter and pursuit board |
+| `Minimap` | 1 | Police on Underground 2's minimap (bottom left) |
+| `MinimapScale` | 0.0002366 | Minimap zoom: map pixels per metre, per pixel of screen height |
+
+**[Debug]**
+
+| Setting | Default | What it does |
+|---|---|---|
+| `DebugMenu` | 0 | 1 = the F7 debug menu. The game then runs on a throwaway copy of your career that is not saved; set 0 to play normally |
+
+### NFSU2PursuitStats.ini
+
+`[Stats]`: `TotalBounty`, `Heat`, `HeatProgress` (the share towards the next heat level), `UnservedFines` and
+`UnservedInfractions` (fines you didn't pay when busted). The mod writes it after every pursuit; you don't need to
+edit it.
+
+### NFSU2Breakers.ini and NFSU2HidingSpots.ini
+
+The places the debug menu marks (`DebugMenu = 1`, F7, rows BREAKER / BREAKER TYPE / HIDING SPOT / HIDING SPOT
+RADIUS). Each mark is saved right away, so you rarely need to edit these by hand.
+
+- `NFSU2Breakers.ini`: `[Breakers] Count`, then one `[BreakerN]` per breaker with `Sequencer` (the Most Wanted
+  breaker type, e.g. `gazebo_seq`), `Record`, `Position` (Underground 2 world x y z) and `Heading` (degrees).
+- `NFSU2HidingSpots.ini`: `[HidingSpots] Count`, then one `[SpotN]` per spot with `Position` (x y z) and `Radius`
+  (metres).
 
 ## Troubleshooting
 
@@ -75,6 +187,9 @@ right after the problem.
 - `src/` is the ASI's C++ source. Most `mw_*.h` headers are tables generated from Most Wanted's data by
   `tools/gen_*.py`. `tools/` also holds the asset converters, speech tools and Ghidra helper scripts. `data/` holds
   the marked pursuit breakers and hiding spots.
+- `NFSU2Pursuit.ini` also reads developer switches that the mod doesn't write for players (`[Test]` and a few
+  experimental `[Pursuit]` / `[HUD]` keys); see `src/config.cpp`.
+
 ## Contributing
 
 Pull requests are welcome; the author reviews them and decides what goes into the mod.

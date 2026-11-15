@@ -144,7 +144,7 @@ bool Init(char* statsIni, bool iniRequested) {
     sprintf_s(leaf, "%08X-%08X", GetCurrentProcessId(), GetTickCount());
     if (!Path(g_dir, parent, leaf) || !CreateDirectoryA(g_dir, nullptr) ||
         !Path(g_save, g_dir, "NFS Underground 2") || !CopyTree(g_source, g_save) || !Mkdir(g_save) ||
-        !Path(ini, g_dir, "NFSU2Pursuit.ini") || !CopyFileA(statsIni, ini, TRUE)) return false;
+        !Path(ini, g_dir, "NFSU2PursuitStats.ini") || !CopyFileA(statsIni, ini, TRUE)) return false;
     g_folder = &SHGetFolderPathA;
     g_create = &CreateFileA;
     // Redirect discovery before profile loading. Ultimate ASI Loader temporarily

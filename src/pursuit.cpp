@@ -63,7 +63,7 @@ using namespace game;
 using namespace overlay;
 
 extern Config g_cfg;
-extern char g_iniPath[MAX_PATH];
+extern char g_statsPath[MAX_PATH];
 extern char g_dir[MAX_PATH];   // scripts (dllmain.cpp)
 void Log(const char* fmt, ...);
 
@@ -2836,17 +2836,17 @@ void SaveTotals() {
     }
     char buf[32];
     sprintf_s(buf, "%lld", g_totalBounty);
-    WritePrivateProfileStringA("Stats", "TotalBounty", buf, g_iniPath);
+    WritePrivateProfileStringA("Stats", "TotalBounty", buf, g_statsPath);
     sprintf_s(buf, "%d", g_heat);
-    WritePrivateProfileStringA("Stats", "Heat", buf, g_iniPath);
+    WritePrivateProfileStringA("Stats", "Heat", buf, g_statsPath);
     // P10: MW keeps the car's heat as a float in the career record (FECareerRecord::SetVehicleHeat(float), nfsmw
     // VehicleDB.hpp:383), so the fraction towards the next level survives a reload. U2 adaptation: the mod's Stats.
     sprintf_s(buf, "%.6f", g_heatFraction);
-    WritePrivateProfileStringA("Stats", "HeatProgress", buf, g_iniPath);
+    WritePrivateProfileStringA("Stats", "HeatProgress", buf, g_statsPath);
     sprintf_s(buf, "%d", g_unservedFines);
-    WritePrivateProfileStringA("Stats", "UnservedFines", buf, g_iniPath);
+    WritePrivateProfileStringA("Stats", "UnservedFines", buf, g_statsPath);
     sprintf_s(buf, "%d", g_unservedCount);
-    WritePrivateProfileStringA("Stats", "UnservedInfractions", buf, g_iniPath);
+    WritePrivateProfileStringA("Stats", "UnservedInfractions", buf, g_statsPath);
 }
 
 // Test option -noengage (B23 patrol tests, user 2026-10-26): no pursuit starts on its own (a patrol seeing the
@@ -7151,7 +7151,7 @@ void UpdatePursuit(float dt) {
             char reward[80]; sprintf_s(reward, "%.0f s PURSUIT TIME", floorf(g_pursuitTime * 0.1f) * 10.0f);
             RecordBounty(h.bountyPer10s, reward, true);
         }
-        // (B85: speeding infractions are MW's speed sensor, UpdateSpeedInfractions; SpeedLimitKmh only starts pursuits)
+        // (B85: speeding infractions are MW's speed sensor, UpdateSpeedInfractions; SpeedLimitKmh is retired, B86)
 
         // P10, MW AIPursuit 0x443BA0 (0x444B00..): +0x168 = time since any unit saw the suspect (g_sinceSeen); over
         // 7 s ([0x890858]) and 2.5 s ([0x890D34]) after the last switch (+0x170) the pursuit goes into search mode
@@ -7403,7 +7403,7 @@ enum DebugAction { DB_SESSION, DB_HEAT, DB_LOCK, DB_FORCE_START, DB_CAPTURE, DB_
 int g_breakerAction = 0, g_breakerRecord = 19;   // 19 = watertowersupport_seq (user's first choice, 2026-10-31)
 const char* kBreakerActions[] = {"PLACE NEW", "MOVE / ROTATE NEAREST", "DELETE NEAREST", "FIRE NEAREST (ZONE ONLY)"};
 constexpr int kBreakerActionCount = 4;
-void BreakerFile(char* path, size_t n) {   // the ASI's own folder (g_iniPath moves to the sandbox in a test session)
+void BreakerFile(char* path, size_t n) {   // the ASI's own folder (g_statsPath moves to the sandbox in a test session)
     HMODULE self = nullptr;
     GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCSTR>(&BreakerFile), &self);
@@ -7815,7 +7815,7 @@ void DebugDispatch(int action) {
         const int count = testsession::AudioHistory(history, 48);
         Log("DB17 capture: history=%d radio-preview=%d music-preview=%d audible=UNVERIFIED", count, int(chatter::PreviewActive()), int(music::PreviewActive()));
         for (int i = 0; i < count; ++i) Log("DB17 history: %s", history[i]);
-        DebugResult("INCIDENT (OBSERVATION)", testsession::Capture(g_iniPath, g_test.active ? "ISOLATED TEST SESSION" : "NORMAL GAMEPLAY")
+        DebugResult("INCIDENT (OBSERVATION)", testsession::Capture(g_statsPath, g_test.active ? "ISOLATED TEST SESSION" : "NORMAL GAMEPLAY")
             ? "INCIDENT LOG SAVED; SCREENSHOT REQUESTED" : "INCIDENT CAPTURE FAILED: CHECK OUTPUT DIRECTORY");
         return;
     }
@@ -10531,12 +10531,12 @@ void RoadblockPropContact(int rb, int type, float speed) {
 
 void Init() {
     rbprops::SetPlayerContact(RoadblockPropContact);
-    g_totalBounty = GetPrivateProfileIntA("Stats", "TotalBounty", 0, g_iniPath);
-    g_unservedFines = GetPrivateProfileIntA("Stats", "UnservedFines", 0, g_iniPath);
-    g_unservedCount = GetPrivateProfileIntA("Stats", "UnservedInfractions", 0, g_iniPath);
-    g_heat = Clamp(int(GetPrivateProfileIntA("Stats", "Heat", 1, g_iniPath)), 1, 6);
+    g_totalBounty = GetPrivateProfileIntA("Stats", "TotalBounty", 0, g_statsPath);
+    g_unservedFines = GetPrivateProfileIntA("Stats", "UnservedFines", 0, g_statsPath);
+    g_unservedCount = GetPrivateProfileIntA("Stats", "UnservedInfractions", 0, g_statsPath);
+    g_heat = Clamp(int(GetPrivateProfileIntA("Stats", "Heat", 1, g_statsPath)), 1, 6);
     char frac[32];
-    GetPrivateProfileStringA("Stats", "HeatProgress", "0", frac, sizeof frac, g_iniPath);
+    GetPrivateProfileStringA("Stats", "HeatProgress", "0", frac, sizeof frac, g_statsPath);
     g_heatFraction = Clamp(float(atof(frac)), 0.0f, 0.999f);   // P10: MW's float car heat (SaveTotals)
     Log("P10 heat loaded: %d + %.3f", g_heat, g_heatFraction);
     ResetPatrolSegments();

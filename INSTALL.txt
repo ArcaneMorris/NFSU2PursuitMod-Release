@@ -36,17 +36,22 @@ You can mark, delete and resize your own with the F7 debug menu (rows BREAKER / 
 SPOT RADIUS); each mark is saved to those files right away.
 
 SETTINGS (scripts\NFSU2Pursuit.ini, edit with the game closed)
-- F9 turns the mod on/off in game.
+- Every option and all four ini files (NFSU2Pursuit, NFSU2PursuitStats, NFSU2Breakers, NFSU2HidingSpots) are
+  explained in the Settings section of the mod's README: github.com/mauricioluna/NFSU2PursuitMod-Release
+- Keys: F9 turns the mod on/off, G is Most Wanted's Speedbreaker, F6 lets U2's autopilot drive your car. All keys
+  are under [Hotkeys].
+- When you update the mod, your ini keeps your values and gets any new options added automatically.
 - MaxHeat = 5 (6 = Black Edition heat level).
 - MWPath = your Most Wanted folder, if it is not found automatically.
 - [Debug] DebugMenu = 1 enables the F7 test menu. It then runs on a throwaway copy of your career that is not saved;
   set it back to 0 to play normally. Its keys are under [Hotkeys] (numpad 8/2/4/6/5 by default; change them if you
   have no numpad, e.g. TestMenuUp = 33, TestMenuDown = 34, TestMenuLeft = 36, TestMenuRight = 35,
   TestMenuApply = 45 for Page Up / Page Down / Home / End / Insert).
-- The mod saves your heat, bounty and unpaid fines in the ini's [Stats] block: keep it, deleting it loses that progress.
+- Your heat, bounty and unpaid fines are saved in scripts\NFSU2PursuitStats.ini, apart from the settings: deleting
+  that file starts your pursuit career over; deleting NFSU2Pursuit.ini only resets the settings.
 - After a problem, scripts\NFSU2Pursuit.log tells what happened: include it with any bug report.
 
 UNINSTALL
-Delete scripts\NFSU2Pursuit.asi, scripts\NFSU2Pursuit.ini, scripts\NFSU2Pursuit.log, scripts\NFSU2Breakers.ini,
+Delete scripts\NFSU2Pursuit.asi, scripts\NFSU2Pursuit.ini, scripts\NFSU2PursuitStats.ini, scripts\NFSU2Pursuit.log, scripts\NFSU2Breakers.ini,
 scripts\NFSU2HidingSpots.ini, the scripts\NFSU2Pursuit folder and the CARS\COP... folders, then put your backed-up files back (and your own dinput8.dll, or delete ours if
 you had none).

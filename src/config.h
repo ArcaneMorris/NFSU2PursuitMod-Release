@@ -16,7 +16,7 @@ struct Config {
     int keyIncident = VK_F11;   // B62: F6 is U2's autopilot key
     int keySpeedbreaker = 'G';   // NF14: MW's Speedbreaker key (MW key table 0x8F6E84: DirectInput 0x9D Right Ctrl / 0x22 G;
                                  // G, user 2026-10-31: Right Ctrl shifts down in U2 drags)
-    int keyAutopilot = 0;
+    int keyAutopilot = VK_F6;   // [Hotkeys] Autopilot: U2's autopilot drives the player car (user 2026-11-15: F6)
     bool watchCops = false;
     bool logModels = false;          // [Test] LogModels: write the model names U2 requests to scripts/models.log
     bool serviceVehicles = true;
@@ -25,9 +25,8 @@ struct Config {
     int policeCars = 8;              // [Traffic] PoliceCars: police cars on top of the traffic (MW's cap on units: 8)     // [Traffic] ServiceVehicles: U2's unused ambulance, fire truck and bus join traffic        // [Test] WatchCops: log which game code writes a pursuit car's position          // [Test] AutopilotKey: the game drives your car (for unattended tests)
     // [Pursuit] - heat levels, cop rosters, LOS, bust/evade rules come from MW (mw_tables.h)
     int maxHeat = 5;                 // MW free roam = 5, Black Edition = 6
-    int blacklistRank = 10;          // MW escalation bin: 15 = start of career (slow heat), 1 = endgame (fast)
+    int blacklistRank = 1;           // MW escalation bin: 15 = start of career (slow heat), 1 = endgame (fast)
     float heatEscalationScale = 1.0f;
-    float speedLimitKmh = 115.0f;    // patrols react to speeding above this
     bool recruitRacers = false;      // free-roam racers (car class 2) can be pressed into service
     char copModel[32] = "COPMIDSIZE";   // the ported MW cop car: its own car type, CARS\COPMIDSIZE
     char copPhysics[32] = "GTO";        // racer whose handling the cop car type gets (MW cops share one fixed setup)
@@ -56,7 +55,7 @@ struct Config {
     float copHeadlightFarScale = 0.02f;  // [Pursuit] CopHeadlightFarScale: cop headlight size cap at a distance (U2/MW 0.05)
     // [Rewards]
     bool fines = true;
-    int bountyCashPercent = 0;    // MW pays bounty as rep, not cash; >0 also pays a share as cash
+    int bountyCashPercent = 10;   // MW pays bounty as rep, not cash; >0 also pays a share as cash (default: user 2026-11-15)
     // [Audio]
     bool siren = true;
     float sirenVolume = 0.55f;
@@ -79,4 +78,8 @@ struct Config {
 };
 
 void LoadConfig(Config& c, const char* iniPath);
-void WriteDefaultConfig(const char* iniPath);
+// Writes the default ini if there is none; otherwise adds the options it lacks (with their defaults and comments, values
+// already set are kept) and removes retired ones.
+void UpdateConfig(const char* iniPath);
+// Career progress lives in its own file: moves an old ini's [Stats] block into statsPath (creating that file if needed).
+void MoveStats(const char* iniPath, const char* statsPath);
