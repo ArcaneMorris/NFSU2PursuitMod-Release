@@ -5,7 +5,7 @@ Need for Speed: Most Wanted (2005) police pursuits in Need for Speed: Undergroun
 The mod ports Most Wanted's pursuit system into Underground 2 PC v1.2. Where possible it ports Most Wanted's own
 code and data directly; every place where Underground 2 needs an adaptation is named in the source.
 
-**Status: work in progress (alpha).** Expect bugs.
+**Status: work in progress.** v0.5.0 is the most stable build so far; expect bugs.
 
 ## Features
 
