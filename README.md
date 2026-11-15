@@ -52,8 +52,8 @@ The mod uses four ini files, all in your Underground 2 `scripts` folder. Edit th
   options the mod no longer uses are removed.
 - **Starting over:** deleting `NFSU2Pursuit.ini` resets the settings only. Deleting `NFSU2PursuitStats.ini` resets
   your heat, bounty and fines.
-- v0.5.0 keeps the career block (`[Stats]`) inside `NFSU2Pursuit.ini`; later versions move it to
-  `NFSU2PursuitStats.ini` on their first start.
+- Coming from an older build that kept the career block (`[Stats]`) inside `NFSU2Pursuit.ini`: the first start
+  moves it to `NFSU2PursuitStats.ini`.
 
 ### NFSU2Pursuit.ini
 
