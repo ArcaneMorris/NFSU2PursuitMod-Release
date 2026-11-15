@@ -75,13 +75,25 @@ right after the problem.
 - `src/` is the ASI's C++ source. Most `mw_*.h` headers are tables generated from Most Wanted's data by
   `tools/gen_*.py`. `tools/` also holds the asset converters, speech tools and Ghidra helper scripts. `data/` holds
   the marked pursuit breakers and hiding spots.
-- Pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+## Contributing
+
+Pull requests are welcome; the author reviews them and decides what goes into the mod.
+
+- One fix or feature per pull request, with a short description of what it changes and how you tested it.
+- The mod's rule is to **port Most Wanted's own behaviour**, not to recreate it: take the logic and numbers from
+  Most Wanted's code and data and cite the source (an address such as `0x430E60`, an attribute name, a decompiled
+  function). Where Underground 2 needs a different solution, say so in a comment and explain why.
+- Keep the existing code style and check that `build.bat noinstall` builds.
+- Don't include game files, extracted game assets, decompiled game code or screenshots.
+
+By submitting a pull request you confirm the work is your own and allow the author to include, change and
+distribute it as part of the mod. Contributors are credited in the release notes.
 
 ## License
 
 All rights reserved. You may read the source, use the official releases and build the mod for your own use. You
 may not redistribute it or publish modified versions without the author's permission. Pull requests to this
-repository are welcome.
+repository are welcome (see Contributing).
 
 Need for Speed: Most Wanted and Need for Speed: Underground 2 are © Electronic Arts. This is an unofficial fan
 project, not affiliated with or endorsed by EA.
