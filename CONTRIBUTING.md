@@ -20,5 +20,5 @@ from your Underground 2 folder (copied right after the problem: the game rewrite
 ## Your rights in contributions
 
 By submitting a pull request you confirm the work is your own, and you allow the author to include, change and
-distribute it as part of the mod under the terms in [NOTICE.md](NOTICE.md). Contributors are credited in the
+distribute it as part of the mod under the terms in the [README's License section](README.md#license). Contributors are credited in the
 release notes.
