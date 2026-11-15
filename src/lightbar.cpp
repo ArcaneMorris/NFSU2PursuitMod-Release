@@ -1,0 +1,184 @@
+// Most Wanted's cop light bar, drawn by U2's own light flare renderer.
+//  - U2's car render info (this = CarRenderInfo: +0 car, +4 RideInfo, +0x10/+0x20 bounds, +0x30 centre) keeps a list
+//    of light flares at +0x3F0 (tail +0x3F4), built from the body's position markers by 0x6204D0 (headlights and
+//    brake lights only) and drawn by 0x615630 through eRenderLightFlare 0x490920. A flare node is 0x30 bytes, as in
+//    MW: +8 marker hash, +0x10 position, +0x1C ground height (0), +0x20 marker row, +0x2C type, +0x2D flags.
+//  - U2 has no cop flares, so a cop type's render info gets its MW car's light bar flares (mw_lightbar.h: COPLIGHTRED,
+//    COPLIGHTBLUE and the white flares of that MW car's body, MW types 5/6/7), and U2's flare type table
+//    (0x7F3CC8, 15 types, read only at 0x491231) is extended with MW's looks for them as types 15/16/17.
+//  - Every frame the flares of a pursuing unit are drawn with MW's intensities (CarRenderInfo render 0x742950; MW
+//    turns the red, blue and white lights on when the cop's AIVehiclePursuit starts and off when it ends), after U2
+//    has drawn the car's own flares, with the same checks and arguments 0x615630 uses for them.
+#include <windows.h>
+#include <math.h>
+
+#include "carpool.h"
+#include "copdamage.h"
+#include "config.h"
+#include "mw_lightbar.h"
+#include "pursuit.h"
+
+void Log(const char* fmt, ...);
+extern Config g_cfg;
+
+namespace lightbar {
+namespace {
+
+constexpr DWORD kTypeTable = 0x7F3CC8, kTypeTableRef = 0x491234;   // lea eax, [edx*8 + 0x7F3CC8]
+constexpr int kU2Types = 15, kFirstType = kU2Types;                  // MW types 5, 6, 7 -> 15, 16, 17
+constexpr int kCopHeadlightType = kFirstType + 3;                    // 18: the cop's headlights (see below)
+constexpr DWORD kMalloc = 0x575620;
+constexpr DWORD kFlarePool = 0x82DA5C, kFlarePoolEnd = 0x82DA60;    // per-frame 0x40-byte matrices
+constexpr DWORD kCopyMatrix = 0x4012B0, kPixelSize = 0x48ACB0, kInView = 0x48AC60, kRenderMode = 0x5B98A0;
+constexpr DWORD kPixelScale = 0x7A6700, kRenderFlare = 0x490920, kSimClock = 0x86518C;
+constexpr float kPi = 3.14159265f;
+
+DWORD g_types[kU2Types + 4][2];
+unsigned g_looks[3][11];
+// Adaptation (U2 has no equivalent of MW's glow pass, 0x6DE820, which draws the cop flares again at 10x size when
+// MW's visual treatment is on, so MW's light bar outshines the headlights at a distance): the cop's headlights use
+// a copy of U2's headlight look (type 0, the same as MW's) whose size cap at a distance (clamp hi, 0.05) is lowered
+// to [Pursuit] CopHeadlightFarScale. Close up the size is clamp lo, unchanged.
+unsigned g_headLooks[2][11];
+DWORD g_origBuild = 0, g_origDraw = 0;
+bool g_ok = false;
+
+// The light bar of the ride's own MW car (mw_lightbar.h kCars, by car type name); COPMIDSIZE's for any other cop type.
+const mwlightbar::CarFlares& FlaresOf(BYTE* ri) {
+    BYTE* ride = *reinterpret_cast<BYTE**>(ri + 4);
+    const char* name = ride ? carpool::CopTypeName(*reinterpret_cast<int*>(ride)) : "";
+    for (const auto& c : mwlightbar::kCars)
+        if (!_stricmp(c.name, name)) return c;
+    return mwlightbar::kCars[0];
+}
+
+bool IsCopInfo(BYTE* ri) {
+    BYTE* ride = *reinterpret_cast<BYTE**>(ri + 4);
+    return ride && carpool::IsCopType(*reinterpret_cast<int*>(ride));
+}
+
+// MW 0x742950: t = world time + the render info's random offset; red and blue flash in turns (cos(8t) gate), white
+// lights pulse along the flare list (index i).
+float Intensity(int type, int index, float t) {
+    const float flash = sinf(2 * kPi / (kPi / 12) * t + kPi / 2);
+    if (type == 7) {
+        const float wave = sinf((index * 1.5f + t) * 12.0f + kPi / 2);
+        return sinf(flash * flash * wave * 1.0f * 3.0f);
+    }
+    const float gate = sinf(2 * kPi / (kPi / 4) * t + (type == 6 ? kPi : 0.0f) + kPi / 2);
+    return gate <= 0.2f ? 0.0f : flash * flash * 1.0f;
+}
+
+void __fastcall BuildHook(BYTE* ri) {
+    reinterpret_cast<void(__fastcall*)(BYTE*)>(g_origBuild)(ri);
+    if (!*reinterpret_cast<int*>(ri + 8) || !IsCopInfo(ri)) return;
+    const float offset = float(rand()) / (float(RAND_MAX) + 1.0f);   // MW: bRandom(1.0) per render info
+    const float* centre = reinterpret_cast<float*>(ri + 0x30);
+    BYTE* head = ri + 0x3F0;
+    for (BYTE* n = *reinterpret_cast<BYTE**>(head); n && n != head; n = *reinterpret_cast<BYTE**>(n))
+        if (n[0x2C] == 0) n[0x2C] = kCopHeadlightType;   // U2's builder: type 0 = headlights
+    const mwlightbar::CarFlares& car = FlaresOf(ri);
+    for (int k = 0; k < car.count; ++k) {
+        const mwlightbar::Flare& f = car.flares[k];
+        BYTE* n = reinterpret_cast<BYTE*(__cdecl*)(size_t)>(kMalloc)(0x30);
+        if (!n) return;
+        memset(n, 0, 0x30);
+        float* v = reinterpret_cast<float*>(n);
+        *reinterpret_cast<unsigned*>(n + 8) = f.hash;
+        v[3] = offset;                                   // +0xC: unused by U2's renderer
+        for (int k = 0; k < 3; ++k) { v[4 + k] = f.pos[k] - centre[k]; v[8 + k] = f.row[k]; }
+        n[0x2C] = BYTE(kFirstType + f.type - 5);
+        n[0x2D] = 2;                                     // MW's flags for its cop flares
+        n[0x2E] = BYTE(f.type);
+        n[0x2F] = BYTE(f.index);
+        BYTE** tail = reinterpret_cast<BYTE**>(ri + 0x3F4);
+        *reinterpret_cast<BYTE**>(*tail) = n;
+        reinterpret_cast<BYTE**>(n)[1] = *tail;
+        *tail = n;
+        reinterpret_cast<BYTE**>(n)[0] = ri + 0x3F0;
+    }
+}
+
+void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot, unsigned flags, int pass, float scale) {
+    reinterpret_cast<void(__fastcall*)(BYTE*, void*, void*, float*, float*, unsigned, int, float)>(g_origDraw)(
+        ri, edx, view, pos, rot, flags, pass, scale);
+    if (!g_cfg.enabled || !g_cfg.lightBar) return;
+    __try {
+        BYTE* car = *reinterpret_cast<BYTE**>(ri);
+        if (!car || !IsCopInfo(ri) || !pursuit::HasLightBar(car)) return;
+        DWORD m = *reinterpret_cast<DWORD*>(kFlarePool);
+        if (!m || m + 0x40 >= *reinterpret_cast<DWORD*>(kFlarePoolEnd)) return;
+        *reinterpret_cast<DWORD*>(kFlarePool) = m + 0x40;
+        float* mat = reinterpret_cast<float*>(m);
+        reinterpret_cast<void(__cdecl*)(float*, float*)>(kCopyMatrix)(mat, rot);
+        mat[12] = pos[0]; mat[13] = pos[1]; mat[14] = pos[2]; mat[15] = 1.0f;
+        int px = reinterpret_cast<int(__thiscall*)(void*, float*, float)>(kPixelSize)(view, pos, 3.0f);
+        if (reinterpret_cast<int(__cdecl*)()>(kRenderMode)() == 3) px = int(px * *reinterpret_cast<float*>(kPixelScale));
+        if (px < 4) return;
+        if (!reinterpret_cast<int(__thiscall*)(void*, void*, void*, float*)>(kInView)(view, ri + 0x10, ri + 0x20, mat)) return;
+        BYTE* ride = *reinterpret_cast<BYTE**>(ri + 4);
+        BYTE* state = ride ? *reinterpret_cast<BYTE**>(ride + 0x8E4) : nullptr;
+        char c = state ? char(state[4]) : 'E';
+        if (c == 0xE || c == 0xF) return;                // as U2 does for the car's brake lights
+        const float now = *reinterpret_cast<int*>(kSimClock) / 4000.0f;
+        // B28/NF1: MW CarRenderInfo::RenderFlaresOnCar: a broken LIGHT_COPRED / COPBLUE / COPWHITE (VehicleFX 0x1000 /
+        // 0x2000 / 0x4000; MW types 5 / 6 / 7) draws at intensity 0 (DamageVehicle::IsLightDamaged, via EDamageLights)
+        const DWORD broken = copdamage::BrokenLights(car);
+        BYTE* head = ri + 0x3F0;
+        for (BYTE* n = *reinterpret_cast<BYTE**>(head); n && n != head; n = *reinterpret_cast<BYTE**>(n)) {
+            if (n[0x2C] < kFirstType || n[0x2C] >= kFirstType + 3) continue;
+            if (broken & (0x1000u << (n[0x2C] - kFirstType))) continue;
+            const float* v = reinterpret_cast<float*>(n);
+            float i = Intensity(n[0x2E], n[0x2F], now + v[3]);
+            if (i <= 0.0f) continue;
+            if (i > 1.0f) i = 1.0f;
+            if (scale != 0.0f) i *= scale;
+            float ground = 0.0f;
+            int a5 = 0, a6 = 0;
+            if (pass != 0) {                             // U2's arguments for its own flares in the other passes
+                if (*reinterpret_cast<int*>(car + 0x424) > 2) {
+                    ground = -v[6] * mat[10] + v[5] * mat[6] + v[4] * mat[2] + mat[14];
+                    a5 = 2;
+                } else {
+                    a5 = 1;
+                }
+                a6 = 2;
+            }
+            reinterpret_cast<int(__cdecl*)(void*, BYTE*, float*, float, int, int, float, int)>(kRenderFlare)(
+                view, n, mat, i, a5, a6, ground, 0);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+}  // namespace
+
+bool Install(bool (*detour)(DWORD, void*, int, DWORD*)) {
+    if (!g_cfg.lightBar) return false;
+    BYTE* ref = reinterpret_cast<BYTE*>(kTypeTableRef);
+    if (*reinterpret_cast<DWORD*>(ref) != kTypeTable || ref[-3] != 0x8D) {
+        Log("lightbar: flare renderer differs from U2 v1.2; light bar off");
+        return false;
+    }
+    memcpy(g_types, reinterpret_cast<void*>(kTypeTable), kU2Types * 8);
+    memcpy(g_looks, mwlightbar::kLooks, sizeof(g_looks));
+    for (int k = 0; k < 3; ++k) { g_types[kFirstType + k][0] = DWORD(g_looks[k]); g_types[kFirstType + k][1] = 0; }
+    for (int k = 0; k < 2; ++k) {
+        const unsigned* layer = reinterpret_cast<const unsigned*>(g_types[0][k]);
+        if (!layer) { g_types[kCopHeadlightType][k] = 0; continue; }
+        memcpy(g_headLooks[k], layer, sizeof(g_headLooks[k]));
+        float* f = reinterpret_cast<float*>(g_headLooks[k]);
+        if (f[9] > g_cfg.copHeadlightFarScale) f[9] = f[8] > g_cfg.copHeadlightFarScale ? f[8] : g_cfg.copHeadlightFarScale;
+        g_types[kCopHeadlightType][k] = DWORD(g_headLooks[k]);
+    }
+    DWORD prot;
+    VirtualProtect(ref, 4, PAGE_EXECUTE_READWRITE, &prot);
+    *reinterpret_cast<DWORD*>(ref) = DWORD(g_types);
+    VirtualProtect(ref, 4, prot, &prot);
+    g_ok = detour(0x6204D0, reinterpret_cast<void*>(&BuildHook), 6, &g_origBuild) &&
+           detour(0x615630, reinterpret_cast<void*>(&DrawHook), 9, &g_origDraw);
+    Log(g_ok ? "lightbar: MW light bar flares added to the cop types (%d cars, flare types %d-%d)"
+             : "lightbar: hooks failed (%d cars, types %d-%d)", int(ARRAYSIZE(mwlightbar::kCars)), kFirstType, kFirstType + 2);
+    return g_ok;
+}
+
+}  // namespace lightbar

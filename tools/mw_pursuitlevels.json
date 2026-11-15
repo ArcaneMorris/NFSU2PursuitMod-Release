@@ -1,0 +1,2138 @@
+{
+ "pursuitlevels": {
+  "default": {
+   "parent": null,
+   "values": {
+    "FullEngagementRadius": 10.0,
+    "SearchModeHwyMPH": 71.0,
+    "0x1e2a1051": 5,
+    "TimeBetweenHeliActive": 20.0,
+    "TimePerHeatLevel": 60.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 50.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 1,
+    "EventWinHeatAdjust": 0.94,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 20.0,
+    "heliLOSdistance": 201.0,
+    "evadetimeout": 5.0,
+    "MilestoneCompleteHeatAdjust": 0.93,
+    "cops": [
+     {
+      "cop": "0x733a657d",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       0
+      ]
+     }
+    ],
+    "BackupCallTimer": 5.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.95,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 0,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 20.0,
+    "SearchModeRoadblockChance": 50.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 1,
+      "frequency": 10.0,
+      "duration": 10.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "heat_01": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 100,
+    "TimeBetweenHeliActive": 0.0,
+    "TimePerHeatLevel": 1.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 5,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 10.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 20.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0x733a657d",
+      "count": 0,
+      "chance": 4,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 180.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 10.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 1.0,
+    "TimeBetweenFirstFourSpawn": 40.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 4,
+    "StaggerFormationTime": 7.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     180.0,
+     240.0,
+     360.0,
+     600.0
+    ],
+    "BoxinDuration": 4.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 400,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 58.0,
+    "BustSpeed": 9.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.4,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 3,
+      "frequency": 40.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 45.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 3,
+    "RollingBlockDuration": 4.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 6,
+    "SpeedReactionTime": 1.75
+   }
+  },
+  "heat_02": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 500,
+    "TimeBetweenHeliActive": 0.0,
+    "TimePerHeatLevel": 1.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 10,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 10.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 45.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0x16878a56",
+      "count": 0,
+      "chance": 5,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 120.0,
+    "roadblockprobability": 10.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 10.0,
+    "SearchModeRoadblockChance": 3.0,
+    "TimeToHideInZone": 1.0,
+    "TimeBetweenFirstFourSpawn": 30.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 0.6,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 5,
+    "StaggerFormationTime": 6.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     180.0,
+     240.0,
+     240.0,
+     360.0,
+     480.0,
+     600.0,
+     600.0,
+     600.0
+    ],
+    "BoxinDuration": 5.0,
+    "RollingBlockTightness": 0.6,
+    "CTSFor911": 600,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 68.0,
+    "BustSpeed": 12.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.5,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 2,
+      "frequency": 40.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 45.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 4,
+    "RollingBlockDuration": 5.0,
+    "HiddenZoneTimeMultiplier": 5.0,
+    "CollapseInnerRadius": 5,
+    "SpeedReactionTime": 1.5
+   }
+  },
+  "heat_03": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 1000,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 1.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 15,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 2000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 75.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0x56efd4a2",
+      "count": 0,
+      "chance": 7,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 120.0,
+    "roadblockprobability": 25.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 10.0,
+    "SearchModeRoadblockChance": 5.0,
+    "TimeToHideInZone": 1.0,
+    "TimeBetweenFirstFourSpawn": 20.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 0.8,
+    "CollapseOuterRadius": 8.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 5.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     120.0,
+     180.0,
+     240.0,
+     300.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0
+    ],
+    "BoxinDuration": 6.0,
+    "RollingBlockTightness": 0.8,
+    "CTSFor911": 800,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 78.0,
+    "BustSpeed": 19.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.6,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 2,
+      "frequency": 40.0,
+      "duration": 25.0
+     },
+     {
+      "formation": 1,
+      "frequency": 40.0,
+      "duration": 60.0
+     },
+     {
+      "formation": 3,
+      "frequency": 40.0,
+      "duration": 20.0
+     },
+     {
+      "formation": 6,
+      "frequency": 40.0,
+      "duration": 40.0
+     }
+    ],
+    "Lifetime911": 45.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 6.0,
+    "HiddenZoneTimeMultiplier": 6.0,
+    "CollapseInnerRadius": 4,
+    "SpeedReactionTime": 0.75
+   }
+  },
+  "heat_04": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 5000,
+    "TimeBetweenHeliActive": 180.0,
+    "TimePerHeatLevel": 1.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 20,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 5000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 90.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0x24cddee0",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       50
+      ]
+     }
+    ],
+    "BackupCallTimer": 120.0,
+    "roadblockprobability": 30.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 60.0,
+    "SearchModeRoadblockChance": 7.0,
+    "TimeToHideInZone": 1.0,
+    "TimeBetweenFirstFourSpawn": 15.0,
+    "SearchModeHeliSpawnChance": 2.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 0.9,
+    "CollapseOuterRadius": 5.0,
+    "MaxCopsCollapsing": 7,
+    "StaggerFormationTime": 4.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     120.0,
+     240.0,
+     360.0,
+     480.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0
+    ],
+    "BoxinDuration": 7.0,
+    "RollingBlockTightness": 0.9,
+    "CTSFor911": 1000,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 88.0,
+    "BustSpeed": 20.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.7,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 1,
+      "frequency": 40.0,
+      "duration": 50.0
+     },
+     {
+      "formation": 2,
+      "frequency": 40.0,
+      "duration": 50.0
+     },
+     {
+      "formation": 6,
+      "frequency": 40.0,
+      "duration": 30.0
+     },
+     {
+      "formation": 3,
+      "frequency": 40.0,
+      "duration": 50.0
+     }
+    ],
+    "Lifetime911": 45.0,
+    "roadblockspikechance": 70.0,
+    "NumCiviHitsFor911": 6,
+    "RollingBlockDuration": 7.0,
+    "HiddenZoneTimeMultiplier": 7.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.5
+   }
+  },
+  "heat_05": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 25000,
+    "TimeBetweenHeliActive": 180.0,
+    "TimePerHeatLevel": 1.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 25,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 10000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0xf821fc8b",
+      "count": 0,
+      "chance": 10,
+      "extra": [
+       50
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       60
+      ]
+     }
+    ],
+    "BackupCallTimer": 90.0,
+    "roadblockprobability": 40.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 90.0,
+    "SearchModeRoadblockChance": 10.0,
+    "TimeToHideInZone": 1.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 4.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 1.0,
+    "CollapseOuterRadius": 5.0,
+    "MaxCopsCollapsing": 8,
+    "StaggerFormationTime": 3.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0,
+     600.0
+    ],
+    "BoxinDuration": 8.0,
+    "RollingBlockTightness": 1.0,
+    "CTSFor911": 1500,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 96.0,
+    "BustSpeed": 25.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.8,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 3,
+      "frequency": 40.0,
+      "duration": 50.0
+     },
+     {
+      "formation": 2,
+      "frequency": 40.0,
+      "duration": 50.0
+     },
+     {
+      "formation": 1,
+      "frequency": 40.0,
+      "duration": 50.0
+     },
+     {
+      "formation": 6,
+      "frequency": 40.0,
+      "duration": 50.0
+     }
+    ],
+    "Lifetime911": 45.0,
+    "roadblockspikechance": 80.0,
+    "NumCiviHitsFor911": 7,
+    "RollingBlockDuration": 8.0,
+    "HiddenZoneTimeMultiplier": 8.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.1
+   }
+  },
+  "heat_06": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 30000,
+    "TimeBetweenHeliActive": 180.0,
+    "TimePerHeatLevel": 600.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 30,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 10000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0x47a92c56",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       80
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       50
+      ]
+     },
+     {
+      "cop": "0x677d2795",
+      "count": 0,
+      "chance": 2,
+      "extra": [
+       80
+      ]
+     }
+    ],
+    "BackupCallTimer": 90.0,
+    "roadblockprobability": 50.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 180.0,
+    "SearchModeRoadblockChance": 12.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 5.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 1.0,
+    "CollapseOuterRadius": 7.0,
+    "MaxCopsCollapsing": 8,
+    "StaggerFormationTime": 5.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 10.0,
+    "RollingBlockTightness": 1.0,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 120.0,
+    "BustSpeed": 25.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.8,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 3,
+      "frequency": 40.0,
+      "duration": 60.0
+     },
+     {
+      "formation": 2,
+      "frequency": 40.0,
+      "duration": 50.0
+     },
+     {
+      "formation": 6,
+      "frequency": 40.0,
+      "duration": 50.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 85.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 10.0,
+    "HiddenZoneTimeMultiplier": 8.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.1
+   }
+  },
+  "heat_07": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 30000,
+    "TimeBetweenHeliActive": 180.0,
+    "TimePerHeatLevel": 600.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 75.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 15,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 10000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 1.0,
+    "cops": [
+     {
+      "cop": "0x677d2795",
+      "count": 0,
+      "chance": 6,
+      "extra": [
+       90
+      ]
+     }
+    ],
+    "BackupCallTimer": 90.0,
+    "roadblockprobability": 35.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 151.0,
+    "HeliFuelTime": 10.0,
+    "SearchModeRoadblockChance": 12.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 1,
+    "BoxinTightness": 1.0,
+    "CollapseOuterRadius": 10.0,
+    "MaxCopsCollapsing": 9,
+    "StaggerFormationTime": 4.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 10.0,
+    "RollingBlockTightness": 1.0,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 78.0,
+    "BustSpeed": 19.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.5,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 2,
+      "frequency": 40.0,
+      "duration": 10.0
+     },
+     {
+      "formation": 3,
+      "frequency": 40.0,
+      "duration": 60.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 85.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 10.0,
+    "HiddenZoneTimeMultiplier": 8.0,
+    "CollapseInnerRadius": 4,
+    "SpeedReactionTime": 0.5
+   }
+  },
+  "heat_08": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 200.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 5000,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 780.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 80,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 3500.0,
+    "frontLOSdistance": 201.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 301.0,
+    "evadetimeout": 220.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x47a92c56",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       60
+      ]
+     }
+    ],
+    "BackupCallTimer": 60.0,
+    "roadblockprobability": 50.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 3,
+    "rearLOSdistance": 101.0,
+    "HeliFuelTime": 75.0,
+    "SearchModeRoadblockChance": 60.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 2,
+      "frequency": 30.0,
+      "duration": 60.0
+     },
+     {
+      "formation": 3,
+      "frequency": 20.0,
+      "duration": 40.0
+     },
+     {
+      "formation": 1,
+      "frequency": 30.0,
+      "duration": 70.0
+     },
+     {
+      "formation": 6,
+      "frequency": 30.0,
+      "duration": 50.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "heat_09": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 10,
+    "TimeBetweenHeliActive": 60.0,
+    "TimePerHeatLevel": 820.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 20,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 4000.0,
+    "frontLOSdistance": 201.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 301.0,
+    "evadetimeout": 60.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x733a657d",
+      "count": 0,
+      "chance": 4,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       80
+      ]
+     }
+    ],
+    "BackupCallTimer": 45.0,
+    "roadblockprobability": 100.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 5,
+    "rearLOSdistance": 101.0,
+    "HeliFuelTime": 120.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 8,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 5.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 7.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 1.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 1,
+      "frequency": 40.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 100.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 2.0,
+    "CollapseInnerRadius": 2,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "heat_10": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 200.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 5000,
+    "TimeBetweenHeliActive": 5.0,
+    "TimePerHeatLevel": 2000.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 100,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 5000.0,
+    "frontLOSdistance": 201.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 301.0,
+    "evadetimeout": 220.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x0ff2ea20",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       90
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 60.0,
+    "roadblockprobability": 80.0,
+    "EvadeSuccessHeatAdjust": 0.9,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 5,
+    "rearLOSdistance": 101.0,
+    "HeliFuelTime": 400.0,
+    "SearchModeRoadblockChance": 80.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 4,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_01": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 5,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 10.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x733a657d",
+      "count": 0,
+      "chance": 2,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 180.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 10.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_02": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 10,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 4.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x16878a56",
+      "count": 0,
+      "chance": 3,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 120.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 2,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 20.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_03": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 15,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x56efd4a2",
+      "count": 0,
+      "chance": 4,
+      "extra": [
+       100
+      ]
+     }
+    ],
+    "BackupCallTimer": 90.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 3,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 60.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_04": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 20,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0x24cddee0",
+      "count": 0,
+      "chance": 5,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       60
+      ]
+     }
+    ],
+    "BackupCallTimer": 60.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 4,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 80.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_05": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 50.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 25,
+    "EventWinHeatAdjust": 0.9,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.0,
+    "cops": [
+     {
+      "cop": "0xf821fc8b",
+      "count": 0,
+      "chance": 5,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       60
+      ]
+     }
+    ],
+    "BackupCallTimer": 60.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 5,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 120.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 10.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_06": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 10.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 30,
+    "EventWinHeatAdjust": 0.94,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 5.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.93,
+    "cops": [
+     {
+      "cop": "0x47a92c56",
+      "count": 0,
+      "chance": 6,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       50
+      ]
+     }
+    ],
+    "BackupCallTimer": 60.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 5,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 120.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_07": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 10.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 1,
+    "EventWinHeatAdjust": 0.94,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 151.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 251.0,
+    "evadetimeout": 60.0,
+    "MilestoneCompleteHeatAdjust": 0.93,
+    "cops": [
+     {
+      "cop": "0x677d2795",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       60
+      ]
+     }
+    ],
+    "BackupCallTimer": 5.0,
+    "roadblockprobability": 0.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 0,
+    "rearLOSdistance": 51.0,
+    "HeliFuelTime": 220.0,
+    "SearchModeRoadblockChance": 0.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 7,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_08": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 10.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 1,
+    "EventWinHeatAdjust": 0.94,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 201.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 301.0,
+    "evadetimeout": 60.0,
+    "MilestoneCompleteHeatAdjust": 0.93,
+    "cops": [
+     {
+      "cop": "0x16878a56",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       75
+      ]
+     }
+    ],
+    "BackupCallTimer": 5.0,
+    "roadblockprobability": 35.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 0,
+    "rearLOSdistance": 101.0,
+    "HeliFuelTime": 75.0,
+    "SearchModeRoadblockChance": 50.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 4,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_09": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 10.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 1,
+    "EventWinHeatAdjust": 0.94,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 201.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 301.0,
+    "evadetimeout": 90.0,
+    "MilestoneCompleteHeatAdjust": 0.93,
+    "cops": [
+     {
+      "cop": "0x16878a56",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       80
+      ]
+     }
+    ],
+    "BackupCallTimer": 5.0,
+    "roadblockprobability": 40.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 0,
+    "rearLOSdistance": 101.0,
+    "HeliFuelTime": 120.0,
+    "SearchModeRoadblockChance": 50.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 4,
+      "frequency": 10.0,
+      "duration": 100.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  },
+  "race_10": {
+   "parent": "default",
+   "values": {
+    "FullEngagementRadius": 10.0,
+    "SearchModeHwyMPH": 100.0,
+    "0x1e2a1051": 0,
+    "TimeBetweenHeliActive": 120.0,
+    "TimePerHeatLevel": 900.0,
+    "SirenWailPeriod": 11.0,
+    "SearchModeCityMPH": 55.0,
+    "SirenInitMinPeriod": 0.5,
+    "roadblockhelichance": 0.0,
+    "SirenScreamPeriod": 60.0,
+    "FullEngagementCopCount": 1,
+    "EventWinHeatAdjust": 0.94,
+    "SirenMaxYelpTime": 6.0,
+    "SearchModeRoadblockRadius": 1000.0,
+    "frontLOSdistance": 201.0,
+    "TimeBetweenCopSpawn": 2.0,
+    "heliLOSdistance": 301.0,
+    "evadetimeout": 120.0,
+    "MilestoneCompleteHeatAdjust": 0.93,
+    "cops": [
+     {
+      "cop": "0x16878a56",
+      "count": 0,
+      "chance": 8,
+      "extra": [
+       100
+      ]
+     },
+     {
+      "cop": "0xdcafafc0",
+      "count": 0,
+      "chance": 1,
+      "extra": [
+       90
+      ]
+     }
+    ],
+    "BackupCallTimer": 5.0,
+    "roadblockprobability": 50.0,
+    "EvadeSuccessHeatAdjust": 0.0,
+    "SirenInitVariation": 1.5,
+    "SirenMaxScreamTime": 3.0,
+    "NumCopsToTriggerBackup": 0,
+    "rearLOSdistance": 101.0,
+    "HeliFuelTime": 120.0,
+    "SearchModeRoadblockChance": 50.0,
+    "TimeToHideInZone": 3.0,
+    "TimeBetweenFirstFourSpawn": 10.0,
+    "SearchModeHeliSpawnChance": 0.0,
+    "NumPatrolCars": 2,
+    "BoxinTightness": 0.5,
+    "CollapseOuterRadius": 15.0,
+    "MaxCopsCollapsing": 6,
+    "StaggerFormationTime": 10.0,
+    "TimeInactiveFor911": 120.0,
+    "0x80deb840": [
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0,
+     1.0
+    ],
+    "BoxinDuration": 3.0,
+    "RollingBlockTightness": 0.5,
+    "CTSFor911": 1750,
+    "DestroyCopBonusTime": 120.0,
+    "CollapseSpeed": 15.0,
+    "BustSpeed": 5.0,
+    "MeterDeadZoneBustedDistance": 35.0,
+    "CollapseAggression": 0.0,
+    "MeterDeadZoneEvadeDist": 50.0,
+    "CopFormations": [
+     {
+      "formation": 4,
+      "frequency": 10.0,
+      "duration": 100.0
+     },
+     {
+      "formation": 4,
+      "frequency": 15.0,
+      "duration": 5.0
+     },
+     {
+      "formation": 6,
+      "frequency": 15.0,
+      "duration": 30.0
+     },
+     {
+      "formation": 2,
+      "frequency": 50.0,
+      "duration": 50.0
+     }
+    ],
+    "Lifetime911": 180.0,
+    "roadblockspikechance": 0.0,
+    "NumCiviHitsFor911": 5,
+    "RollingBlockDuration": 3.0,
+    "HiddenZoneTimeMultiplier": 4.0,
+    "CollapseInnerRadius": 3,
+    "SpeedReactionTime": 0.0
+   }
+  }
+ }
+}

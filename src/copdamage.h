@@ -1,0 +1,24 @@
+// B28 / NF1: MW's visible damage on the cop cars (see copdamage.cpp).
+#pragma once
+#include <windows.h>
+
+namespace copdamage {
+
+// Hooks U2's CarRenderInfo::UpdateCarParts (0x634800).
+bool Install(bool (*detour)(DWORD target, void* fn, int len, DWORD* trampoline));
+// MW DamageVehicle::OnImpact's visual part (0x69C030): the zone's sequencer stimuli and its new level = min(2, ratio x
+// VisualScale). other: what was hit (IMPACT_* bits).
+enum { IMPACT_VEHICLE = 1, IMPACT_COP = 2, IMPACT_PLAYER = 4 };
+void Impact(void* car, int zone, float ratio, float visualScale, int other, const float vel[3]);   // vel: the car's (m/s)
+// The car is destroyed (IsDestroyed). totaled: by its impact damage (EVehicleDestroyed from OnImpact, zones kept);
+// otherwise MW's DamageVehicle::Destroy: every zone to 6.
+void Destroy(void* car, bool totaled);
+// MW DamageVehicle::IsLightDamaged bits (VehicleFX::ID): EDamageLights from the sequencer; all once destroyed.
+DWORD BrokenLights(void* car);
+// MW DamageVehicle::ResetDamage (a new vehicle): zones cleared.
+void Reset(void* car);
+// MW CarRenderConn::Update -> CarRenderInfo::SetDamageInfo, every frame.
+void Update();
+DWORD Zones(void* car);   // DamageZone::Info value (3 bits per zone), 0 if none
+
+}  // namespace copdamage

@@ -1,0 +1,52 @@
+NFSU2 PURSUIT MOD - Need for Speed: Most Wanted's police pursuits in Need for Speed: Underground 2
+Version: see the release this guide came with
+
+A fan mod. It brings Most Wanted (2005) police pursuits into Underground 2's free roam: Most Wanted's cop cars,
+heat levels, AI, roadblocks, Rhino SUVs, pursuit breakers, hiding spots, bust/evade rules, HUD, music and police
+radio. It is unfinished work in
+progress: expect bugs.
+
+REQUIREMENTS
+- Need for Speed: Underground 2 for PC, patched to v1.2 (the mod only works with SPEED2.EXE v1.2).
+- Need for Speed: Most Wanted (2005, or Black Edition) installed on the same PC. The mod reads Most Wanted's own
+  music, police radio, HUD and engine sounds from it. It is found automatically through the registry or in a
+  folder named "Need For Speed Most Wanted..." next to your Underground 2 folder; otherwise set MWPath (see below).
+- You need your own copies of both games.
+
+BEFORE INSTALLING - BACK UP
+Copy these from your Underground 2 folder somewhere safe (the mod replaces them):
+- CARS\TEXTURES.BIN
+- GLOBAL\GlobalMemoryFile.bin
+- the NIS folder
+- dinput8.dll, if you already have one (another ASI loader)
+- scripts\NFSU2Breakers.ini and scripts\NFSU2HidingSpots.ini, if you marked your own spots (the zip's replace them)
+
+INSTALL
+1. Close the game.
+2. Open the zip's "Need for Speed - Underground 2" folder and copy everything in it into your Underground 2 folder
+   (the one with SPEED2.EXE). Allow it to replace files.
+3. Start the game. The first start creates scripts\NFSU2Pursuit.ini (all settings, with comments).
+4. Play Career free roam: break the law near a police car to start a pursuit.
+
+PURSUIT BREAKERS AND HIDING SPOTS
+The zip brings the author's marked spots (scripts\NFSU2Breakers.ini, scripts\NFSU2HidingSpots.ini). During a
+pursuit a breaker shows Most Wanted's orange icon in the world and on the minimap: ram its supports to bring it down
+on the cops behind you. In cooldown, hiding spots show a blue ring: wait inside one, out of sight, to escape faster.
+You can mark, delete and resize your own with the F7 debug menu (rows BREAKER / BREAKER TYPE / HIDING SPOT / HIDING
+SPOT RADIUS); each mark is saved to those files right away.
+
+SETTINGS (scripts\NFSU2Pursuit.ini, edit with the game closed)
+- F9 turns the mod on/off in game.
+- MaxHeat = 5 (6 = Black Edition heat level).
+- MWPath = your Most Wanted folder, if it is not found automatically.
+- [Debug] DebugMenu = 1 enables the F7 test menu. It then runs on a throwaway copy of your career that is not saved;
+  set it back to 0 to play normally. Its keys are under [Hotkeys] (numpad 8/2/4/6/5 by default; change them if you
+  have no numpad, e.g. TestMenuUp = 33, TestMenuDown = 34, TestMenuLeft = 36, TestMenuRight = 35,
+  TestMenuApply = 45 for Page Up / Page Down / Home / End / Insert).
+- The mod saves your heat, bounty and unpaid fines in the ini's [Stats] block: keep it, deleting it loses that progress.
+- After a problem, scripts\NFSU2Pursuit.log tells what happened: include it with any bug report.
+
+UNINSTALL
+Delete scripts\NFSU2Pursuit.asi, scripts\NFSU2Pursuit.ini, scripts\NFSU2Pursuit.log, scripts\NFSU2Breakers.ini,
+scripts\NFSU2HidingSpots.ini, the scripts\NFSU2Pursuit folder and the CARS\COP... folders, then put your backed-up files back (and your own dinput8.dll, or delete ours if
+you had none).
