@@ -1,4 +1,5 @@
 #pragma once
+namespace mwdrive { struct CopDrivetrain; }
 
 namespace pursuit {
 
@@ -50,6 +51,7 @@ unsigned long* BodyContactOriginal();
 void __fastcall TyreForcesHook(unsigned char* wheels);
 unsigned long* TyreForcesOriginal();
 bool IsCopBody(const unsigned char* body);   // a MW cop car's rigid body (refreshed every frame)
+const mwdrive::CopDrivetrain* CopBodyDrivetrain(const unsigned char* body);   // B91: its MW attributes, or null
 void __fastcall ManualResetHook(void* player);
 unsigned long* ManualResetOriginal();
 void __stdcall TrafficRecoverHook(void* car);
@@ -79,6 +81,10 @@ bool TestCopInView(float maxDist, const char** name);
 bool TestWreckNearest(float maxDist);
 void* TestZonePick(float maxDist, float minDot);   // B28/NF1 -dmgzonetest: nearest unit in view
 bool TestZoneDamage(void* car, int zone);           // B28/NF1 -dmgzonetest
+// L32: MW EBecomeAICar / EBecomePlayerCar for a breaker moment (arrest.cpp) and the AI drive each frame
+bool MomentAiBegin();   // false: not started (no body / road net)
+void MomentAiEnd(const char* why);
+void MomentAiDrive(float dt);
 void TestDrivePlayer(float dt);
 // -bustme: the player car brakes to a halt (gas 0, brake 1) so the cops can bust it.
 bool TestCoastReady(); // hidden harness: moving player with a nearby cop on the same level

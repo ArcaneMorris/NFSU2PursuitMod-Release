@@ -110,7 +110,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 
 | Setting | Default | What it does |
 |---|---|---|
-| `Siren` / `SirenVolume` | 1 / 55 | Police sirens |
+| `Siren` / `SirenVolume` | 1 / 100 | Police sirens |
 | `Music` / `MusicVolume` | 1 / 70 | Most Wanted's interactive pursuit music, read from your Most Wanted install |
 | `CopChatter` / `CopChatterVolume` | 1 / 80 | Most Wanted's police radio, read from your Most Wanted install |
 | `RadioText` | 0 | Also prints radio lines on screen (always on when `CopChatter = 0`) |

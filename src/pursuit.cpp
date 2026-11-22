@@ -28,6 +28,7 @@
 #include "music.h"
 #include "chatter.h"
 #include "nativespeech.h"
+#include "mwmix.h"
 #include "mw_carspeech.h"
 #include "carpool.h"
 #include "mw_copcars.h"
@@ -48,6 +49,8 @@
 #include "cue.h"
 #include "u2hud.h"
 #include "copdamage.h"
+#include "mwchassis.h"
+#include "mw_copdrivetrain.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <intrin.h>
@@ -122,7 +125,7 @@ struct Cop {
     float noBody;        // seconds without a rigid body (not physically in the world)
     bool beltTrack = false; Vec3 beltFrom{}; double beltAt = 0;   // B77: window while U2's BeltMover (sim mode 4) carries it
     float fallen;        // seconds spent below the road surface (fell through the world)
-    float regain;        // seconds of renewed view after losing the suspect
+    float regain;        // MW AIVehiclePursuit mVisibiltyTestTimer: CanSeeTarget every 0.25 s (see the sight loop)
     Vec3 lastPos;        // last frame's position (U2's traffic teleporter shows up as a jump)
     bool havePos;
     float behindFor;     // seconds out of sight and far behind the suspect
@@ -151,6 +154,7 @@ struct Cop {
     bool offRoad;             // MW's current action: AIActionPursuitOffRoad (else AIActionRace)
     mwai::SpeedHistory offHist;   // AIActionPursuitOffRoad: the suspect's speed record (+0x60) and speed ramp (+0xB0)
     float offRamp;
+    float offThinkT = 0.0f, ramThinkT = 0.0f;   // the PursuitOffRoad / Ram speed ramps' think spans (L36, as L33's Race ramp)
     float vzMax = 0.0f, upMin = 1.0f;   // test diagnostic (B38 bounce): largest |vertical speed|, lowest body up.z since the last drive line
     bool mwSees;             // AIVehicle +0xA6: clear line to the suspect (set by DriveCop)
     double b23Log = 0;        // B23 telemetry rate limit
@@ -167,6 +171,13 @@ struct Cop {
     bool support = false;     // NF8: a HeavySupport RAM vehicle (Rhino, IPursuit vt+0x4C), goal AIGoalHeadOnRam
     double tiltLogAt = 0;     // B66 diagnostic: last tilted-Rhino log line
     bool headOnRam = false;   // its current action is AIActionHeadOnRam (priority 0.1 over Race; runs once begun)
+    float thinkAcc = 0.0f, heldSeek[2] = {}, heldWant = 0.0f;   // actions held between thinks ([Pursuit] CopThinkInterval)
+    bool thinkHeld = false, heldRamHold = false, heldUnstick = false;
+    bool unstickFwd = false;      // MW SetReverseOverride (0x4086E0) found the car reversing: the override drives forward
+    bool trafficAction = false;   // MW AIGoalPursuit's AIActionTraffic is the current action (search mode, DriveCop)
+    float trafficWant = 0.0f;     // its wanted speed (0x411820)
+    bool airFlag = false, airAction = false;   // MW AIActionAirborne +0x54 (no wheel on the ground) / it is the current action
+    float airTime = 0.0f;                      // AIActionAirborne +0x58 (never reset after the ctor, as MW)
     float avWall = 0, avCars = 0, avEdge = 0;   // last avoidance pushes (|W|, |C|, |R|), telemetry
     float edgeL = -1, edgeR = -1;   // B67 telemetry: last road edge distances from the left / right edge (nav span: width = sum; -1 none)
     int edgeSrc = 0;                // 0 none, 1 navigator span (0x406B70), 2 route node fallback
@@ -174,7 +185,14 @@ struct Cop {
     float b67Ref = -1.0f; double b67RefAt = 0.0;     // B67 diagnostic: speed a second ago
     float raceS, racePrevV;
     float raceAccF = 0.0f;    // B69: the ramp's measured acceleration, low-passed over 0.1 s (U2 frame jitter)
+    double rampLog = 0; float rampPull = 0, rampRise = 0, rampTime = 0;   // L33 ramp diagnostic (per 1 s window)
+    double pullTraceAt = -100; int pullTraceN = 0;                         // L33 pull-down trace (40 frames per 10 s)
+    float raceThinkT = 0.0f, raceThinkV = 0.0f;                            // L33: the ramp's think span and speed at its start
     float bumpV[3] = {}; double bumpLog = 0;   // last frame's velocity / last bump log (B3 diagnostic)
+    int sirenState = -1;           // MW AIVehiclePursuit +0x788 mSirenState (siren::Type, OFF -1), UpdateCopSiren
+    bool sirenInit = false;        // +0x78C mSirenInit
+    bool sirenTimers = false;      // mT_siren set (the AI's ctor / ResetInternals: here, its first siren update)
+    double tSiren[3] = {0, 0, 0};  // +0x790 mT_siren
 };
 
 struct CarInfo {
@@ -429,7 +447,7 @@ struct PatrolDrive {
     float ahead = -1;                  // telemetry: gap to the car ahead when 0x411820 slowed for it, else -1
     float stepAcc = 0, frac = 0, u = 0;   // MW's drive step at 60 Hz (0x408690 per sim tick): time owed, held outputs
     float seekDist = 0, seekAng = 0;   // telemetry: the seek point's distance (m) and bearing off the heading (deg, + left)
-    double nextThink = 0;              // the cop AI task (0x43CFF0 -> 0x43ADA0(0.5)): the action runs every 0.5 s
+    double nextThink = 0;              // the cop AI task (0x43B1C0 -> 0x43ADA0(0.125)): the action runs every 0.125 s
     // test diagnostic (B23 sway / B38 bounce) over 2 s: steering range, steering reversals, largest sideways slip and
     // vertical speed, lowest body up.z
     float dSteerLo = 1, dSteerHi = -1, dSlip = 0, dVz = 0, dUp = 1, dLastFrac = 0;
@@ -437,6 +455,7 @@ struct PatrolDrive {
     double dLog = 0, lastReset = -10;
 };
 std::map<void*, PatrolDrive> g_patrolDrive;
+std::map<void*, PatrolDrive> g_unitTraffic;   // the same for pursuit units while AIActionTraffic runs (DriveCop)
 void ResetPatrolSegments() {
     for (int& s : g_patrolSegs) s = -1;
     g_patrolSegCount = g_patrolSegNext = g_patrolScan = g_patrolPrune = 0;
@@ -766,15 +785,23 @@ bool HiddenLatch(void* car, bool sees) {
     return sees;
 }
 
-// MW line of sight: a cop sees `frontLOS` metres ahead of its car and `rearLOS` behind it.
+// MW AIVehicleCopCar::CanSeeTarget (0x416540, nfsmw AIVehicleCopCar.cpp :91) for a unit in a pursuit: out of sight at a
+// 3-D distance >= the pursuit level's frontLOSdistance (+0xB0), or >= rearLOSdistance (+0xB8) with dot(rigid body forward,
+// unit direction to the target) <= -0.3 (+0x7A4, ctor 0x43D270); out while IPursuit::PursuitMeterCanShowBusted is false
+// (search mode displayed and at most 2.5 s since the switch: !mCoolDownMeterDisplayed || mPursuitMeterModeTimer > 2.5);
+// else the world ray 0.5 m up (SightLineClear). Hidden latch as above. Until 2026-11-17 the mod split front / rear at
+// 90 deg on the 2-D distance and had no search-mode gate. [Pursuit] LowHeatSightScale (default 1 = MW) scales both ranges.
 bool CanSee(const CarInfo& c) {
     if (HiddenFromMe(c.car)) return false;
-    Vec3 toPlayer = g_playerPos - c.pos;
-    float d = Len2D(toPlayer);
-    if (d < 1.0f) return true;
-    bool inFront = Dot2D(toPlayer, c.heading) >= 0.0f;
-    float scale = g_heat <= 2 ? g_cfg.lowHeatSightScale : 1.0f;   // ini [Pursuit] LowHeatSightScale
-    if (d > (inFront ? H().frontLOS : H().rearLOS) * scale) return HiddenLatch(c.car, false);
+    const Vec3 toPlayer = g_playerPos - c.pos;
+    const float d = sqrtf(toPlayer.x * toPlayer.x + toPlayer.y * toPlayer.y + toPlayer.z * toPlayer.z);
+    const float scale = g_heat <= 2 ? g_cfg.lowHeatSightScale : 1.0f;   // ini [Pursuit] LowHeatSightScale
+    Vec3 f = c.heading;
+    if (const BYTE* rb = RigidBody(c.car)) { const float* r = reinterpret_cast<const float*>(rb + kRbMatrix); f = {r[0], r[1], r[2]}; }
+    const float fl = sqrtf(f.x * f.x + f.y * f.y + f.z * f.z);
+    const float dot = fl > 1e-4f && d > 1e-4f ? (f.x * toPlayer.x + f.y * toPlayer.y + f.z * toPlayer.z) / (fl * d) : 1.0f;
+    if (d >= H().frontLOS * scale || (d >= H().rearLOS * scale && dot <= -0.3f)) return HiddenLatch(c.car, false);
+    if (g_mode == Mode::Cooldown && g_searchTimer <= 2.5f) return HiddenLatch(c.car, false);   // PursuitMeterCanShowBusted
     return HiddenLatch(c.car, SightLineClear(c, d));
 }
 
@@ -1114,6 +1141,13 @@ const Perf& PlayerPerf() {
                     "stock type: %.0f kg, %.0f Nm, grip %.2f, top %.0f km/h, 0-100 %.1f s", p.mass, peak * 1000.0f, p.staticGrip,
                     p.top * 3.6f, ZeroTo100(p), stock.mass, stock.ok ? *std::max_element(stock.torque, stock.torque + 9) * 1000.0f : 0.0f,
                     stock.staticGrip, stock.top * 3.6f, stock.ok ? ZeroTo100(stock) : 0.0f);
+            if (!tuned.ok || fabsf(peak - oldPeak) > 1e-4f || fabsf(p.mass - tuned.mass) > 1.0f) {
+                // L33: the acceleration the race ramp takes for the player (MW AccelTor, player side) per 20 km/h, to
+                // compare with the measured acceleration (L33 player accel lines)
+                char tab[400]; int n = 0;
+                for (int k = 0; k <= 260; k += 20) n += sprintf_s(tab + n, sizeof(tab) - n, " %d:%.1f", k, Accel(p, k / 3.6f));
+                Log("L33 player accel model (m/s2 at km/h):%s", tab);
+            }
             tuned = p;
         } else tuned = Perf{};
     }
@@ -1128,6 +1162,7 @@ const Perf& PlayerPerf() {
 // controls for a unit are written into its navigator inside that copy, so nothing else changes them in between.
 struct NavControls { BYTE* nav; DWORD stamp; float gas, brake, handbrake; short steer; int gear; };
 NavControls g_navControls[16];
+void* g_stepProbeCar = nullptr;   // -stepprobe: the probed unit; NavBridgeHook logs what its physics gets (STEPNAV)
 DWORD g_origNavBridge = 0;
 int g_bridgeCalls = 0, g_bridgeHits = 0;   // telemetry
 // drive stats (B23 / 60 Hz step): unit frames driven, frames at full lock, steering reversals (|frac| > 0.3 on both
@@ -1183,6 +1218,13 @@ void __fastcall NavBridgeHook(BYTE* self) {
         for (auto& n : g_navControls)
             if (n.nav == nav && nav && GetTickCount() - n.stamp < 500) {
                 ++g_bridgeHits;
+                if (g_stepProbeCar && ReadAt<void*>(self, 0x34) == g_stepProbeCar) {
+                    // physics (mover +0x24) +0x128 gas / +0x12C brake: what the previous copy gave it (the copy follows this call)
+                    const BYTE* phys = ReadAt<const BYTE*>(self, 0x24);
+                    Log("STEPNAV sim %d nav gas %.2f brake %.2f -> writing gas %.2f brake %.2f | physics had gas %.2f brake %.2f",
+                        *reinterpret_cast<int*>(kSimTicks), ReadAt<float>(nav, 0x20C), ReadAt<float>(nav, 0x214), n.gas, n.brake,
+                        phys ? ReadAt<float>(phys, 0x128) : -1.0f, phys ? ReadAt<float>(phys, 0x12C) : -1.0f);
+                }
                 *reinterpret_cast<short*>(nav + 0x1E0) = n.steer;
                 *reinterpret_cast<float*>(nav + 0x20C) = n.gas;
                 *reinterpret_cast<float*>(nav + 0x214) = n.brake;
@@ -1278,7 +1320,8 @@ std::shared_ptr<wroad::Nav> NewUnitNav(void* car) {
 // +0x140 nav kept where it is on the road by MW's road matcher 0x441C80), then every 0.33 s (0x890694) a navigator
 // copied from that nav (vt+0xB4, 0x777660), mode 0, lane mask 3, type 2, is advanced with no wanted direction (straight
 // on at junctions) by its speed x 7.8 s plus 8 m (0x890DBC), at most 500 m (0x8916D0); AIActionRace routes its cops to
-// that point (+0x68, FindPath 0x788F30). (x 3.12 s behind pursuit vt+0x124 isn't ported.) g_suspectRoadDir = the
+// that point (+0x68, FindPath 0x788F30). With the pursuit's vt+0x124 (GetIsAJerk) set, 3.12 s instead of 7.8 s (0x442C0B /
+// 0x442C21: 0x40F9999A / 0x4047AE15; L32 audit 2026-11-17, was always 7.8 s). g_suspectRoadDir = the
 // tracked nav's direction (as 0x4141D0 sees it).
 Vec3 g_raceTarget{}, g_suspectRoadDir{0, 1, 0};
 bool g_raceTargetOk = false;
@@ -1312,7 +1355,9 @@ void UpdateRaceTarget() {
     ahead.laneSel = 3;
     ahead.navType = 2;
     const float none[3] = {0, 0, 0};   // 0x8A2FB4
-    ahead.Advance(std::min(sp * 7.8f + 8.0f, 500.0f), none, 0.0f);
+    static bool s_jerkLead = false;
+    if (s_jerkLead != g_jerk.on) { s_jerkLead = g_jerk.on; Log("race target: lead %.2f s x suspect speed %.0f km/h (%s)", g_jerk.on ? 3.12f : 7.8f, sp * 3.6f, g_jerk.on ? "jerk, 0x442C21" : "0x442C0B"); }
+    ahead.Advance(std::min(sp * (g_jerk.on ? 3.12f : 7.8f) + 8.0f, 500.0f), none, 0.0f);
     g_raceTarget = FromMW(ahead.pos);
     static double s_log = -100;   // test diagnostic: the tracking's matches and where its nav is
     if (g_now - s_log > 10.0) {
@@ -1329,6 +1374,19 @@ void UpdateRaceTarget() {
 float CopAccelMult(const CarInfo& ci) {
     for (const auto& m : mwcars::kCopCars) if (!_stricmp(m.name, ci.model)) return m.accelMult;
     return 1.05f;
+}
+// aivehicle/<car> MAXIMUM_AI_SPEED (km/h; MW 0x4141D0 reads [[IVehicleAI vt+0x94]+8]+8) and TopSpeedMultiplier (0xEC57E16B,
+// 0x4141D0 / 0x40A5E0 callers) of the unit's own MW car (mw_copcars.h); copmidsize's 280 / 1.6 for a model not listed.
+// L32 (2026-11-17): every unit used copmidsize's values before.
+// -copai280 (hidden-test A/B only): the old copmidsize values for every unit.
+bool CopAi280() { static const bool on = bgtest::On() && strstr(GetCommandLineA(), "-copai280"); return on; }
+float CopMaxAiKmh(const CarInfo& ci) {
+    if (!CopAi280()) for (const auto& m : mwcars::kCopCars) if (!_stricmp(m.name, ci.model)) return m.maxAiSpeed;
+    return 280.0f;
+}
+float CopTopSpeedMult(const CarInfo& ci) {
+    if (!CopAi280()) for (const auto& m : mwcars::kCopCars) if (!_stricmp(m.name, ci.model)) return m.topSpeedMult;
+    return 1.6f;
 }
 
 // B69: MW AIActionRace::ComputePotentials in free roam (mw_copai.h RacePotentials): min(cop, player) grip and top speed.
@@ -1413,9 +1471,21 @@ float CarHalfWidth(void* car) {
 // of such a car (AvoidableManager.cpp:89-104). U2: a car with a rigid body (sim mode 1 / 3) that isn't frozen. Until
 // 2026-11-13 the mod counted every car U2 lists in the world, including the inactive traffic cars the MW traffic manager
 // (P11) leaves frozen and undrawn (sim 0, no rigid body; live23 logged 63 near the player) and lane followers (sim 4).
+// P14 (2026-11-21, user: MW cops sway round traffic, the mod's don't): U2's ordinary moving traffic is driven by the lane
+// follower (sim 4, 0x59EC80), which has no rigid body, so B78's rigid-body test dropped every moving traffic car from both
+// lists and units drove into traffic as if it wasn't there. In MW an active traffic car is an AIVehicle with a rigid body
+// (MW traffic always runs physics), so it is avoidable: U2 adaptation, a lane follower counts as active (it is drawn and
+// moving). CarCapsule / NavCarOf read its pose from the body and its velocity from car +0x70. IsActive() for a traffic car
+// = not inactive in the MW traffic manager (TrafficHidden, AI +0x77D): hidden traffic can still sit in sim 4 for a while.
+// That flag belongs to U2's traffic driver only (class 3, driver type 4), so the player's and the units' drivers are
+// never read there (review 2026-11-21).
+bool TrafficHidden(void* car);
 bool Avoidable(void* car) {
     __try {
-        return car && ReadAt<int>(car, kCarSimMode) != SIM_FROZEN && RigidBody(car) != nullptr;
+        if (!car) return false;
+        const int sim = ReadAt<int>(car, kCarSimMode);
+        const bool trafficDriver = CarClass(car) == 3 && CarDriverType(car) == DRIVER_TRAFFIC;
+        return sim != SIM_FROZEN && !(trafficDriver && TrafficHidden(car)) && (sim == SIM_LANE || RigidBody(car) != nullptr);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
@@ -1446,6 +1516,69 @@ mwai::V3 CarAvoidance(void* self, float p4, float p5) {
     for (const auto& c : g_cars) if (c.car && c.inWorld) add(c.car);
     add(g_playerCar);
     return sum;
+}
+
+// P14 diagnostic (2026-11-21): over 10 s, the Race nav updates' avoid lists (traffic cars by simulator), the cars that
+// narrowed a unit's road (0x775BE0) by kind, how often the drive target was an avoidable occlusion (+0x5C), and a check
+// of a lane follower's velocity (car +0x70) against its movement.
+bool NavCarOf(void* car, wroad::NavCar* out);
+void P14AvoidStats(const Cop& c, void* const* cars, int n, DWORD cutMask, bool avoidOccluded) {
+    static int s_updates = 0, s_listTraffic = 0, s_listLane = 0, s_cutTraffic = 0, s_cutLane = 0, s_cutCop = 0, s_cutPlayer = 0,
+               s_occluded = 0, s_velN = 0;
+    static float s_velErr = 0, s_velSpd = 0, s_fwdCos = 0, s_aheadMin = 1e9f;
+    static int s_ahead = 0;
+    static double s_at = 0;
+    ++s_updates;
+    if (avoidOccluded) ++s_occluded;
+    for (int i = 0; i < n && i < 32; ++i) {
+        void* o = cars[i];
+        if (!o) continue;
+        const bool player = o == g_playerCar, cop = !player && Managed(o);
+        const bool lane = ReadAt<int>(o, kCarSimMode) == SIM_LANE;
+        if (!player && !cop) {
+            ++s_listTraffic;
+            if (lane) ++s_listLane;
+            const CarInfo* oi = lane ? InfoFor(o) : nullptr;
+            // a lane follower ahead of the unit within 3 m of its line, 60 m on (every update, not only sampled ones)
+            if (oi && oi->speed > 3.0f) {
+                const CarInfo* mi = InfoFor(c.car);
+                if (mi && mi->speed > 3.0f) {
+                    const Vec3 d = oi->pos - mi->pos, h = mi->vel * (1.0f / mi->speed);
+                    const float along = d.x * h.x + d.y * h.y, side = fabsf(d.x * h.y - d.y * h.x);
+                    if (along > 0.0f && along < 60.0f && side < 3.0f) { ++s_ahead; s_aheadMin = std::min(s_aheadMin, along); }
+                }
+            }
+            if (lane && s_velN < 2000) {
+                if (oi && oi->speed > 3.0f) {
+                    const float* v = reinterpret_cast<const float*>(static_cast<BYTE*>(o) + 0x70);
+                    s_velErr += Len(Vec3{v[0], v[1], v[2]} - oi->vel);
+                    s_velSpd += oi->speed;
+                    wroad::NavCar nc;
+                    if (NavCarOf(o, &nc)) {   // the body's forward axis against the direction it moves (MW frame)
+                        const float vl = sqrtf(nc.vel[0] * nc.vel[0] + nc.vel[2] * nc.vel[2]);
+                        if (vl > 0.1f) s_fwdCos += (nc.fwd[0] * nc.vel[0] + nc.fwd[2] * nc.vel[2]) / vl;
+                    }
+                    ++s_velN;
+                }
+            }
+        }
+        if (cutMask & (1u << i)) {
+            if (player) ++s_cutPlayer;
+            else if (cop) ++s_cutCop;
+            else { ++s_cutTraffic; if (lane) ++s_cutLane; }
+        }
+    }
+    if (g_now - s_at < 10.0) return;
+    s_at = g_now;
+    Log("P14 avoid: %d race nav updates (unit %d last), traffic in the lists %d (lane followers %d); road narrowed by traffic %d "
+        "(lane followers %d), police %d, player %d; avoidable occlusion %d; lane follower +0x70 vs moved: err %.1f m/s at %.1f m/s, "
+        "body fwd . travel %.2f (%d); lane followers in a unit's line ahead (< 3 m, 60 m): %d, nearest %.0f m",
+        s_updates, c.unit, s_listTraffic, s_listLane, s_cutTraffic, s_cutLane, s_cutCop, s_cutPlayer, s_occluded,
+        s_velN ? s_velErr / s_velN : 0.0f, s_velN ? s_velSpd / s_velN : 0.0f, s_velN ? s_fwdCos / s_velN : 0.0f, s_velN,
+        s_ahead, s_ahead ? s_aheadMin : 0.0f);
+    s_fwdCos = 0; s_ahead = 0; s_aheadMin = 1e9f;
+    s_updates = s_listTraffic = s_listLane = s_cutTraffic = s_cutLane = s_cutCop = s_cutPlayer = s_occluded = s_velN = 0;
+    s_velErr = s_velSpd = 0;
 }
 
 // B78 diagnostic: a unit whose car push exceeds 5 m/s names the car (at most once a second per unit).
@@ -1493,10 +1626,25 @@ bool NavCarOf(void* car, wroad::NavCar* out) {
 
 // MW 0x775A20: the vehicles near a unit (its AI's list, vt+0x6C, at most 0x20) for 0x775BE0. U2 stand-in as
 // CarAvoidance: every avoidable car (B78) in the world and the player's, nearest first.
-int NavCarsNear(void* self, const float* pos, wroad::NavCar* out, int max) {
+// WRoadNav::FetchAvoidables (nfsmw WRoadNetwork.cpp:1629): a cop in formation (IPursuitAI::GetInFormation) leaves out
+// its pursuit's target and the other cops of that pursuit that are in formation, so its road isn't narrowed round the
+// suspect it is driving past to a slot ahead, nor round the block's other cars (rolling block, user 2026-11-21: the side
+// cars held beside the player instead of lining up in front; live36 rolling-block units sat a median 0-9 m alongside or
+// behind, short of their 14 m slots). U2 stand-in: every managed unit is in the player's pursuit.
+int NavCarsNear(void* self, const float* pos, wroad::NavCar* out, int max, void** carsOut = nullptr) {
     std::vector<std::pair<float, void*>> cars;
+    bool formationCop = false;
+    static const bool noFilter = strstr(GetCommandLineA(), "-noformfilter") != nullptr;   // A/B test: the old (filterless) list
+    if (g_mode != Mode::Idle && !noFilter)
+        for (const auto& c : g_cops) if (c.car == self) { formationCop = c.inFormation; break; }
+    auto skipForFormation = [&](void* car) {
+        if (!formationCop) return false;
+        if (car == g_playerCar) return true;
+        for (const auto& c : g_cops) if (c.car == car) return c.inFormation;
+        return false;
+    };
     auto add = [&](void* car) {
-        if (!car || car == self || !Avoidable(car)) return;
+        if (!car || car == self || !Avoidable(car) || skipForFormation(car)) return;
         const float* p = reinterpret_cast<const float*>(static_cast<BYTE*>(car) + 0x60);
         cars.push_back({(p[0] - pos[0]) * (p[0] - pos[0]) + (p[1] - pos[1]) * (p[1] - pos[1]), car});
     };
@@ -1506,7 +1654,10 @@ int NavCarsNear(void* self, const float* pos, wroad::NavCar* out, int max) {
     int n = 0;
     for (const auto& c : cars) {
         if (n >= max) break;
-        if (NavCarOf(c.second, &out[n])) ++n;
+        if (NavCarOf(c.second, &out[n])) {
+            if (carsOut) carsOut[n] = c.second;
+            ++n;
+        }
     }
     return n;
 }
@@ -1674,6 +1825,21 @@ mwai::V3 OffRoadNavSeek(Cop& c, const float pos[3], const float vel[3], float hx
 
 mwai::V3 HeadOnRamSeek(const float* own, float ownSpeed, const float* tgt, const float* tv);
 void* g_pitCar = nullptr;   // -dbpittest: the trial's unit (TestPit)
+int CopWheelsOnGround(const BYTE* rb);   // L32 (defined with g_copBodies)
+void TrafficStep(void* carp, const CarInfo& ci, PatrolDrive& pd, const float* targetDir, bool searchSpeeds, bool stepDue, int unit);
+// L36 port fix (user 2026-11-21: rolling block side cars held beside the player instead of lining up in front): MW runs
+// AIActionPursuitOffRoad::Update and AIActionRam::Update, their performance_limiter ramps included (nfsmw AIAction.cpp:20,
+// speed.exe 0x40A5E0), in the cop's think task every 0.125 s (AIVehiclePursuit 0x43B1C0 -> 0x43ADA0(0.125)), as L33 found
+// for AIActionRace. The mod stepped both ramps every frame on U2's per-frame speed, whose one-frame dips (L33: -26..-59
+// m/s2 on full gas) pull the limiter down to the car's own speed ((limit - speed) / 5 km/h squared), so the wanted
+// speed stayed a few km/h over the unit's own and it couldn't pull 14 m ahead to its slot. True on the frame the action
+// outputs are sampled ([Pursuit] CopThinkInterval, the same test as the Race ramp; 0 / -perframeai: every frame).
+bool ActionThinkTick(const Cop& c, float dt) {
+    static const bool perFrame = strstr(GetCommandLineA(), "-perframeai") != nullptr;
+    const float step = perFrame ? 0.0f : g_cfg.copThinkInterval;
+    return step <= 0.0f || !c.thinkHeld || c.thinkAcc + dt >= step;
+}
+
 void DriveCop(Cop& c, const CarInfo& ci, float dt) {
     if (dt <= 0 || dt > 0.2f) return;
     BYTE* car = static_cast<BYTE*>(c.car);
@@ -1747,6 +1913,28 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         c.fleeGoalSet = true;
     }
     const bool useNav = g_cfg.copPhysicsDriving && rb && wroad::Loaded();
+    // MW AIGoalPursuit (ctor 0x43B800) also lists AIActionTraffic for every non-player owner (factory score 0.1, ctor
+    // 0x41FE30, vt 0x89100C): attemptable while the pursuit's suspect is out of sight (nfsmw AIActionTraffic::
+    // CanBeAttempted: pursuit vt+0x28 IsPerpInSight false = no cop saw the suspect for 7 s, g_sinceSeen), finished once it
+    // is in sight again (IsFinished). In the goal update 0x42B070 it replaces Race (0), PursuitOffRoad (0.01) and Airborne
+    // (0); GetUnstuck / TooDamaged (high) replace it. The Ram / PIT / HeadOnRam / FleePursuit / StopShort goals don't
+    // list it (c.goal set, c.support, c.fleeing). Until 2026-11-17 the port had none for units (B17 read AIActionRace
+    // only): in search mode they kept racing to the suspect's live position.
+    {
+        // (the choice doesn't depend on this frame's rigid body: live 2026-11-17 hidden run, a unit bumping a wall lost it
+        // for single frames and Traffic restarted every ~0.45 s; the nav part below still needs it)
+        const bool traffic = g_cfg.copPhysicsDriving && wroad::Loaded() && c.goal == mwai::GOAL_NONE && !c.fleeing && !c.support &&
+                             !c.ramming && !c.headOnRam && g_sinceSeen >= kLoseSightTime;
+        if (traffic != c.trafficAction) {
+            c.trafficAction = traffic;
+            g_unitTraffic.erase(c.car);   // a new BeginAction (0x420180) each time it takes over
+            c.raceBegun = false;          // Race begins again after it (0x42EF90)
+            if (traffic) { c.offRoad = false; c.airAction = false; c.revGear = false; }
+            Log("unit %d: MW action %s (suspect unseen %.1f s, dist %.0f%s%s%s%s%s)", c.unit, traffic ? "Traffic" : "Traffic finished",
+                g_sinceSeen, c.dist, c.goal != mwai::GOAL_NONE ? ", goal set" : "", c.fleeing ? ", fleeing" : "",
+                c.support ? ", support" : "", c.ramming || c.headOnRam ? ", ramming" : "", !wroad::Loaded() ? ", no road net" : "");
+        }
+    }
     if (useNav) {
         // MW AIActionRace (0x428720) on MW's WRoadNav (wroad.h): the unit's own navigator (cop: mode 0, path buffer, lane
         // mask 0; type 3 on FindPath's path, type 2 without one) is kept the straight-line distance L ahead (0x414960: circle /
@@ -1778,7 +1966,34 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             nav.navType = 2;
             Log("unit %d: nav placed on segment %d (%s)", c.unit, nav.seg, nav.valid ? "ok" : "no road");
         }
-        if (nav.valid && (c.ramming || c.headOnRam || c.offRoad)) {
+        if (c.trafficAction) {
+            // AIActionTraffic (TrafficStep): the drive-to nav in traffic lanes (type 1, lane mask 1), its look-ahead point
+            // moved towards the suspect at junctions (0x411A70: the AI target's direction); seek and wanted speed every
+            // 0.125 s think; DoDriving(3) (0x411F80: no reverse rule, below)
+            PatrolDrive& td = g_unitTraffic[c.car];
+            td.nav = c.nav;
+            if (c.mwReverse > 0.0f) td.begun = false;   // GetUnstuck runs over it; Traffic begins again after (0x420180)
+            else {
+                float D[3];
+                ToMWv(g_playerPos.x - pos[0], g_playerPos.y - pos[1], g_playerPos.z - pos[2], D);
+                const float dlen = sqrtf(D[0] * D[0] + D[1] * D[1] + D[2] * D[2]);
+                if (dlen > 1e-3f) { D[0] /= dlen; D[1] /= dlen; D[2] /= dlen; }
+                const auto mv = g_mwVehicles.find(c.car);
+                TrafficStep(c.car, ci, td, dlen > 1e-3f ? D : nullptr, mv != g_mwVehicles.end() && mv->second.age > 0.0f,
+                            c.stepAcc + dt >= 1.0f / 60.0f, c.unit);
+            }
+            // (a Traffic that took over during GetUnstuck has no seek yet: the nav position, as Ram's, until it begins;
+            // review 2026-11-20: the empty seek was the world origin)
+            const bool haveSeek = td.seek[0] != 0.0f || td.seek[1] != 0.0f || td.seek[2] != 0.0f;
+            const Vec3 s3 = FromMW(haveSeek ? td.seek : nav.pos);
+            tx = s3.x; ty = s3.y; tz = s3.z + 0.4f;
+            const Vec3 np = FromMW(nav.pos);
+            navRay = {np.x, np.y, np.z + 0.4f};
+            navRaySet = true;
+            haveNav = nav.valid;
+            raceCurv = td.curv;
+            c.trafficWant = td.want;
+        } else if (nav.valid && (c.ramming || c.headOnRam || c.offRoad)) {
             // MW: only AIActionRace moves the drive-to nav (nfsmw AIActionRam.cpp / AIActionHeadOnRam.cpp never touch it;
             // AIActionPursuitOffRoad moves it itself, OffRoadNavSeek below: B23, 2026-11-15);
             // while Ram / HeadOnRam runs, AIVehicleCopCar::Update's UpdateRoadNavInfo tests the point Race left. Until live20
@@ -1793,7 +2008,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             nav.laneSel = 0;   // 0x428720: +0x80 = 0 for a cop
             // 0x776600(1)'s car avoidance (0x775BE0): the unit and the cars near it
             wroad::NavCar self{}, nearCars[32];
-            int nearCount = NavCarOf(c.car, &self) ? NavCarsNear(c.car, pos, nearCars, 32) : 0;
+            void* nearPtrs[32] = {};
+            int nearCount = NavCarOf(c.car, &self) ? NavCarsNear(c.car, pos, nearCars, 32, nearPtrs) : 0;
             nav.self = nearCount > 0 ? &self : nullptr;
             nav.others = nearCars;
             nav.otherCount = nearCount;
@@ -1805,6 +2021,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 wroad::FindPath(nav, GA, nullptr);
             }
             wroad::RaceNavPoint(nav, P, V, look, G);
+            P14AvoidStats(c, nearPtrs, nearCount, nav.cutMask, nav.sideR != 0);
             nav.self = nullptr;
             nav.others = nullptr;
             nav.otherCount = 0;
@@ -1933,12 +2150,12 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         }
         c.mwSeesNav = seeNav;
         // A formation goal's first action, AIActionRam (priority 0.1, over PursuitOffRoad's 0.01), can be attempted
-        // while the goal runs and both sight flags are set (0x406F30 / 0x406F10; its IPursuitAI vt+0x64 check isn't
-        // ported); it is finished when either flag drops (0x406F80).
+        // while the goal runs and both sight flags are set (0x406F30 / 0x406F10; its IPursuitAI vt+0x64 GetChicken is
+        // never set in MW, so it always passes); it is finished when either flag drops (0x406F80).
         bool ram = c.goal != mwai::GOAL_NONE && seeSuspect && seeNav && !c.fleeing && !c.support;
         // NF8: a Rhino's AIGoalHeadOnRam has HeadOnRam (priority 0.1, 0x421480), Race, TooDamaged, GetUnstuck and
         // Airborne - no Ram or PursuitOffRoad. HeadOnRam can be attempted with both sight flags (0x406E80; its cop iface
-        // vt+0x64 check isn't ported, as for Ram) and goes on while the target's +0x2C byte is clear (0x406ED0), which
+        // vt+0x64 GetChicken always passes, as for Ram) and goes on while the target's +0x2C byte is clear (0x406ED0), which
         // nothing sets: once begun it runs until the goal ends.
         if (c.support && !c.headOnRam && seeSuspect && seeNav) {
             c.headOnRam = true;
@@ -1946,17 +2163,19 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         }
         if (ram != c.ramming) {
             c.ramming = ram;
-            if (ram) c.ramRamp = vx * bhx + vy * bhy;   // begin 0x4135B0: the action's ramp from the current speed
+            if (ram) { c.ramRamp = vx * bhx + vy * bhy; c.ramThinkT = 0.0f; }   // begin 0x4135B0: the action's ramp from the current speed
             Log("unit %d: MW action %s (goal %d, B %.1f %.1f, dist %.0f, sees suspect %d, sees nav %d, nav %.0f m)", c.unit,
                 ram ? "Ram" : "Ram finished", c.goal, c.goalB[0], c.goalB[1], dist3, seeSuspect, seeNav,
                 hypotf(navAt.x - pos[0], navAt.y - pos[1]));
         }
-        direct = !ram && inRange && seeSuspect && seeNav && !c.fleeing && !c.support;   // fleeing: AIActionRace only (its +0x66 branch)
+        direct = !ram && inRange && seeSuspect && seeNav && !c.fleeing && !c.support   // fleeing: AIActionRace only (its +0x66 branch)
+                 && !c.trafficAction;   // PursuitOffRoad (0.01) doesn't replace Traffic (0.1)
         if (direct != c.offRoad) {
             c.offRoad = direct;
             if (direct) {   // AIActionPursuitOffRoad begin (0x412200): speed record and ramp from the current speeds
                 c.offHist.Reset(sqrtf(g_vel.x * g_vel.x + g_vel.y * g_vel.y + g_vel.z * g_vel.z));
                 c.offRamp = vx * bhx + vy * bhy;
+                c.offThinkT = 0.0f;
                 // B23: the drive-to nav at the car, SELECT_CURRENT_LANE (OffRoadNavReset)
                 if (c.nav && wroad::Loaded()) { const float v3[3] = {vx, vy, vz}; OffRoadNavReset(c, pos, v3, bhx, bhy, 1); }
             }
@@ -1969,6 +2188,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
     float dx = tx - pos[0], dy = ty - pos[1], dl = sqrtf(dx * dx + dy * dy);
     if (dl < 0.5f) return;
     dx /= dl; dy /= dl;
+    float seekDist = dl;   // distance of the point the unit steers at (held between thinks, CopThinkInterval)
     float angle = atan2f(hx * dy - hy * dx, hx * dx + hy * dy);   // + = target to the left
 
     // speed: top speed by heat, the bends ahead, the current heading error, the suspect when close
@@ -1978,11 +2198,12 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
     if (g_cfg.copPhysicsDriving && rb) {
         // MW's wanted speed (speed.exe 0x4141D0) on the way in: without a formation spot (AIVehicle +0x64 clear) MW
         // drives at the road's cornering speed (0x407940) - as fast as the road allows; the car's own engine and
-        // speed limiter cap it, and MAXIMUM_AI_SPEED (aivehicle/copmidsize 280 km/h) above that. (The route's bend
+        // speed limiter cap it, and the unit's MAXIMUM_AI_SPEED (aivehicle/<car>) above that. (The route's bend
         // limit stands in for MW's cornering function.) MW's catch-up gains apply only to a unit holding a spot
         // next to the suspect (the direct case below); using them on the way in had units 100-200 m back "ahead"
         // of the suspect along its line, crawling at the 10 km/h floor.
-        want = std::min(perf.ok ? std::min(perf.top, 280.0f / 3.6f) : 280.0f / 3.6f, cornerLimit);   // replaced below (Race)
+        const float maxAi = CopMaxAiKmh(ci) / 3.6f;
+        want = std::min(perf.ok ? std::min(perf.top, maxAi) : maxAi, cornerLimit);   // replaced below (Race)
     }
     float a = fabsf(angle);
     // heading error caps (kinematic driver only): MW's physically driven units keep their wanted speed and only
@@ -2020,7 +2241,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         // brake alternate frame by frame with the car never moving (Ram, obs-stall1 2026-10-23: 40 % gas / 60 % brake,
         // spd -0.02..0, 10+ s).
         const float rampSpd = fabsf(spd) < 0.5f ? 0.01f : spd;
-        if (direct) c.raceBegun = false;
+        if (c.trafficAction) want = c.trafficWant;   // AIActionTraffic's wanted speed (0x411820, TrafficStep), no Race ramp
+        else if (direct) c.raceBegun = false;
         else {
             // MW AIActionRace (0x428720) speed: wanted speed 0x4141D0 (mw_copai.h RaceWantedSpeed: the cop chasing its
             // pursuit target, suspect's predicted point g_raceTarget, cornering 0x407940 on the route's curvature),
@@ -2034,6 +2256,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 c.raceS = std::max(spd, 0.0f);
                 c.racePrevV = spd;
                 c.raceAccF = 0.0f;
+                c.raceThinkT = 0.0f;
+                c.raceThinkV = spd;
                 c.raceBegun = true;
                 // 0x42EF90's navigator part: type 2, lane mask 0, path buffer on and restarted (0x774230), then
                 // ResetDriveToNav(2) (0x422610: back on the road at the car, its search dropped)
@@ -2057,11 +2281,18 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             V3 tgt = g_raceTargetOk ? V3{g_raceTarget.x, g_raceTarget.y, g_raceTarget.z} : V3{g_playerPos.x + g_heading.x * 50.0f, g_playerPos.y + g_heading.y * 50.0f, g_playerPos.z};
             constexpr float kCopSkill = 1.0f;   // 0x4334E0
             const mwai::RacePotentials pot = RacePotentialsNow(ci);   // B69: MW free-roam min(cop, player)
-            float wantRace = c.fleeing ? mwai::FleeWantedSpeed(raceCurv, kCopSkill, pot, g_jerk.on)
+            float wantRace = c.fleeing ? mwai::FleeWantedSpeed(raceCurv, kCopSkill, pot, CopTopSpeedMult(ci), g_jerk.on)
                            : mwai::RaceWantedSpeed({pos[0], pos[1], pos[2]}, {fr[0], fr[1], fr[2]}, {tx, ty, tz},
                                                    {g_playerPos.x, g_playerPos.y, g_playerPos.z},
                                                    sqrtf(g_vel.x * g_vel.x + g_vel.y * g_vel.y + g_vel.z * g_vel.z), tgt,
-                                                   {g_suspectRoadDir.x, g_suspectRoadDir.y, 0.0f}, raceCurv, kCopSkill, pot, g_jerk.on);
+                                                   {g_suspectRoadDir.x, g_suspectRoadDir.y, 0.0f}, raceCurv, kCopSkill, pot,
+                                                   CopMaxAiKmh(ci), CopTopSpeedMult(ci), g_jerk.on);
+            {   // L32: the unit's own aivehicle figures, once per unit
+                static std::set<int> s_logged;
+                if (s_logged.insert(c.unit).second)
+                    Log("L32 race planner: unit %d %s MAXIMUM_AI_SPEED %.0f km/h, TopSpeedMultiplier %.2f%s", c.unit, ci.model,
+                        CopMaxAiKmh(ci), CopTopSpeedMult(ci), CopAi280() ? " (-copai280)" : "");
+            }
             const float raceV = std::max(c.raceS, spd);
             const Perf& sp = PlayerPerf();
             const bool own = RaceOwnCar();
@@ -2078,9 +2309,55 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             // -8 (b69r2-h2f-diag), and each such dip below minus the planned ~3.5-9 m/s^2 pulled the ramp down
             // (10-20 times per 2 s). Slowing from a slope or contact lasts longer and still pulls it down.
             c.raceAccF += (accelNow - c.raceAccF) * std::min(dt / 0.1f, 1.0f);
-            float rampAccelNow = RaceOwnCar() ? accelNow : c.raceAccF;
-            if (rampAccelNow < 0.0f && c.pedal < 0.0f && !RaceOwnCar()) rampAccelNow = 0.0f;
-            mwai::RaceRamp(c.raceS, wantRace, spd, rampAccelNow, acc, kCopSkill, dt);
+            // L33 port fix: MW's AIActionRace::Update (ramp included) runs in the cop's think task every 0.125 s
+            // (AIVehiclePursuit 0x43B1C0 -> 0x43ADA0(0.125)), so actual_acceleration = (speed - mLastSpeed) / dT spans
+            // 0.125 s and the ramp moves once per think. The mod ran the ramp every frame (hidden bg-l33-pull: 98 % of the
+            // pull-down came from single frames reading -26..-59 m/s2 on full gas, straight, no contact: U2's physics
+            // stepping, while the speed rose steadily ~4.4 m/s2). Now on the think tick ([Pursuit] CopThinkInterval, the
+            // same phase as the action sampling below) with MW's span; CopThinkInterval = 0 / -perframeai keep the per-frame
+            // ramp with the 0.1 s low-pass (the second B69 adaptation, needed only there).
+            static const bool perFrameRamp = strstr(GetCommandLineA(), "-perframeai") != nullptr;
+            const float rampStep = perFrameRamp ? 0.0f : g_cfg.copThinkInterval;
+            c.raceThinkT += dt;
+            const bool rampThink = rampStep <= 0.0f || !c.thinkHeld || c.thinkAcc + dt >= rampStep;
+            const float rdt = rampThink ? c.raceThinkT : 0.0f;
+            float rampAccelNow = 0.0f;
+            if (rampThink) {
+                rampAccelNow = RaceOwnCar() ? accelNow : rampStep > 0.0f ? (rdt < 0.5f ? (spd - c.raceThinkV) / rdt : 0.0f) : c.raceAccF;
+                c.raceThinkV = spd;
+                c.raceThinkT = 0.0f;
+            }
+            // (off with MW's tyres / drivetrain, mwchassis: the unit answers the pedals as MW's car does, so the brake pulses
+            // this held off don't happen and MW 0x428D14's input is used as MW reads it)
+            if (rampAccelNow < 0.0f && c.pedal < 0.0f && !RaceOwnCar() && !mwchassis::On()) rampAccelNow = 0.0f;
+            const float rampBefore = c.raceS;
+            const float pull = (rampThink && rampAccelNow < 0.0f && c.raceS < wantRace && c.raceS > spd) ? std::min(rampAccelNow + acc, 0.0f) * rdt : 0.0f;
+            if (pull < 0.0f) {   // L33 pull-down trace: each update that pulls the ramp down, with what the car was doing
+                if (g_now - c.pullTraceAt > 10.0) { c.pullTraceAt = g_now; c.pullTraceN = 0; }
+                if (c.pullTraceN < 40) {
+                    ++c.pullTraceN;
+                    const float jx = vel[0] - c.bumpV[0], jy = vel[1] - c.bumpV[1], jz = vel[2] - c.bumpV[2];
+                    const float v3 = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+                    Log("L33 pull unit %d: %.0f km/h, ramp %+.1f km/h over, accel raw %+.2f filtered %+.2f, pull %.2f m/s2 | last output %+.2f "
+                        "pedal %+.2f steer %+.2f, fwd up %+.3f, jolt %.2f m/s, side %.1f m/s, air %d, dist %.0f, hit %.1f s ago",
+                        c.unit, spd * 3.6f, (c.raceS - spd) * 3.6f, accelNow, rampAccelNow, pull / rdt, c.lastU, c.pedal, c.lastFrac, fr[2],
+                        sqrtf(jx * jx + jy * jy + jz * jz), sqrtf(std::max(v3 * v3 - spd * spd, 0.0f)), int(c.airFlag), c.dist,
+                        float(g_now - c.lastHit));
+                }
+            }
+            if (rampThink) mwai::RaceRamp(c.raceS, wantRace, spd, rampAccelNow, acc, kCopSkill, rdt);
+            {   // L33 diagnostic: what holds a far unit's ramp (rise per s vs the planned acceleration, pull-downs, brake share)
+                c.rampPull += pull; c.rampRise += c.raceS - rampBefore; c.rampTime += dt;
+                if (g_now - c.rampLog >= 1.0) {
+                    if (c.dist > 60.0f && c.rampTime > 0.0f)
+                        Log("L33 ramp unit %d: dist %.0f m, speed %.0f km/h, ramp %.0f, wanted %.0f, suspect %.0f km/h | ramp rise %.2f m/s2 "
+                            "(pull-down %.2f), planned %.2f (cop %.2f, player model %.2f at %.0f km/h), measured %.2f, pedal %+.2f",
+                            c.unit, c.dist, spd * 3.6f, c.raceS * 3.6f, wantRace * 3.6f, Len2D(g_vel) * 3.6f, c.rampRise / c.rampTime,
+                            c.rampPull / c.rampTime, acc, mwai::CopAccelAt(*pot.cop, raceV), g_playerCar && sp.ok ? Accel(sp, raceV) : -1.0f,
+                            raceV * 3.6f, c.raceAccF, c.pedal);
+                    c.rampLog = g_now; c.rampPull = c.rampRise = c.rampTime = 0.0f;
+                }
+            }
             want = c.raceS;
             float vl3 = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
             float nx = tx - pos[0], ny = ty - pos[1], nz = tz - pos[2], nl = sqrtf(nx * nx + ny * ny + nz * nz);
@@ -2100,7 +2377,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 if (c.roadTrack->ahead.valid) {
                     const Vec3 fp = FromMW(c.roadTrack->ahead.pos);
                     float sx = fp.x - pos[0], sy = fp.y - pos[1], sl = hypotf(sx, sy);
-                    if (sl > 0.5f) { dx = sx / sl; dy = sy / sl; }
+                    if (sl > 0.5f) { dx = sx / sl; dy = sy / sl; seekDist = sl; }
                     static double s_log = 0;
                     if (g_now - s_log > 2.0) {
                         s_log = g_now;
@@ -2129,7 +2406,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             const float sm[3] = {seekM.x, seekM.y, seekM.z};
             const Vec3 seek = FromMW(sm);
             const float sx = seek.x - pos[0], sy = seek.y - pos[1], sl = hypotf(sx, sy);
-            if (sl > 0.01f) { dx = sx / sl; dy = sy / sl; } else { dx = bhx; dy = bhy; }
+            if (sl > 0.01f) { dx = sx / sl; dy = sy / sl; seekDist = sl; } else { dx = bhx; dy = bhy; }
             want = 27.777779f;   // 0x41DE38E4
             c.dbgTl0 = sl;
         } else if (c.ramming) {
@@ -2137,7 +2414,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             // offset B in the suspect's frame, led along its velocity), wanted speed |travel| capped by the action's
             // ramp (+0x64, 0x40A5E0): the current speed rising by the suspect car's acceleration at that speed (target
             // vt+0x78; U2: PlayerPerf, the car's own handling block with its upgrades) x the cop's AccelerationMultiplier (0xCC320329), to at most
-            // min(MAXIMUM_AI_SPEED, the suspect's top speed (vt+0x74) x TopSpeedMultiplier 1.6, 0xEC57E16B); seek =
+            // min(MAXIMUM_AI_SPEED, the suspect's top speed (vt+0x74) x TopSpeedMultiplier, 0xEC57E16B; the unit's own); seek =
             // position + travel. No turn limit or slope term (unlike PursuitOffRoad). The x1.2/x1.5/x1.1 boosts behind
             // vt+0x124 (IPursuit::GetIsAJerk) are ported since 2026-11-11 (g_jerk).
             using mwai::V3;
@@ -2178,20 +2455,25 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             const Perf& sp = PlayerPerf();
             if (sp.ok) {   // (jerk: TopSpeedMultiplier x1.2, AccelerationMultiplier x1.5, MAXIMUM_AI_SPEED x1.1)
                 const float jT = g_jerk.on ? 1.2f : 1.0f, jA = g_jerk.on ? 1.5f : 1.0f, jM = g_jerk.on ? 1.1f : 1.0f;
-                mwai::SpeedRamp(c.ramRamp, rampSpd, std::min(280.0f / 3.6f * jM, sp.top * 1.6f * jT), Accel(sp, spd) * CopAccelMult(ci) * jA, dt);
+                c.ramThinkT += dt;   // (on the think tick, see ActionThinkTick)
+                if (ActionThinkTick(c, dt)) {
+                    mwai::SpeedRamp(c.ramRamp, rampSpd, std::min(CopMaxAiKmh(ci) / 3.6f * jM, sp.top * CopTopSpeedMult(ci) * jT),
+                                    Accel(sp, spd) * CopAccelMult(ci) * jA, c.ramThinkT);
+                    c.ramThinkT = 0.0f;
+                }
                 if (c.ramRamp < tl) c.dbgLim = c.ramRamp;
                 tl = std::min(tl, c.ramRamp);
             }
             float sl = hypotf(travel.x, travel.y);
-            if (sl > 0.01f) { dx = travel.x / sl; dy = travel.y / sl; }
+            if (sl > 0.01f) { dx = travel.x / sl; dy = travel.y / sl; seekDist = sl; }
             want = tl;
         } else if (direct) {
             // MW AIActionPursuitOffRoad::Execute (0x427040): wanted travel from 0x420400 (mw_copai.h OffRoadTravel),
             // capped by the action's speed ramp (+0xB0, 0x40A5E0): the car's own speed rising by the suspect car's
             // acceleration at that speed (MW: its table from engine and gears, 0x673810 / IVehicleAI vt+0x78; here
             // U2: PlayerPerf, its own handling block with upgrades) x AccelerationMultiplier less the slope's share of g (9.81), to at
-            // most min(MAXIMUM_AI_SPEED 280 km/h, the suspect's top speed x TopSpeedMultiplier 1.6) (aivehicle/
-            // copmidsize); then the turn limit 125 - (1 - cos)/|travel| x speed x 263.9, at least 11.1 m/s
+            // most min(MAXIMUM_AI_SPEED, the suspect's top speed x TopSpeedMultiplier) (the unit's own aivehicle/
+            // <car>, L32); then the turn limit 125 - (1 - cos)/|travel| x speed x 263.9, at least 11.1 m/s
             // (0x8915F8/0x8915FC/0x8915F4). Seek = position + travel, wanted speed = |travel|. Avoidance: below
             // (WallAvoidance / CarAvoidance / RoadEdgeAvoidance). The suspect's NOS (0x404020 vt+0x20) takes the acceleration x0.2
             // (PlayerNosEngaged). Not ported: the cop's own NOS (DoNOS, nfsmw AIVehicle::DoNOS; MW's COPSPORTHENCH has nos/cops).
@@ -2209,15 +2491,19 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             float tl = mwai::Len(travel);
             // (jerk, nfsmw AIActionPursuitOffRoad: TopSpeedMultiplier x1.2, AccelerationMultiplier x1.5, MAXIMUM_AI_SPEED x1.1)
             const float jT = g_jerk.on ? 1.2f : 1.0f, jA = g_jerk.on ? 1.5f : 1.0f, jM = g_jerk.on ? 1.1f : 1.0f;
-            float cap = 280.0f / 3.6f * jM;   // aivehicle/copmidsize MAXIMUM_AI_SPEED x 0.2778 (0x89098C)
+            float cap = CopMaxAiKmh(ci) / 3.6f * jM;   // the unit's aivehicle MAXIMUM_AI_SPEED x 0.2778 (0x89098C)
             const Perf& sp = PlayerPerf();
             if (sp.ok) {
-                cap = std::min(cap, sp.top * 1.6f * jT);
+                cap = std::min(cap, sp.top * CopTopSpeedMult(ci) * jT);
                 float accel = Accel(sp, spd) * CopAccelMult(ci) * jA - fwd[2] * 9.81f;
                 if (PlayerNosEngaged()) { accel *= 0.2f; ++g_nosCapped; }   // 0x427040: the suspect's NOS on -> x0.2 (0x890864)
                 {   static double s_nosAt = 0;
                     if (g_now - s_nosAt > 10.0) { if (g_nosCapped) Log("NOS: suspect's NOS on, off-road acceleration x0.2 on %d unit updates in 10 s", g_nosCapped); s_nosAt = g_now; g_nosCapped = 0; } }
-                mwai::SpeedRamp(c.offRamp, rampSpd, cap, accel, dt);
+                c.offThinkT += dt;   // (on the think tick, see ActionThinkTick)
+                if (ActionThinkTick(c, dt)) {
+                    mwai::SpeedRamp(c.offRamp, rampSpd, cap, accel, c.offThinkT);
+                    c.offThinkT = 0.0f;
+                }
                 cap = c.offRamp;
             }
             if (cap < tl && tl > 0.0f) { travel = travel * (cap / tl); tl = cap; }
@@ -2240,7 +2526,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 if (lim < tl) { travel = travel * (lim / tl); tl = lim; c.dbgLim = lim; }
             }
             float sl = hypotf(travel.x, travel.y);
-            if (sl > 0.01f) { dx = travel.x / sl; dy = travel.y / sl; }
+            if (sl > 0.01f) { dx = travel.x / sl; dy = travel.y / sl; seekDist = sl; }
             want = tl;
         }
         {   // test diagnostic: a unit 8-30 m ahead of the suspect, in the chase camera's view (screenshots)
@@ -2270,13 +2556,36 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         // MW AIActionGetUnstuck (0x4115C0): while the driver is trying to move, every 3 s (0x890604) check how far the
         // car got; under 3 m, back up for 2 s (AIVehicle reversing, which the steering and gas/brake follow).
         bool unstick = c.mwReverse > 0.0f;
-        if (unstick) c.mwReverse -= dt;
+        if (unstick) {
+            c.mwReverse -= dt;
+            if (c.mwReverse <= 0.0f) {
+                // UpdateReverseOverride (0x408730): timer out -> first gear; GetUnstuck finished (IsFinished = no override):
+                // FinishAction ResetDriveToNav(SELECT_VALID_LANE = 2), then the goal's next action begins again (Race begin
+                // 0x42EF90 / PursuitOffRoad 0x412200 / Ram 0x4135B0 / Traffic 0x420180 / HeadOnRam, Airborne re-tested).
+                // Until 2026-11-17 the interrupted action carried on with its old state and nav.
+                c.revGear = false;
+                if (c.nav && wroad::Loaded()) {
+                    float P[3], F[3];
+                    ToMWv(pos[0], pos[1], pos[2], P);
+                    ToMWv(bhx, bhy, 0.0f, F);
+                    c.nav->ResetDriveTo(P, F, 2);
+                }
+                c.raceBegun = c.offRoad = c.ramming = c.headOnRam = c.airAction = false;
+                const auto ut = g_unitTraffic.find(c.car);
+                if (ut != g_unitTraffic.end()) ut->second.begun = false;
+                Log("unit %d: MW GetUnstuck finished (nav reset to a valid lane, %s action begins again)", c.unit,
+                    c.trafficAction ? "Traffic" : "the goal's");
+            }
+        }
         else if (c.mwLastGas < 0.5f) c.mwStuckTime = 0.0f;   // not on the gas (input +0x14 < 0.5; +8 is 0 for AI cars): not stuck
         else if (c.mwStuckTime <= 0.0f) { c.mwStuckTime = dt; c.mwStuckX = pos[0]; c.mwStuckY = pos[1]; }
         else if ((c.mwStuckTime += dt) >= 3.0f) {
             c.mwStuckTime = 0.0f;
             if (hypotf(pos[0] - c.mwStuckX, pos[1] - c.mwStuckY) < 3.0f) {
                 c.mwReverse = 2.0f;   // IVehicleAI vt+0x10(2.0): reverse timer (0x4086E0)
+                // 0x4086E0 shifts the other way: to reverse, or to first when the car was already reversing (the reverse
+                // rule's gear, c.revGear): then the 2 s override drives forward. Until 2026-11-17 always backwards.
+                c.unstickFwd = c.revGear;
                 // vt+0x50(0) = ResetDriveToNav(0) (0x422610): the navigator back on the road at the car (centre line), its
                 // search dropped. Without it a unit stopped by a crash kept steering at a nav left ~100 m ahead (it only
                 // moves forward, 0x414960), straight back into the same wreck (play test 16, unit 76: margin 114 m).
@@ -2286,7 +2595,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                     ToMWv(bhx, bhy, 0.0f, F);
                     c.nav->ResetDriveTo(P, F, 0);
                 }
-                Log("unit %d stuck (moved under 3 m in 3 s): backing up for 2 s (MW GetUnstuck)", c.unit);
+                Log("unit %d stuck (moved under 3 m in 3 s): %s for 2 s (MW GetUnstuck)", c.unit, c.unstickFwd ? "driving forward" : "backing up");
             }
         }
         // nfsmw AIActionGetUnstuck::Update: while it runs (AIACTION_SCORE_HIGH, over the other actions until the reverse
@@ -2294,11 +2603,42 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         // Until 2026-11-11 the interrupted action's wanted speed stayed: under 0.5 m/s the gas/brake controller braked
         // instead of backing up.
         if (unstick) { want = 15.0f; ramHold = false; }
+        // MW runs a unit's actions (target point, wanted speed, holds) in its think task every 0.125 s (AIVehiclePursuit
+        // 0x43B1C0 -> 0x43ADA0(0.125)) and only the drive step (steering, gas / brake, gear) every tick, towards the last
+        // drive target (mDest) and drive speed. The mod's actions run every frame; their outputs are sampled every
+        // [Pursuit] CopThinkInterval (default 0.125 = MW) and held: the target as a world point (steered at from where the
+        // car is now), the wanted speed and the PullOver hold. Default since 2026-11-18 (user, after the A/B: steering
+        // reversals 0.52-0.59 -> 0.20-0.30 per unit-s, gas<->brake +25 %, fewer hits on the suspect); CopThinkInterval = 0
+        // = every frame as before (the user's way back if the pursuit feels off). -perframeai (test) forces 0.
+        static const bool perFrameAi = strstr(GetCommandLineA(), "-perframeai") != nullptr;
+        const float thinkStep = perFrameAi ? 0.0f : g_cfg.copThinkInterval;
+        if (thinkStep > 0.0f) {
+            c.thinkAcc += dt;
+            // (GetUnstuck starting or ending samples at once: the held Ram outputs - PullOver hold, its wanted speed - must
+            // not run over the reverse override; review 2026-11-20)
+            const bool unstickChanged = unstick != c.heldUnstick;
+            if (c.thinkAcc >= thinkStep || !c.thinkHeld || unstickChanged) {
+                if (!unstickChanged || c.thinkAcc >= thinkStep) c.thinkAcc = std::max(0.0f, std::min(c.thinkAcc - thinkStep, thinkStep));
+                c.thinkHeld = true;
+                c.heldUnstick = unstick;
+                c.heldSeek[0] = pos[0] + dx * std::max(seekDist, 1.0f);
+                c.heldSeek[1] = pos[1] + dy * std::max(seekDist, 1.0f);
+                c.heldWant = want;
+                c.heldRamHold = ramHold;
+            } else {
+                want = c.heldWant;
+                ramHold = c.heldRamHold;
+                const float hx2 = c.heldSeek[0] - pos[0], hy2 = c.heldSeek[1] - pos[1], hl2 = hypotf(hx2, hy2);
+                if (hl2 > 0.5f) { dx = hx2 / hl2; dy = hy2 / hl2; }
+            }
+        }
         // MW AIVehicle 0x415140, on for MW's actions (they set the drive flags to 7 each update, IVehicleAI vt+0x2C; bit 4 =
         // this rule): below 15 m/s (0x890DAC), or once in reverse, the gearbox takes reverse while the seek point lies
         // over 135 deg behind the car (dot < -0.707, 0x8910E8) and drive again once it is ahead (dot > 0). The
         // steering and gas/brake follow the reverse gear (0x42A390 / 0x42A0B0).
-        if (c.revGear || spd < 15.0f) {
+        if (c.trafficAction) c.revGear = false;   // AIActionTraffic drives with flags 3 (0x411F80): no reverse rule (bit 4)
+        else if (unstick) {}                       // OnReverse 0x415140 returns at once under the reverse override
+        else if (c.revGear || spd < 15.0f) {
             float sl = hypotf(dx, dy);
             float dot = sl > 1e-3f ? (dx * bhx + dy * bhy) / sl : 1.0f;
             if (c.revGear && dot > 0.0f) c.revGear = false;
@@ -2309,7 +2649,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         static const bool reverseTest = strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-reversetest");
         if (reverseTest) c.reverseTestTime += dt;
         const bool forceReverse = reverseTest && c.reverseTestTime >= 2.0f && c.reverseTestTime < 8.0f;
-        const bool reversing = forceReverse || unstick || c.revGear;
+        const bool reversing = forceReverse || (unstick ? !c.unstickFwd : c.revGear);
         // MW's pursuit class controllers (mw_copai.h): PID steering 0x42A390, gas/brake 0x42A0B0. Neither has the
         // generic AI's handbrake turn for a target behind (0x42A390 clears +0xA8).
         const float simNow = float(*reinterpret_cast<int*>(kSimTicks)) / 4000.0f;
@@ -2324,11 +2664,25 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         } else {
             constexpr float kStep = 1.0f / 60.0f;
             c.stepAcc = std::min(c.stepAcc + dt, 4.0f * kStep);
+            // -gaslog (test): every controller step of one close-chase unit for 10 s, with the frame's sim clock, to see
+            // how U2's speed readings feed 0x42A0B0's rate-of-change term (B91, user 2026-11-21: units won't get ahead)
+            static const bool gasLog = strstr(GetCommandLineA(), "-gaslog") != nullptr;
+            static void* s_gasCar = nullptr;
+            static double s_gasUntil = 0;
+            if (gasLog && c.offRoad && !s_gasCar && spd > 15.0f) { s_gasCar = c.car; s_gasUntil = g_now + 10.0; Log("GASLOG: unit %d", c.unit); }
+            int steps = 0;
             while (c.stepAcc >= kStep) {
                 c.stepAcc -= kStep;
                 c.heldFrac = c.mw.Steer(bhx, bhy, dx, dy, speed3d, spd, std::max(want, 0.0f), reversing, kStep, simNow);
                 c.heldU = c.mw.GasBrake(spd, std::max(want, 0.0f), reversing, kStep);
+                if (gasLog && c.car == s_gasCar && g_now < s_gasUntil)
+                    Log("GASLOG u%d step %d frame dt %.4f sim %d spd %.3f want %.3f err %+.3f | I %+.3f D %+.3f (de %+.2f) P %+.3f -> state %+.3f",
+                        c.unit, steps, dt, *reinterpret_cast<int*>(kSimTicks), spd, want, spd - want, c.mw.lastI, c.mw.lastD,
+                        c.mw.speed.de.mean, c.mw.lastP, c.mw.gasState);
+                ++steps;
             }
+            if (gasLog && c.car == s_gasCar && g_now < s_gasUntil && steps == 0)
+                Log("GASLOG u%d no step frame dt %.4f sim %d spd %.3f", c.unit, dt, *reinterpret_cast<int*>(kSimTicks), spd);
         }
         float frac = c.heldFrac, u = c.heldU;
         {   // U2 adaptation (task 1, 2026-10-27; stand-in for MW's drivetrain lag: FLYWHEEL_MASS, tyre model). MW's
@@ -2338,8 +2692,9 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             // built speed). A brake that starts while the unit is below its want may deepen by at most 4 per second; a
             // brake above the want (corners, the suspect) stays instant. Hidden A/B heat 3: braking below want 56 -> 15 %,
             // units ahead of the suspect 3.0 -> 5-7 / min, goal phases 1 -> 9, wall bumps 41 -> 32-37.
-            // Test option -pedalrate N sets the rate (0 = off).
-            static const float pedalRate = [] { const char* a = strstr(GetCommandLineA(), "-pedalrate "); return a ? float(atof(a + 11)) : 4.0f; }();
+            // Test option -pedalrate N sets the rate (0 = off). Off with MW's tyres / drivetrain (mwchassis, B91): that is
+            // MW's own response, the thing this stood in for.
+            static const float pedalRate = [] { const char* a = strstr(GetCommandLineA(), "-pedalrate "); return a ? float(atof(a + 11)) : mwchassis::On() ? 0.0f : 4.0f; }();
             if (pedalRate > 0.0f && u < c.pedal && spd < want) { c.pedal = std::max(u, c.pedal - pedalRate * dt); u = c.pedal; }
             else c.pedal = u;
         }
@@ -2363,7 +2718,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         // drivetrain makes that an excessively fast shove. Keep MW's gear choice and 2 s unstuck timer,
         // but ease reverse to 25 km/h: full launch power, taper over the last 2 m/s, brake overspeed.
         // This is a U2 gameplay governor, not a claimed MW reverse-speed limit. No velocity clamp.
-        static const bool reverseUnlimited = strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-reverseunlimited");
+        // Off with MW's drivetrain (mwchassis, B91): MW's reverse gear and engine then give MW's own reverse.
+        static const bool reverseUnlimited = (strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-reverseunlimited")) || mwchassis::On();
         if (reversing && !reverseUnlimited) {
             constexpr float reverseSpeed = 25.0f / 3.6f;
             // B25 editor: Codex. Quarter throttle coincided with weak obstruction recovery (live 21 unit 34).
@@ -2378,6 +2734,30 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         }
         // GetUnstuck checks the AI's intent (MW input gas >= 0.5), before our reverse throttle reduction.
         c.mwLastGas = std::max(u, 0.0f);
+        // MW AIActionAirborne (factory 0x428220, ctor 0x421BD0, vt 0x8914A0, priority 0; in every pursuit goal). The goal's
+        // update 0x42B070 asks every other action CanBeAttempted (0x407080) and switches when the current one is finished
+        // (vt+0xC) or its priority is not above the candidate's: Airborne (0) takes over from Race (0), not from PursuitOffRoad
+        // (0.01), Ram / HeadOnRam (0.1). 0x407080: with +0x54 set, +0x58 += dt and attemptable once over 1.5 s (0x890D44);
+        // else +0x54 = no wheel on the ground. Execute 0x4070F0: gas, brake, steering, handbrake, NOS = 0, +0x54 refreshed;
+        // finished (0x4070E0) once +0x54 is clear (then Race takes over again). U2 adaptations: wheels on the ground from
+        // U2's MeloMvr wheel system (g_copWheelsOn; unknown = on the ground, e.g. a car not in the tyre pass); GetUnstuck's
+        // reversing is kept as a higher action (its priority wasn't traced).
+        {
+            const int onGround = CopWheelsOnGround(RigidBody(c.car));
+            if (c.airAction && !c.airFlag) c.airAction = false;   // 0x4070E0 finished: the goal's next action (Race)
+            if (!c.airAction) {
+                if (c.airFlag) {
+                    c.airTime += dt;
+                    if (c.airTime > 1.5f && !c.ramming && !c.headOnRam && !direct && !unstick && !c.trafficAction) {   // (Traffic 0.1)
+                        c.airAction = true;
+                        Log("unit %d: MW action Airborne (%.1f s airborne in all, %d wheels down)", c.unit, c.airTime, onGround);
+                    }
+                } else {
+                    c.airFlag = onGround == 0;
+                }
+            }
+            if (c.airAction) c.airFlag = onGround == 0;   // Execute 0x4070F0 (controls below)
+        }
         {   // test diagnostic, traced frame by frame for 1.5 s (once per 8 s): a unit trying to drive but standing still, or
             // one braking hard near the suspect at speed (play test 16: brake 1.0 alongside at the wanted speed)
             const bool stalled = fabsf(spd) < 0.5f && c.dist > 12.0f, closeBrake = c.dist < 15.0f && brake > 0.5f && spd > 10.0f;
@@ -2390,6 +2770,76 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                     brake, c.mw.gasState, c.mw.speed.Integral(), c.mw.speed.de.mean, frac, c.dbgTl0, c.dbgTlAv, c.dbgLim, c.avCars, c.avWall, c.avEdge, c.headOnRam ? "headonram" : c.ramming ? "ram" : direct ? "direct" : "route", c.goal, int(ramHold), g_playerSlip, g_playerAcc);
         }
         if (c.car == g_pitCar) { gas = brake = frac = 0.0f; }   // -dbpittest: the trial's unit coasts (no AI recovery)
+        if (c.airAction) { gas = brake = frac = 0.0f; ramHold = false; }   // MW AIActionAirborne Execute 0x4070F0
+        {   // B91 U2 adaptation (user 2026-11-21: rolling-block units held back): MW's brake input gives the cop
+            // min(brake x brakeDecel, brakeCap) of deceleration (SuspensionRacer brake torque / radius / mass, capped at
+            // STATIC_GRIP x g: copmidsize 29.5 m/s2 per unit, cap 21.6; tools/gen_copphysics.py), U2's cop car gives 42 m/s2
+            // per unit with no grip cap (hidden -brakeprobe 2026-11-21, 20-45 m/s, logs local: 2026-11-21-bg-brakeprobe.log:
+            // 0.1 -> 5, 0.25 -> 12, 0.5 -> 22-27, 1.0 -> 40-47 m/s2, ~2 m/s2 of it coasting). So each brake MW's controller
+            // (0x42A0B0) asked for cost the unit 1.4-2x MW's speed. U2's brake input is set to give MW's deceleration:
+            // u2 = min(b x brakeDecel, brakeCap) / 42. Every brake request passes (PullOver hold, reverse stops: MW's
+            // brake too). Test option -nobrakemap: U2's brake as asked (the old behaviour).
+            // Off with MW's tyres (mwchassis): the brake input then goes to MW's own brake model.
+            static const bool noMap = strstr(GetCommandLineA(), "-nobrakemap") != nullptr || mwchassis::On();
+            constexpr float kU2BrakeDecel = 42.0f;   // U2 cop car, m/s2 per unit of brake input (measured, see above)
+            if (!noMap && brake > 0.0f) {
+                const mwai::CopPlanner& cp = CopPlannerOf(ci);
+                brake = std::min(brake * cp.brakeDecel, cp.brakeCap) / kU2BrakeDecel;
+            }
+        }
+        {   // -brakeprobe (hidden test tool, B91): U2's deceleration for a constant brake input. One unit at a time, at
+            // >= 20 m/s with no reverse / ram hold, gets brake b (gas 0) for 0.4 s, then 3 s of its own driving; b steps
+            // through the list. Logged: speed at 0.1 s and at 0.4 s (the first 0.1 s left out for U2's control lag).
+            static const bool probe = strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-brakeprobe");
+            static const float kProbe[] = {0.02f, 0.04f, 0.06f, 0.08f, 0.1f, 0.13f, 0.16f, 0.2f, 0.25f, 0.3f, 0.4f, 0.5f, 0.7f, 1.0f};
+            static void* s_car = nullptr;
+            static double s_start = 0, s_next = 0;
+            static float s_v0 = 0, s_v1 = 0;
+            static int s_i = 0;
+            if (probe) {
+                if (s_car && g_now - s_start > 2.0) { s_car = nullptr; s_next = g_now + 3.0; }   // unit gone: next one
+                if (!s_car && g_now > s_next && spd >= 20.0f && !reversing && !ramHold && !c.airAction) {
+                    s_car = c.car; s_start = g_now; s_v0 = spd; s_v1 = -1.0f;
+                }
+                if (s_car == c.car) {
+                    const float b = kProbe[s_i % (sizeof(kProbe) / sizeof(kProbe[0]))];
+                    const double t = g_now - s_start;
+                    if (t < 0.4) { gas = 0.0f; brake = b; }
+                    if (t >= 0.1 && s_v1 < 0.0f) { s_v1 = s_v0 = spd; s_start = g_now - 0.1; }   // measure from here
+                    if (t >= 0.4) {
+                        const float span = float(t - 0.1);
+                        Log("BRAKEPROBE unit %d brake %.2f: %.2f -> %.2f m/s in %.3f s = %+.1f m/s2 (steer %+.2f)", c.unit, b, s_v0, spd,
+                            span, (spd - s_v0) / span, frac);
+                        ++s_i; s_car = nullptr; s_next = g_now + 3.0;
+                    }
+                }
+            }
+        }
+        {   // -stepprobe (hidden test tool, B91): U2's response delay to a control step. One unit at a time at >= 20 m/s:
+            // gas 1 for 0.5 s, brake 0.5 (raw U2 input) for 0.5 s, gas 1 for 0.5 s; every frame logged (time from the
+            // step, sim ticks, speed, the inputs written), then 4 s of its own driving.
+            static const bool stepProbe = strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-stepprobe");
+            static void* s_car = nullptr;
+            static double s_start = 0, s_next = 0;
+            static int s_n = 0;
+            if (stepProbe) {
+                if (s_car && g_now - s_start > 3.0) { s_car = nullptr; s_next = g_now + 4.0; }
+                if (!s_car && g_now > s_next && spd >= 20.0f && !reversing && !ramHold && !c.airAction) {
+                    s_car = c.car; s_start = g_now; ++s_n; g_stepProbeCar = s_car;
+                    Log("STEPPROBE %d unit %d start at %.2f m/s", s_n, c.unit, spd);
+                }
+                if (s_car == c.car) {
+                    const double t = g_now - s_start;
+                    if (t < 0.5) { gas = 1.0f; brake = 0.0f; }
+                    else if (t < 1.0) { gas = 0.0f; brake = 0.5f; }
+                    else if (t < 1.5) { gas = 1.0f; brake = 0.0f; }
+                    if (t < 1.5)
+                        Log("STEPPROBE %d t %.4f sim %d spd %.3f gas %.1f brake %.1f steer %+.2f", s_n, t, *reinterpret_cast<int*>(kSimTicks),
+                            spd, gas, brake, frac);
+                    else { s_car = nullptr; s_next = g_now + 4.0; g_stepProbeCar = nullptr; }
+                }
+            }
+        }
         SetNavControls(c.car, gas, brake, ramHold ? 1.0f : 0.0f, frac * 0.7853982f * g_cfg.copSteerSign, reversing);
         c.speed = spd; c.velSet = false;
         c.z = pos[2]; c.px = pos[0]; c.py = pos[1];
@@ -2400,7 +2850,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             Log("bounce unit %d: vz max %.2f m/s, up.z min %.2f, speed %.0f km/h", c.unit, c.vzMax, c.upMin, spd * 3.6f);
             c.vzMax = 0.0f; c.upMin = 1.0f;
             Log("drive unit %d: mw %s dist %.0f speed %.0f km/h want %.0f angle %.0f deg steer %+.2f gas %.2f brake %.2f K %.2f/%.3f/%.2f z %.1f sim %d coll %d (ticks %d/%d) spd %.4f m/s offRamp %.3f ramRamp %.3f ram %d suspectSlow %d avoid W %.3f C %.2f R %.3f nav type %d path %d seg %d side %d/%d margin %.1f flips %d rev %d",
-                c.unit, direct ? "direct" : "route", c.dist, spd * 3.6f, want * 3.6f, angle * 57.3f, frac, gas, brake,
+                c.unit, c.trafficAction ? "traffic" : direct ? "direct" : "route", c.dist, spd * 3.6f, want * 3.6f, angle * 57.3f, frac, gas, brake,
                 c.mw.out.gain[0], c.mw.out.gain[1], c.mw.out.gain[2], pos[2], ReadAt<int>(c.car, kCarSimMode), car[kCarPhysicsAllowed], g_bridgeHits, g_bridgeCalls, spd, c.offRamp, c.ramRamp, int(c.ramming), int(suspectSlow), c.avWall, c.avCars, c.avEdge,
                 c.nav ? c.nav->navType : -1, c.nav ? c.nav->pathCount : 0, c.nav ? c.nav->seg : -1, c.nav ? c.nav->sideL : 0,
                 c.nav ? c.nav->sideR : 0, c.nav ? c.nav->margin : 0.0f, c.nav ? c.nav->flips : 0, int(c.revGear));
@@ -2518,6 +2968,7 @@ bool Recruit(const CarInfo& ci, bool announce, int rosterType = -1) {
     cop.origGoal = ci.goal;
     cop.lastOrder = -100;
     cop.dist = ci.dist;
+    cop.regain = 0.25f;   // MW: the visibility timer starts at 0.25 (StartPursuit / not in pursuit), so it tests at once
     g_cops.push_back(cop);
     g_patrols.erase(std::remove(g_patrols.begin(), g_patrols.end(), ci.car), g_patrols.end());
     g_mwVehicles.emplace(ci.car, MwVehicle{});   // a car new to the cop manager starts its age (0x414CE0); a patrol keeps its own
@@ -3507,6 +3958,18 @@ void UpdatePlayer(float dt, bool rules) {
         }
     }
     g_speed = sqrtf(g_vel.x * g_vel.x + g_vel.y * g_vel.y + g_vel.z * g_vel.z);
+    {   // L33 diagnostic: the player's measured acceleration over 0.5 s next to the model the race ramp uses (the envelope
+        // of these over a session is the car's full-throttle acceleration)
+        static double t0 = -1; static float v0 = 0;
+        const float vh = Len2D(g_vel);
+        if (t0 < 0 || jump > 80.0f || g_now < t0) { t0 = g_now; v0 = vh; }
+        else if (g_now - t0 >= 0.5 && g_active && g_mode != Mode::Idle) {
+            const Perf& sp = PlayerPerf();
+            Log("L33 player accel: %.0f km/h, measured %+.2f m/s2, model %.2f", vh * 3.6f, (vh - v0) / float(g_now - t0),
+                sp.ok ? Accel(sp, vh) : -1.0f);
+            t0 = g_now; v0 = vh;
+        }
+    }
     g_lastPlayerPos = p;
     g_playerPos = p;
     float h = Len2D(g_vel);
@@ -3911,8 +4374,8 @@ bool Collapse() {
 //   goal phase starts if enough units (+8) are in position (else it waits 0.01 s short, 0x890DC4): every placed unit
 //   with a slot goal starts it (IPursuitAI vt+0x1C, offset B = the slot's);
 // - else (the phase ran out, or the collapse ended): goals off, timers reset.
-// During a goal phase +0xF8 counts up. (+0x130/+0x131, set by systems the mod doesn't have, stay clear; the flee order
-// for state +0x254 == 2 after a collapse isn't ported.)
+// During a goal phase +0xF8 counts up. (+0x130/+0x131, set by systems the mod doesn't have, stay clear. The flee order
+// for support state +0x254 == 2 when a collapse starts is NF8 below.)
 void GoalPhase(float dt) {
     const mw::HeatLevel& h = H();
     int placed = 0, inPos = 0;
@@ -5406,7 +5869,7 @@ float CarHalfLength(void* car) {
 // with < 4 traffic lanes (0x76DD30), else +0x54, capped by the curvature 0x778910 at 1.6 g for a cop (driver class 2,
 // 0x411878: 0x890624 x 9.8; 0.6 g, 0x89062C, for other drivers) and, for other drivers only, ramped from the current
 // speed by 2 x dt (0x411A2C skips it for a cop; nfsmw AIActionTraffic::ComputeSpeed); no seek (nav invalid) -> 0. dt = the cop AI task's step: execute runs every
-// 0.5 s (0x43ADA0(0.5)), the drive step every tick: MW's pursuit class controllers (as the units) towards the seek
+// 0.125 s (0x43B1C0 -> 0x43ADA0(0.125); 0.5 s until 2026-11-17), the drive step every tick: MW's pursuit class controllers (as the units) towards the seek
 // point at the wanted speed. 0x411820's car-ahead slowdown (B23, 2026-10-26): when the nav is blocked by a car on its
 // side (+0x55 buffer, +0x5C side, +0x60 clear), gap = |nav +0x158 - car position| - 2 x half length (vehicle vt+0x14)
 // floored at 0; stopping distance = table 0x8EB394 (0x6533B0: 2 points, 3 m at 0 to 50 m at 80, linear) at
@@ -5450,13 +5913,20 @@ void WobbleStats(float dt) {
     }
 }
 
-void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
-    if (dt <= 0 || dt > 0.2f || !wroad::Loaded()) return;
+// MW AIActionTraffic's navigation and wanted speed (begin 0x420180, execute 0x411CF0), shared by patrols (AIGoalPatrol,
+// DrivePatrol) and pursuit units in search mode (AIGoalPursuit 0x43B800, DriveCop). targetDir: the MW-frame unit direction
+// to the AI target, the wanted direction of 0x411A70's IncNavPosition (IVehicleAI vt+0x64 target; a patrol has none).
+// searchSpeeds: the begin's attribute speeds (0x420180: age vt+0x84 > 0, in a pursuit (vt+0xA0), suspect out of sight
+// (pursuit vt+0x28): the "default" pursuitlevels collection's SearchModeCityMPH / SearchModeHwyMPH (+0x8C / +0x94, 50 /
+// 71 mph) x 0.44704 -> +0x50 / +0x54; else the ctor's 35 / 55 mph). stepDue: a drive step runs this frame (the B23 seek
+// refresh). unit: for the log (-1 = a patrol).
+void TrafficStep(void* carp, const CarInfo& ci, PatrolDrive& pd, const float* targetDir, bool searchSpeeds, bool stepDue, int unit) {
     BYTE* car = static_cast<BYTE*>(carp);
-    PatrolDrive& pd = g_patrolDrive[carp];
     BYTE* rb = RigidBody(carp);
-    if (!rb && PhysicsAvailable(carp)) { SetSimMode(carp, SIM_PHYSICS); rb = RigidBody(carp); }
-    if (!rb || !car[kCarPhysicsAllowed]) return;
+    if (!rb || !pd.nav) return;
+    char who[40];
+    if (unit < 0) snprintf(who, sizeof who, "patrol %p", carp);
+    else snprintf(who, sizeof who, "unit %d", unit);
     const float* pos = reinterpret_cast<const float*>(car + 0x60);
     const float* vel = reinterpret_cast<const float*>(rb + kRbVelocity);
     const float* fr = reinterpret_cast<const float*>(rb + kRbMatrix);
@@ -5468,7 +5938,6 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
     ToMWv(hx, hy, 0.0f, F);
     const float speed = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);   // vehicle vt+0x2C
     const float radius = CarHalfLength(carp);
-    if (!pd.nav) pd.nav = NewUnitNav(carp);
     wroad::Nav& nav = *pd.nav;
     wroad::NavCar self{}, nearCars[32];
     int nearCount = NavCarOf(carp, &self) ? NavCarsNear(carp, pos, nearCars, 32) : 0;
@@ -5492,7 +5961,7 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
             float fl3 = sqrtf(f[0] * f[0] + f[1] * f[1] + f[2] * f[2]);
             float along = fl3 > 1e-6f ? ((nav.pos[0] - P[0]) * f[0] + (nav.pos[1] - P[1]) * f[1] + (nav.pos[2] - P[2]) * f[2]) / fl3 : 0.0f;
             const float none[3] = {0, 0, 0};
-            if (along < L) nav.Advance(L - along, none, L);
+            if (along < L) nav.Advance(L - along, targetDir ? targetDir : none, L);
         }
         refreshSeek(true);
     };
@@ -5501,12 +5970,16 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
         nav.navType = 1;
         nav.laneSel = 1;
         nav.ResetDriveTo(P, F, 2);
+        if (searchSpeeds) { pd.slow = 50.0f * 0.44704f; pd.fast = 71.0f * 0.44704f; }   // 0x890958
         navPoint(30.0f);
         pd.nextThink = g_now;
-        Log("patrol %p: AIActionTraffic begin, nav %s segment %d lane %d", carp, nav.valid ? "on" : "off road", nav.seg, int(nav.lane));
+        Log("%s: AIActionTraffic begin, nav %s segment %d lane %d, speeds %.0f / %.0f km/h", who, nav.valid ? "on" : "off road",
+            nav.seg, int(nav.lane), pd.slow * 3.6f, pd.fast * 3.6f);
     }
-    if (g_now >= pd.nextThink) {   // execute 0x411CF0 with the AI task's step (0.5 s)
-    const float tdt = 0.5f;
+    // execute 0x411CF0 with the cop AI task's step: AIVehiclePursuit's think task 0x43B1C0 -> 0x43ADA0(0.125), fixed
+    // (nfsmw AIVehiclePursuit ctor). Until 2026-11-17 0.5 s, the rate of AIPerpVehicle (0x43CFF0, racers), not cops.
+    if (g_now >= pd.nextThink) {
+    const float tdt = 0.125f;
     pd.nextThink = g_now + tdt;
     float c = speed / 25.0f;   // 0x401AE0(speed, 0, 25)
     c = c < 0.0f ? 0.0f : c > 1.0f ? 1.0f : c;
@@ -5550,14 +6023,11 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
     // lane span is the car's half width, MW 0x76F4A0 type 1) was the seek in ~72% of the executes, a median 6 m ahead:
     // above ~40 km/h the patrol passed it before the next execute and steered at full lock (hidden runs: full lock 5-7%
     // -> 0.2%, steering reversals 4-5% -> 0.1% of moving samples).
-    float want = pd.want;
-    constexpr float kStep = 1.0f / 60.0f;
-    pd.stepAcc = std::min(pd.stepAcc + dt, 4.0f * kStep);
     // B23 (user's choice 2026-10-26): the per-step refresh takes the nav's look-ahead position (MW's seek without a
     // corner-cut point; the 0.5 s execute put it L >= 10 m + half length ahead). The execute still picks the corner-cut
     // point as MW, but the next step replaces it, so in effect the patrol steers at the look-ahead point. Per step, the corner-cut point was often < 6 m ahead on U2's roads: steering reversals 1.91 vs
     // 0.33 per 2 s (logs\2026-10-26-bg-patrolsway.log).
-    if (pd.stepAcc >= kStep && nav.valid) refreshSeek(false);
+    if (stepDue && nav.valid) refreshSeek(false);
     {   // Adaptation (B23, live 13): at some junctions the nav's advance picks a segment leading back (seek suddenly
         // 150-170 deg behind, the patrol turned round into walls); the begin step 0x420180 again from the car's heading.
         const Vec3 s = FromMW(pd.seek);
@@ -5568,15 +6038,35 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
             if (nav.valid && nav.TravelLaneCount(nav.seg, nav.dir) == 0) {
                 const float B[3] = {-F[0], -F[1], -F[2]};
                 nav.ResetDriveTo(P, B, 2);
-                Log("patrol %p: no lane facing that way on segment %d, nav turned to the traffic direction", carp, nav.seg);
+                Log("%s: no lane facing that way on segment %d, nav turned to the traffic direction", who, nav.seg);
             }
             navPoint(30.0f);
             pd.nextThink = g_now;
             ++pd.resets;
             pd.lastReset = g_now;
-            Log("patrol %p: seek behind the car, nav reset (begin 0x420180), segment %d lane %d", carp, nav.seg, int(nav.lane));
+            Log("%s: seek behind the car, nav reset (begin 0x420180), segment %d lane %d", who, nav.seg, int(nav.lane));
         }
     }
+}
+
+void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
+    if (dt <= 0 || dt > 0.2f || !wroad::Loaded()) return;
+    BYTE* car = static_cast<BYTE*>(carp);
+    PatrolDrive& pd = g_patrolDrive[carp];
+    BYTE* rb = RigidBody(carp);
+    if (!rb && PhysicsAvailable(carp)) { SetSimMode(carp, SIM_PHYSICS); rb = RigidBody(carp); }
+    if (!rb || !car[kCarPhysicsAllowed]) return;
+    if (!pd.nav) pd.nav = NewUnitNav(carp);
+    constexpr float kStep = 1.0f / 60.0f;
+    pd.stepAcc = std::min(pd.stepAcc + dt, 4.0f * kStep);
+    TrafficStep(carp, ci, pd, nullptr, false, pd.stepAcc >= kStep, -1);
+    const float* pos = reinterpret_cast<const float*>(car + 0x60);
+    const float* vel = reinterpret_cast<const float*>(rb + kRbVelocity);
+    const float* fr = reinterpret_cast<const float*>(rb + kRbMatrix);
+    const float fl = hypotf(fr[0], fr[1]);
+    const float hx = fl > 0.05f ? fr[0] / fl : 1.0f, hy = fl > 0.05f ? fr[1] / fl : 0.0f;
+    const float speed = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    float want = pd.want;
     Vec3 seekU = FromMW(pd.seek);
     float dx = seekU.x - pos[0], dy = seekU.y - pos[1], dl = hypotf(dx, dy);
     if (dl < 0.5f) { dx = hx; dy = hy; }
@@ -6184,6 +6674,9 @@ void UpdateCopManager(float dt) {
     }), g_patrols.end());
     // MW AIGoalPatrol: every patrol drives with AIActionTraffic (DrivePatrol); a car that left the patrols drops its state
     for (auto it = g_patrolDrive.begin(); it != g_patrolDrive.end();) it = IsPatrol(it->first) ? std::next(it) : g_patrolDrive.erase(it);
+    for (auto it = g_unitTraffic.begin(); it != g_unitTraffic.end();)   // a unit that left the pursuit drops its traffic state
+        it = std::any_of(g_cops.begin(), g_cops.end(), [&](const Cop& u) { return u.car == it->first && u.trafficAction; })
+                 ? std::next(it) : g_unitTraffic.erase(it);
     if (g_cfg.copPhysicsDriving)
         for (void* car : g_patrols)
             if (const CarInfo* ci = InfoFor(car)) DrivePatrol(car, *ci, dt);
@@ -6950,16 +7443,27 @@ void UpdatePursuit(float dt) {
     float min3All = 3.4e38f;       // B85: mMinDistanceToTarget
     const bool holdTimers = g_test.active && g_test.holdTimers; // DB6 explicit state override; actual sight still sampled
     if (!holdTimers) g_sinceSeen += dt; // +0x168 += dt, then the units' own sight memory can lower it
+    // test switch -trafficsearch (hidden runs): the units see nothing from 40 s to 75 s after the first pursuit starts,
+    // so search mode and the units' AIActionTraffic run (roadblock sight below too)
+    static const bool trafficSearch = bgtest::On() && strstr(GetCommandLineA(), "-trafficsearch");
+    static double s_tsStart = 0;
+    if (trafficSearch && s_tsStart == 0 && g_mode == Mode::Pursuit) s_tsStart = g_now;
+    const bool tsBlind = trafficSearch && s_tsStart > 0 && g_now - s_tsStart >= 40.0 && g_now - s_tsStart < 75.0;
     for (auto& c : g_cops) {
         if (g_cfg.copDriver && c.noBody > 0) continue;   // only a unit that is really there sees or busts you
         const CarInfo* ci = InfoFor(c.car);
-        // a unit that has lost you needs a steady view (0.4 s) to spot you again: a glimpse down a side street
-        // past a wall's end shouldn't reset the evade meter
-        bool raw = ci && CanSee(*ci);
-        c.regain = (raw && !c.sawLast) ? c.regain + dt : 0.0f;
-        bool sees = raw && (c.sawLast || c.regain >= 0.4f);
+        // MW AIVehiclePursuit::Update (0x42AC90): +0x798 += dT every update; every 0.25 s (visibility timer, 0.25 at the
+        // start so the first update tests) CanSeeTarget, and a pass sets it to -0.25: the unit counts as seeing you
+        // (GetTimeSinceTargetSeen <= 0) for 0.25 s after each passed test. Until 2026-11-17 the mod tested every frame
+        // and wanted a steady 0.4 s view before a unit that had lost you saw you again (improvised).
+        c.unseenFor += dt;
+        c.regain += dt;   // (the visibility timer)
+        if (c.regain >= 0.25f) {
+            c.regain -= 0.25f;
+            if (ci && CanSee(*ci) && !tsBlind) c.unseenFor = -0.25f;
+        }
+        const bool sees = c.unseenFor <= 0.0f;
         if (sees) seen = true;
-        c.unseenFor = sees ? -0.25f : c.unseenFor + dt;   // MW 0x42AC90: +dt, -0.25 when its sight check passes
         if (sees) { c.observedPlayer = g_playerPos; c.haveObservedPlayer = true; }
         if (ci && sees != c.sawLast) {   // sight changes, for tuning the building check
             Log("sight: unit %d %s at %.0f m (cop %.0f %.0f %.0f, you %.0f %.0f %.0f)", c.unit, sees ? "SEES you" : "lost you",
@@ -6997,7 +7501,7 @@ void UpdatePursuit(float dt) {
             }
             if (near3) rb.nearest = near3;   // (left unchanged when no car qualifies, as MW's out pointer)
             min3All = std::min(min3All, min3);   // B85: RBMinDistance3 < MinDistanceToTarget3 (AIPursuit.cpp:1858)
-            const bool rbSees = min3 < 60.0f;   // kRoadBlockLOS (AIPursuit.cpp:1609)
+            const bool rbSees = min3 < 60.0f && !tsBlind;   // kRoadBlockLOS (AIPursuit.cpp:1609)
             if (rbSees != rb.inSight)
                 Log("B71: roadblock %d car %p %.0f m from the suspect: %s", rb.id, near3, min3, rbSees ? "in sight (kRoadBlockLOS 60 m)" : "out of kRoadBlockLOS");
             rb.inSight = rbSees;
@@ -7263,7 +7767,8 @@ void UpdateMusic() {
     const auto pauseState = Read<const BYTE*>(0x8900D8);
     if (presentationHold && pauseState && ReadAt<int>(pauseState, 0) == 6 &&
         reinterpret_cast<char(__cdecl*)(const char*)>(0x52CF60)("UI_Pause.fng")) presentationHold = false;
-    music::Mute((g_paused && !presentationHold) || (hwnd && GetForegroundWindow() != hwnd));
+    music::Freeze(g_paused && !presentationHold);   // MW's pause menu stops the music in place (music.cpp g_frozen)
+    music::Mute(hwnd && GetForegroundWindow() != hwnd);
     if (g_cfg.chatter) chatter::Mute((g_paused && !(MwHud() && mwhud::ShowingResults())) || (hwnd && GetForegroundWindow() != hwnd));
     TickBreakerStream();
     arrest::MomentTick();
@@ -7271,20 +7776,202 @@ void UpdateMusic() {
     // controller and part events are the mood machine's, nativespeech MoodUpdate)
 }
 
+// ---- MW cop sirens ----
+// AIVehiclePursuit::UpdateSiren (nfsmw AIVehiclePursuit.cpp, every update of a pursuit AI): the unit's Sound::SirenState.
+// SoundAI reads come from the speech controller (nativespeech::ForSiren). pursuitlevels SirenInitMinPeriod 0.5 /
+// SirenInitVariation 1.5 / SirenScreamPeriod 60 (the same in all 21 records, tools/mw_pursuitlevels.json); the other
+// three are the heat's (mw_tables.h). Not modelled: race / D-Day pursuits and a second pursuit (U2 has neither);
+// !IsGlareOn(LIGHT_COPS) -> SIREN_DIE / OFF (a pursuit unit's light bar is on; units ordered off and wrecks are out of
+// the pursuit, so OFF). U2 adaptation: mT_siren is set at the unit's first siren update (MW: the AI's ctor /
+// ResetInternals at spawn).
+constexpr float kSirenInitMinPeriod = 0.5f, kSirenInitVariation = 1.5f, kSirenScreamPeriod = 60.0f;
+float g_sirenVariation = -1.0f;   // UpdateSiren's function-static `variation`, shared by every unit, set on first use
+
+void UpdateCopSiren(Cop& c, const nativespeech::SirenView& sa) {
+    if (!c.sirenTimers) { c.tSiren[0] = c.tSiren[1] = c.tSiren[2] = g_now; c.sirenTimers = true; }
+    const auto since = [&](int i) { return float(g_now - c.tSiren[i]); };
+    // soundai, ipursuit, mInPursuit and GetPursuitSpecs().IsValid()
+    if (c.fleeing || g_mode == Mode::Idle || sa.focus == 999) { c.sirenState = siren::OFF; return; }
+    bool doAI = true;
+    if (sa.focus == 1 && sa.duration < 5.0f) {   // kPursuitFlow, GetPursuitDuration < 5: opening yelps of 0.5 s
+        doAI = false;
+        if (g_sirenVariation < 0.0f) g_sirenVariation = kSirenInitMinPeriod + Rand01() * kSirenInitVariation;
+        if (since(0) > g_sirenVariation && c.sirenState == siren::OFF) { c.tSiren[1] = g_now; c.sirenState = siren::YELP; }
+        if (c.sirenState == siren::YELP && since(1) > 0.5f) {
+            c.sirenState = siren::OFF;
+            g_sirenVariation = kSirenInitMinPeriod + Rand01() * kSirenInitVariation;
+            c.tSiren[0] = g_now;
+        }
+    } else if (sa.focus == 0x29A) {             // kLost
+        c.sirenState = siren::OFF;
+        doAI = false;
+        c.tSiren[0] = g_now;
+    }
+    if (!doAI) return;
+    const mw::HeatLevel& h = H();
+    const float tStart = since(0);
+    const bool high = sa.highIntensity;          // SoundAI::IsHighIntensity
+    const bool initializing = tStart < 6.0f;
+    if (!initializing && c.sirenInit) { c.tSiren[1] = g_now; c.sirenState = high ? siren::YELP : siren::WAIL; }
+    c.sirenInit = initializing;
+    if (initializing) {
+        c.sirenState = !high ? siren::YELP : tStart < 3.0f ? siren::SCREAM : siren::YELP;
+        return;
+    }
+    // IsCollapseActive / IsFinisherActive (+0xF8 >= 0) / cop speech playing: ReInitPursuit 160, Spotted 214,
+    // BullhornArrest 222, Bullhorn 64 (native event ids) - for a unit in formation
+    const int p = sa.playingId;
+    if ((g_collapsed || g_goalTime >= 0.0f || p == 160 || p == 214 || p == 222 || p == 64) && c.inFormation) {
+        if (high) {
+            const float tScream = since(2);
+            if (c.sirenState != siren::SCREAM && tScream > kSirenScreamPeriod) { c.sirenState = siren::SCREAM; c.tSiren[2] = g_now; }
+            else if (tScream > h.sirenMaxScreamTime) { c.sirenState = siren::YELP; c.tSiren[2] = g_now; }
+        } else {
+            c.sirenState = siren::YELP;
+        }
+        c.tSiren[1] = g_now;
+    } else {
+        const float tConst = since(1);
+        if (tConst > h.sirenWailPeriod + h.sirenMaxYelpTime) { c.sirenState = siren::WAIL; c.tSiren[1] = g_now; }
+        else if (tConst > h.sirenWailPeriod) c.sirenState = siren::YELP;
+    }
+}
+
+// EAX_CarState::GetSirenState: the AI's state; a car of any roadblock wails (UpdateSiren's is_in_rb, last)
+int SirenStateOf(void* car) {
+    if (IsRoadblockCar(car)) return siren::WAIL;
+    for (const auto& c : g_cops) if (c.car == car) return c.sirenState;
+    return siren::OFF;
+}
+
+// CSTATEMGR_CopCar's four states (EnterWorld: 4 x CreateState, m_fConnectDistance 135 m), each with its CARSFX_Siren
+// (InitSFX on attach: tSirenState 6 + Random(2), state OFF) and SFXCTL_3DCarPos (SFXCTL_3DObjPos inputs / doppler).
+struct SirenSlot {
+    void* car = nullptr;
+    float tState = 0.0f;                         // CARSFX_Siren tSirenState
+    int state = siren::OFF, prev = siren::OFF;   // m_SirenState / m_PrevSirenState
+    bool enabled = false;
+    double tDeath = 0;                           // mT_death
+    int type = siren::OFF, distance = 0;         // the Csis::SIREN TYPE (OFF: none) / DISTANCE set this update
+    float prevDist = 0, prevVel = 0;             // SFXCTL_3DObjPos m_fDistToRef[0][0] / m_fdvelmag_car[0]
+    bool haveDist = false;
+};
+SirenSlot g_sirenSlots[siren::kVoices];
+mwmix::SirenVoice g_sirenMix[siren::kVoices];
+double g_sirenLogAt = 0;
+
+// SFXCTL_3DObjPos::SetCameraAngle: bAngle of the car (2-D, from the camera) against the camera direction, ~ on one side
+int SirenCameraAngle(const Vec3& p, const Vec3& cam, const Vec3& fwd) {
+    float nx = p.x - cam.x, ny = p.y - cam.y, fx = fwd.x, fy = fwd.y;
+    const float l = hypotf(nx, ny), fl = hypotf(fx, fy);
+    if (l < 1e-4f || fl < 1e-4f) return 0;
+    nx /= l; ny /= l; fx /= fl; fy /= fl;
+    int a = int(acosf(Clamp(nx * fx + ny * fy, -1.0f, 1.0f)) * (32768.0f / 3.14159265f)) & 0xFFFF;
+    // MW's 90 deg = speaker A = channel 0 (left), so a car on the left (cross(fwd, n) > 0 in U2's frame) is 0..180 and
+    // one on the right 180..360. Live35 (2026-11-20, user): the first version inverted the left side and the stereo
+    // came out reversed.
+    if (fx * ny - fy * nx < 0.0f) a = ~a & 0xFFFF;
+    return a;
+}
+
+void SirenAttach(SirenSlot& sl, void* car) {
+    sl = SirenSlot{};
+    sl.car = car;
+    sl.tState = 6.0f + Rand01() * 2.0f;   // CARSFX_Siren::InitSFX: Random(2) + 6
+}
+
 void UpdateSiren() {
     UpdateMusic();
+    static double last = 0;
+    const float dt = (g_paused || last <= 0) ? 0.0f : float(std::min(0.1, std::max(0.0, g_now - last)));
+    last = g_now;
     if (!g_cfg.siren) return;
-    float loud = 0;
-    bool yelp = false;
-    if (g_active && !g_paused && !g_startPending && g_mode != Mode::Idle && !g_cops.empty()) {
-        float d = 1e9f;
-        for (auto& c : g_cops) d = std::min(d, c.dist);
-        loud = Clamp(1.0f - (d - 15.0f) / 220.0f, 0.0f, 1.0f);
-        yelp = d < 45.0f;
+    const HWND hwnd = Read<HWND>(kGameHwnd);
+    siren::Mute(g_paused || (hwnd && GetForegroundWindow() != hwnd));
+    const nativespeech::SirenView sa = nativespeech::ForSiren(g_mode != Mode::Idle, g_heat, g_pursuitTime);   // (B83 pursuit time)
+    for (auto& c : g_cops) {
+        const int was = c.sirenState;
+        UpdateCopSiren(c, sa);
+        static const bool sirenLog = strstr(GetCommandLineA(), "-sirenlog") != nullptr;   // test switch: every change
+        if (c.sirenState != was && (g_debug || sirenLog))
+            Log("siren: unit %d %d -> %d (focus %d, %.1f s, high %d, playing %d)", c.unit, was, c.sirenState, sa.focus,
+                sa.duration, int(sa.highIntensity), sa.playingId);
     }
-    HWND hwnd = Read<HWND>(kGameHwnd);
-    if (hwnd && GetForegroundWindow() != hwnd) loud = 0;
-    siren::Set(loud, yelp);
+    Vec3 cam{}, camFwd{};
+    const bool haveCam = g_active && CameraPos(&cam, &camFwd);
+    // CSTATEMGR_CarState::UpdateParams for the cop context, in the car list's order: a car out of the sim leaves its
+    // state; one within 135 m of the camera takes the first free state, one beyond it leaves its state.
+    for (auto& sl : g_sirenSlots) {
+        const CarInfo* ci = sl.car ? InfoFor(sl.car) : nullptr;
+        if (sl.car && (!ci || !ci->inWorld || !haveCam)) sl = SirenSlot{};
+    }
+    if (haveCam) {
+        for (const auto& ci : g_cars) {
+            if (!ci.car || !ci.inWorld || !ci.copModel) continue;
+            SirenSlot* mine = nullptr;
+            for (auto& sl : g_sirenSlots) if (sl.car == ci.car) mine = &sl;
+            const bool inRadius = Len(ci.pos - cam) < 135.0f;
+            if (mine && !inRadius) *mine = SirenSlot{};
+            else if (!mine && inRadius)
+                for (auto& sl : g_sirenSlots) if (!sl.car) { SirenAttach(sl, ci.car); break; }
+        }
+    }
+    for (int k = 0; k < siren::kVoices; ++k) {
+        SirenSlot& sl = g_sirenSlots[k];
+        mwmix::SirenVoice& mv = g_sirenMix[k];
+        mv.attached = sl.car != nullptr;
+        if (!sl.car) { mv.sirenOn = false; sl.type = siren::OFF; continue; }
+        const CarInfo* ci = InfoFor(sl.car);
+        const int ai = SirenStateOf(sl.car);
+        // CARSFX_Siren::UpdateParams, then ProcessUpdate (UpdateSirenState, TYPE)
+        sl.enabled = !(ai == siren::OFF || (sl.state == siren::DIE && g_now - sl.tDeath > 10.0));
+        sl.type = siren::OFF;
+        if (sl.enabled) {
+            sl.prev = sl.state;
+            sl.tState -= dt;
+            if (sl.tState < 0.0f || ai == siren::SCREAM) { sl.tState = Rand01() * 3.0f; sl.state = ai; }
+            // SIREN_OFF: Disable() with input 0 = TYPE WAIL (UpdateParams enables it again next update, so the
+            // Csis::SIREN stays and wails); SIREN_DIE: input DIE
+            if (sl.state == siren::OFF) sl.type = siren::WAIL;
+            else if (sl.state == siren::DIE) { sl.type = siren::DIE; if (sl.prev != siren::DIE) sl.tDeath = g_now; }
+            else { sl.type = sl.state; sl.tDeath = g_now; }
+        }
+        mv.sirenOn = sl.enabled;
+        // SFXCTL_3DObjPos::GenerateSinglePlayerMix (input 0, input 3) and UpdateDoppler (input 13, input 15 bit 31)
+        mv.distCar = Len2D(ci->pos - g_playerPos);
+        mv.azimCam = SirenCameraAngle(ci->pos, cam, camFwd);
+        mv.velFlip = false;
+        if (dt > 0.0f) {
+            float v = Len(ci->vel - g_vel);
+            const float d = Len(ci->pos - g_playerPos);
+            if (sl.haveDist && sl.prevDist > d) v = -v;
+            mv.velFlip = sl.haveDist && ((sl.prevVel < 0.0f && v > 0.0f) || (sl.prevVel > 0.0f && v < 0.0f));
+            sl.prevDist = d; sl.prevVel = v; sl.haveDist = true;
+            mv.velCar = v;
+        }
+        sl.distance = Clamp(int(Len(ci->pos - cam) * 12.8f), 0, 0x400);   // SetDISTANCE(DistanceToView x 12.8)
+    }
+    mwmix::SirenMix(g_sirenMix);
+    for (int k = 0; k < siren::kVoices; ++k)   // CARSFX_Siren::ProcessUpdate: SetVOL / SetPAN / SetPITCH_OFFS / SetDISTANCE / SetTYPE
+        siren::SetVoice(k, g_sirenSlots[k].type, g_sirenMix[k].vol, g_sirenMix[k].pitchOffs, g_sirenSlots[k].distance,
+                        g_sirenMix[k].azimCam);
+    siren::Update(dt);
+    if (g_now >= g_sirenLogAt) {
+        g_sirenLogAt = g_now + 2.0;
+        char line[512];
+        int n = 0, used = 0;
+        for (int k = 0; k < siren::kVoices; ++k) {
+            const SirenSlot& sl = g_sirenSlots[k];
+            if (!sl.car) continue;
+            int unit = -1;
+            for (const auto& c : g_cops) if (c.car == sl.car) unit = c.unit;
+            ++used;
+            n += sprintf_s(line + n, sizeof(line) - n, " [%d: unit %d%s ai %d type %d %.0f m %.1f dB x%.3f az %.0f deg]", k, unit,
+                           IsRoadblockCar(sl.car) ? " rb" : "", SirenStateOf(sl.car), sl.type, g_sirenMix[k].distCar,
+                           g_sirenMix[k].db / 100.0f, g_sirenMix[k].pitch, g_sirenMix[k].azimCam * (360.0f / 65536.0f));
+        }
+        if (used) Log("siren voices:%s", line);
+    }
 }
 
 bool KeyPressed(int vk) {
@@ -8125,13 +8812,39 @@ void DebugControls() {
 
 // Rigid bodies of the cop cars (COPMIDSIZE type), refreshed every frame for TyreForcesHook.
 BYTE* g_copBodies[kMaxCars];
+void* g_copBodyCars[kMaxCars];
+const mwdrive::CopDrivetrain* g_copBodyDrive[kMaxCars];
 int g_copBodyCount = 0;
+// B91: the car's MW attributes for the drivetrain / tyre port (mw_copdrivetrain.h, generated in kCopPlanners' order),
+// copmidsize for any other model (as CopPlannerOf)
+const mwdrive::CopDrivetrain& CopDrivetrainOf(const char* model) {
+    for (const auto& d : mwdrive::kCopDrivetrains) if (!_stricmp(d.name, model)) return d;
+    return mwdrive::kCopDrivetrains[0];
+}
+// L32: wheels on the ground per cop rigid body, read in TyreForcesHook from U2's wheel system (MeloMvr): +0x60 + 4 x wheel
+// = 1 while that wheel's suspension is within its travel (U2's suspension pass 0x5A3700 sets it with the load +0x50; the
+// tyre pass 0x5A38E0 gives a wheel no force when it is 0). Stands in for MW's ISuspension vt+0x4C (wheels on the ground).
+// Each entry carries the tick of its tyre pass: one older than 250 ms (a body freed and reused, a car out of the tyre
+// pass) reads as unknown (-1 = on the ground), and bodies that left the cop list are dropped (review 2026-11-20).
+struct WheelsOn { int count; DWORD tick; };
+std::map<const BYTE*, WheelsOn> g_copWheelsOn;
+int CopWheelsOnGround(const BYTE* rb) {
+    const auto it = rb ? g_copWheelsOn.find(rb) : g_copWheelsOn.end();
+    if (it == g_copWheelsOn.end() || GetTickCount() - it->second.tick > 250) return -1;
+    return it->second.count;
+}
 void RefreshCopBodies() {
     int n = 0;
     for (auto& c : g_cars)
         if (c.car && c.inWorld && c.copModel)
-            if (BYTE* rb = RigidBody(c.car)) g_copBodies[n++] = rb;
+            if (BYTE* rb = RigidBody(c.car)) {
+                g_copBodyCars[n] = c.car;
+                g_copBodyDrive[n] = &CopDrivetrainOf(c.model);
+                g_copBodies[n++] = rb;
+            }
     g_copBodyCount = n;
+    for (auto it = g_copWheelsOn.begin(); it != g_copWheelsOn.end();)
+        it = std::find(g_copBodies, g_copBodies + n, it->first) != g_copBodies + n ? std::next(it) : g_copWheelsOn.erase(it);
 }
 bool CopBodyIn(const BYTE* body) {
     for (int i = 0; i < g_copBodyCount; ++i) if (g_copBodies[i] == body) return true;
@@ -8336,6 +9049,7 @@ void Tick(bool logic) {
     if (g_startPending) return;   // F8 may have started the camera in this same iteration
     g_stage = "breakers";
     UpdateBreakers(dt);   // NF11: a knocked-out support posts its zone before the cop manager applies zones
+    pursuit::MomentAiDrive(dt);    // L32: MW's AI on the player's car during a breaker moment
     g_stage = "cop manager";
     UpdateCopManager(dt);
     g_stage = g_mode == Mode::Idle ? "idle" : "pursuit";
@@ -8901,7 +9615,9 @@ void UpdateBreakers(float dt) {
     // masses from CarTypeInfo (+0x220, tonnes; the player body's inverse mass reads 1 in U2)
     auto massOf = [](void* car) { const float m = PerfOf(car).mass; return m > 100.0f ? m : 1400.0f; };
     std::vector<BreakerHitter> hitters;
-    hitters.push_back({g_playerCar, g_playerPos, g_vel, g_heading, massOf(g_playerCar), true});
+    // L32: MW's EBecomeAICar turns the player's object collisions off for the moment (IRBVehicle::EnableObjectCollisions
+    // (false): RBVehicle::CanCollideWith false against every other rigid body, smackables included)
+    if (!arrest::MomentAiDriving()) hitters.push_back({g_playerCar, g_playerPos, g_vel, g_heading, massOf(g_playerCar), true});
     auto addCop = [&](void* car) {
         if (!car) return;
         if (const CarInfo* ci = InfoFor(car)) hitters.push_back({car, ci->pos, ci->vel, ci->heading, massOf(car), false});
@@ -9064,7 +9780,7 @@ void UpdateBreakers(float dt) {
     for (const BreakerHitter& h : hitters) propHitters.push_back({h.car, h.pos, h.vel, h.heading, h.mass, h.player});
     rbprops::Update(dt, propHitters, AddCarVelXY);
     std::vector<pieces::Car> cars;
-    for (const BreakerHitter& h : hitters) cars.push_back({h.car, h.pos, h.vel, h.heading, h.mass, h.player && arrest::MomentActive()});
+    for (const BreakerHitter& h : hitters) cars.push_back({h.car, h.pos, h.vel, h.heading, h.mass, false});   // (L32: no moment scene animates the car)
     pieces::Update(dt, cars, AddCarVelXY);
 }
 
@@ -10075,6 +10791,235 @@ bool TestZoneDamage(void* car, int zone) {
 // gas/brake (mw_copai.h) at a test pace of up to 130 km/h, slowed for the sharpest route turn within ~2.5 s
 // (45+ deg: 45 km/h, 20-45 deg: 80 km/h) and to 40 km/h when the target point is well off the nose; backing up for
 // 1.5 s after 3 s stuck; put on another road after 8 s without progress. (Test tool, not a port.)
+// ---- L32: the player's car in a breaker moment (MW EBecomeAICar .. EBecomePlayerCar) ----
+// MW NISActivity::Load (0x6F51F0) for a moment fires EBecomeAICar (body 0x640120; single player only): IHumanAI::
+// SetAiControl(true) (AIVehicleHuman 0x4291C0: ClearGoal, SetGoal("AIGoalRacer"), EEnableAIPhysics(speed, 1)), then
+// IVehicle::GetAIVehiclePtr()->ResetDriveToNav(SELECT_CURRENT_LANE) and IRBVehicle::EnableObjectCollisions(false).
+// AIGoalRacer = AIActionRace + AIActionGetUnstuck (nfsmw AIGoal.cpp); AIVehicleHuman::Update then runs
+// AIVehicleRacecar::Update (the goal) instead of the human nav upkeep, and QuickGame::ShouldPauseInput (0x6EED40: an
+// INIS exists) has the driving controller (controller/drive: Pauseable) disabled and cleared for the whole NIS, so the
+// AI alone drives. NISActivity::Release (0x6F7520) fires EBecomePlayerCar (body 0x640250): SetAiControl(false),
+// EnableObjectCollisions(true), SetInvulnerability(INVULNERABLE_FROM_CONTROL_SWITCH, 1 s).
+// AIActionRace for the player's AI (nfsmw AIActionRace.cpp; Update 0x428720): not pursuit mode (bIsPursuitMode needs the
+// AI's own target to be its pursuit's target: the suspect has none), no race route (free roam), so: drive-to nav type 2
+// (direction), racing lanes, cookie trail on, no wanted direction; the nav kept AiNavLookAheadTable(fSpeedLimit) = 30 +
+// 0.7 x clamp(v, 0, 100) m ahead (UpdateNavPos 0x414960 = wroad::RaceNavPoint); speed = GetPotentialSpeed 0x4141D0's
+// non-pursuit branch (= mwai::FleeWantedSpeed: cornering speed on CookieTrailCurvature 0x778910 with the cornering
+// table at skill, x AiSpeedScaleTable(skill) x TopSpeedMultiplier, x 1.2 when the pursuit is a jerk: the suspect's AI
+// holds its pursuit, AICopManager attaches it to the target), skill = AIVehicleHuman::GetSkill = 1.0; fSpeedLimit ramped
+// by GetPotentialAcceleration 0x422080 (x AccelerationMultiplier, x 1.5 for a jerk; catch-up table at
+// AIVehicleHuman::GetCatchupCheat = 0 -> 1) = mwai::RaceRamp; drive target = the nav's occluded (corner-cut) point;
+// no NOS for a player (`!IsPlayer()`), no turn-around (pursuit mode only); DoDriving(7) = AIVehiclePid's steering /
+// gas-brake (0x42A390 / 0x42A0B0, mwai::PursuitDriver: the class AIVehicleRacecar and AIVehiclePursuit share) and the
+// reverse rule 0x415140. CheckOffPath (0x414780, AIActionRace's "Physics" task every 0.25 s): a nav over 2 m out of
+// bounds is re-placed when a fresh nav at the car (not a connector, not in the cookie trail / path) fits better.
+// Potentials (ComputePotentials 0x428450): the players' lowest = the player's own (one player): GripTor / SpeedTor /
+// AccelTor of the player's car = U2 stand-ins from PlayerPerf (as RacePotentialsNow's player side).
+// aivehicle: the player's car has no MW aivehicle collection: "default" (TopSpeedMultiplier 1.0,
+// AccelerationMultiplier 1.0, attributes.bin).
+// U2 adaptations (named): the chassis override (SuspensionSimple) = U2's AI-car simulator, sim mode 3 (arrest.cpp); the
+// controls go through U2's navigator (SetNavControls) as for the cops, with the cops' pedal-rate and brake-gate
+// adaptations of the same MW controllers on U2 physics (UpdateCop, B69 / task 1); the actions run on MW's 0.5 s think
+// (review 2026-11-20: the per-frame ramp had the L33 single-frame pull-downs). Not ported:
+// AIActionGetUnstuck (its 3 s stuck timer, fGetUnstuckTooLong, can only fire in the last 0.33 s of a 3.33 s shot);
+// EnableObjectCollisions(false) / the 1 s INVULNERABLE_FROM_CONTROL_SWITCH for U2's own car-car collisions (U2's
+// rigid-body pair test isn't identified); the mod's breaker supports, pieces and props skip the player while it is off.
+struct MomentAi {
+    bool on = false;
+    std::unique_ptr<wroad::Nav> nav;
+    mwai::PursuitDriver drv;
+    float speedLimit = 0, lastSpeed = 0, accF = 0, stepAcc = 0, heldFrac = 0, heldU = 0, pedal = 0;
+    bool revGear = false;
+    double began = 0, nextCheck = 0, nextLog = 0;
+    // MW runs AIVehicleHuman's actions in its think task every 0.5 s (0x43EF70 -> AIVehicleRacecar 0x43D330 ->
+    // AIPerpVehicle 0x43CFF0 -> 0x43ADA0(0.5)); the drive step every tick towards the held target and speed. The ramp's
+    // actual acceleration spans the think (as the cops' L33 port fix).
+    float thinkT = 0, thinkV = 0, heldWant = 0, heldPotential = 0, heldCurv = 0;
+    float heldTgt[2] = {};
+    bool thought = false;
+    int resets = 0;
+} g_momentAi;
+constexpr float kMomentAiSkill = 1.0f;          // AIVehicleHuman::GetSkill
+constexpr float kPlayerTopSpeedMult = 1.0f;     // aivehicle/default TopSpeedMultiplier
+constexpr float kPlayerAccelMult = 1.0f;        // aivehicle/default AccelerationMultiplier
+
+// GripTor / SpeedTor of the player's car (U2 stand-ins, as RacePotentialsNow): the players' lowest = its own.
+mwai::RacePotentials PlayerRacePotentials() {
+    mwai::RacePotentials r(mwai::kCopPlanners[0]);
+    const Perf& sp = PlayerPerf();
+    if (!sp.ok || sp.staticGrip <= 0.0f) return r;
+    const float df = speedbreaker::PlayerDownforcePerMps();
+    r.startGrip = sp.staticGrip;
+    r.endGrip = sp.staticGrip * (1.0f + df * sp.top / 9.81f);
+    r.top = sp.top;
+    return r;
+}
+
+bool MomentAiBegin() {
+    MomentAi& m = g_momentAi;
+    m = MomentAi{};
+    void* car = g_playerCar;
+    BYTE* rb = car ? RigidBody(car) : nullptr;
+    if (!car || !rb || !wroad::Loaded()) { Log("NF11 moment AI: not started (car %p, body %p, road net %d)", car, rb, int(wroad::Loaded())); return false; }
+    const float* pos = reinterpret_cast<const float*>(static_cast<BYTE*>(car) + 0x60);
+    const float* row = reinterpret_cast<const float*>(rb + kRbMatrix);
+    const float* vel = reinterpret_cast<const float*>(rb + kRbVelocity);
+    const float fl = hypotf(row[0], row[1]);
+    const float hx = fl > 0.05f ? row[0] / fl : 1.0f, hy = fl > 0.05f ? row[1] / fl : 0.0f;
+    const float spd = vel[0] * hx + vel[1] * hy;
+    m.nav = std::make_unique<wroad::Nav>();
+    wroad::Nav& nav = *m.nav;
+    nav.mode = 4;                       // human (0x43A9A0)
+    nav.width = CarHalfWidth(car);
+    float P[3], F[3];
+    ToMWv(pos[0], pos[1], pos[2], P);
+    ToMWv(hx, hy, 0.0f, F);
+    // AIActionRace::BeginAction (0x42EF90): type 2, racing lanes, cookie trail on and restarted, ResetDriveToNav(2);
+    // fSpeedLimit = max(speed, 0), mLastSpeed = speed
+    nav.navType = 2;
+    nav.laneSel = 0;
+    nav.EnableBuffer(true);
+    nav.ClearBuffer();
+    nav.PushPoint(3.0f);
+    nav.ResetDriveTo(P, F, 2);
+    // then EBecomeAICar: ResetDriveToNav(SELECT_CURRENT_LANE)
+    nav.ResetDriveTo(P, F, 1);
+    m.speedLimit = std::max(spd, 0.0f);
+    m.lastSpeed = spd;
+    m.thinkV = spd;
+    m.on = true;
+    m.began = g_now;
+    m.nextCheck = g_now + 0.25;
+    const mwai::RacePotentials pot = PlayerRacePotentials();
+    Log("NF11 moment AI: MW EBecomeAICar - AIGoalRacer drives the player's car (nav %s, segment %d, lane offset %+.1f m, %.0f km/h; "
+        "potentials grip %.2f -> %.2f, top %.0f km/h%s)", nav.valid ? "on the road" : "NOT on a road", nav.seg, nav.laneOff,
+        spd * 3.6f, pot.startGrip, pot.endGrip, pot.top * 3.6f, g_jerk.on ? ", jerk" : "");
+    return true;
+}
+
+void MomentAiEnd(const char* why) {
+    MomentAi& m = g_momentAi;
+    if (!m.on) return;
+    Log("NF11 moment AI: MW EBecomePlayerCar after %.2f s (%s): AI control off, %d nav re-placements", g_now - m.began, why, m.resets);
+    m = MomentAi{};
+}
+
+void MomentAiDrive(float dt) {
+    MomentAi& m = g_momentAi;
+    if (!m.on || !arrest::MomentAiDriving() || dt <= 0.0f || dt > 0.2f) return;
+    void* car = g_playerCar;
+    BYTE* rb = car ? RigidBody(car) : nullptr;
+    if (!rb || !m.nav) return;
+    wroad::Nav& nav = *m.nav;
+    const float* pos = reinterpret_cast<const float*>(static_cast<BYTE*>(car) + 0x60);
+    const float* row = reinterpret_cast<const float*>(rb + kRbMatrix);
+    const float* vel = reinterpret_cast<const float*>(rb + kRbVelocity);
+    const float fl = hypotf(row[0], row[1]);
+    if (fl < 0.05f) return;
+    const float hx = row[0] / fl, hy = row[1] / fl;
+    const float spd = vel[0] * hx + vel[1] * hy;
+    const float speed3d = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
+    float P[3], V[3], F[3];
+    ToMWv(pos[0], pos[1], pos[2], P);
+    ToMWv(vel[0], vel[1], vel[2], V);
+    ToMWv(hx, hy, 0.0f, F);
+    // CheckOffPath (0x414780), every 0.25 s
+    if (g_now >= m.nextCheck) {
+        m.nextCheck = g_now + 0.25;
+        if (nav.valid && nav.margin > 2.0f) {   // fAINavOutOfBounds
+            wroad::Nav fresh;
+            fresh.navType = 2;
+            fresh.mode = nav.mode;
+            fresh.laneSel = nav.laneSel;
+            fresh.width = nav.width;
+            fresh.EnableBuffer(nav.hasBuffer);
+            fresh.PlaceAt(P, F, false, 1.0f);
+            if (fresh.valid && !(wroad::Seg(fresh.seg).flags & wroad::kSegConnector) && !nav.InBuffer(fresh.seg, false) && !nav.InPath(fresh.seg)) {
+                fresh.Update(false, P, V);
+                if (fresh.margin < nav.margin) {
+                    nav.ResetDriveTo(P, F, 2);
+                    nav.navType = 2;
+                    nav.Advance(30.0f + 0.7f * Clamp(speed3d, 0.0f, 100.0f), F, 0.0f);
+                    nav.Update(true, P, V);
+                    ++m.resets;
+                }
+            }
+        }
+    }
+    // The think (every 0.5 s, see MomentAi): AIActionRace::Update - nav, target, potential speed, the ramp over the
+    // think's span (actual acceleration = (speed - speed at the last think) / span) - held for the drive steps between.
+    m.thinkT += dt;
+    if (!m.thought || m.thinkT >= 0.5f) {
+        const float span = m.thinkT;
+        if (!nav.valid) nav.ResetDriveTo(P, F, 2);
+        // racing lanes, the nav L ahead (UpdateNavPos) with the cars near it avoided (0x776600(1))
+        nav.laneSel = 0;
+        const float look = 30.0f + 0.7f * Clamp(m.speedLimit, 0.0f, 100.0f);
+        wroad::NavCar self{}, nearCars[32];
+        const int nearCount = NavCarOf(car, &self) ? NavCarsNear(car, pos, nearCars, 32) : 0;
+        nav.self = nearCount > 0 ? &self : nullptr;
+        nav.others = nearCars;
+        nav.otherCount = nearCount;
+        const float none[3] = {0, 0, 0};   // desired_direction = kZero (no route)
+        wroad::RaceNavPoint(nav, P, V, look, none);
+        nav.self = nullptr;
+        nav.others = nullptr;
+        nav.otherCount = 0;
+        const float* aimAt = nav.hasBuffer && (nav.sideL || nav.sideR) ? nav.aim : nav.pos;
+        const Vec3 tgt = FromMW(aimAt);
+        m.heldTgt[0] = tgt.x; m.heldTgt[1] = tgt.y;
+        m.heldCurv = nav.Curvature(P, V);
+        const mwai::RacePotentials pot = PlayerRacePotentials();
+        m.heldPotential = nav.atEnd ? 0.0f : mwai::FleeWantedSpeed(m.heldCurv, kMomentAiSkill, pot, kPlayerTopSpeedMult, g_jerk.on);
+        const Perf& sp = PlayerPerf();
+        const float accelV = std::max(spd, m.speedLimit);
+        const float accel = std::max((sp.ok ? Accel(sp, accelV) : mwai::CopAccelAt(accelV)) * kPlayerAccelMult * (g_jerk.on ? 1.5f : 1.0f) *
+                                     mwai::Table2(0.65f, 1.0f, kMomentAiSkill) - 9.81f * row[2], 0.0f);
+        if (m.thought && span > 0.0f) {
+            float rampAccel = (spd - m.thinkV) / span;
+            if (rampAccel < 0.0f && m.pedal < 0.0f) rampAccel = 0.0f;   // U2 adaptation (B69): no pull-down while braking
+            mwai::RaceRamp(m.speedLimit, m.heldPotential, spd, rampAccel, accel, kMomentAiSkill, span);
+        }
+        m.heldWant = m.speedLimit;   // drive speed (need_to_stop false, no turn-around outside pursuit mode)
+        m.thinkV = spd;
+        m.thinkT = 0.0f;
+        m.thought = true;
+    }
+    m.lastSpeed = spd;
+    const float want = m.heldWant;
+    // DoDriving(7): reverse rule 0x415140, then AIVehiclePid steering / gas-brake on the 60 Hz step, towards the held target
+    float dx = m.heldTgt[0] - pos[0], dy = m.heldTgt[1] - pos[1];
+    const float dl = hypotf(dx, dy);
+    if (dl > 1e-3f) { dx /= dl; dy /= dl; } else { dx = hx; dy = hy; }
+    if (m.revGear || spd < 15.0f) {
+        const float dot = dx * hx + dy * hy;
+        if (m.revGear && dot > 0.0f) m.revGear = false;
+        else if (!m.revGear && dot < -0.707f) m.revGear = true;
+    }
+    const float simNow = float(*reinterpret_cast<int*>(kSimTicks)) / 4000.0f;
+    constexpr float kStep = 1.0f / 60.0f;
+    m.stepAcc = std::min(m.stepAcc + dt, 4.0f * kStep);
+    while (m.stepAcc >= kStep) {
+        m.stepAcc -= kStep;
+        m.heldFrac = m.drv.Steer(hx, hy, dx, dy, speed3d, spd, std::max(want, 0.0f), m.revGear, kStep, simNow);
+        m.heldU = m.drv.GasBrake(spd, std::max(want, 0.0f), m.revGear, kStep);
+    }
+    float frac = m.heldFrac, u = m.heldU;
+    if (u < m.pedal && spd < want) { m.pedal = std::max(u, m.pedal - 4.0f * dt); u = m.pedal; }   // U2 adaptation (task 1)
+    else m.pedal = u;
+    const float gas = std::max(u, 0.0f), brake = std::max(-u, 0.0f);
+    SetNavControls(car, gas, brake, 0.0f, frac * 0.7853982f * g_cfg.copSteerSign, m.revGear);
+    if (g_now >= m.nextLog) {
+        m.nextLog = g_now + 0.25;
+        const Vec3 np = FromMW(nav.pos);
+        Log("NF11 moment AI: +%.2f s car %.1f %.1f %.0f km/h heading %.0f deg; nav seg %d lane %+.1f %.0f m ahead (%s), curvature %.4f; "
+            "potential %.0f km/h, drive speed %.0f km/h; steer %+.2f gas %.2f brake %.2f%s", g_now - m.began, pos[0], pos[1],
+            spd * 3.6f, atan2f(hy, hx) * 57.29578f, nav.seg, nav.laneOff, hypotf(np.x - pos[0], np.y - pos[1]),
+            "held think target", m.heldCurv, m.heldPotential * 3.6f, want * 3.6f, frac, gas, brake,
+            m.revGear ? ", reverse" : "");
+    }
+}
+
 void TestDrivePlayer(float dt) {
     static std::vector<roads::Point> route;
     static int goal = -1;
@@ -10082,6 +11027,7 @@ void TestDrivePlayer(float dt) {
     static float stuck = 0, reverseFor = 0, noProgress = 0;
     static double nextPlan = 0;
     if (!g_playerCar || !roads::Loaded() || dt <= 0 || dt > 0.2f || g_forceStop) return;   // (NF2: bust force stop)
+    if (arrest::MomentActive()) return;   // L32: MW's AI drives the car in a breaker moment (MomentAiDrive)
     BYTE* car = static_cast<BYTE*>(g_playerCar);
     // The player's simulator in real play is PhysMov 0x5B5CC0 (mode 1); this tool's placement (0x5F52C0 via the spawn helper) leaves the
     // car in mode 3 (MeloMvr, tyre pass 0x5A38E0). -melomvr keeps the old mode 3 test car.
@@ -10245,15 +11191,52 @@ unsigned long* BodyContactOriginal() { return &g_origBodyContact; }
 DWORD g_origTyreForces = 0;
 void __fastcall TyreForcesHook(BYTE* wheels) {
     BYTE* rb = nullptr;
-    float before[3] = {};
+    float before[3] = {}, forceBefore[3] = {};
+    void* car = nullptr;
+    const mwdrive::CopDrivetrain* drive = nullptr;
     __try {
         BYTE* body = *reinterpret_cast<BYTE**>(wheels + 0x14);
         for (int i = 0; i < g_copBodyCount; ++i)
-            if (g_copBodies[i] == body) { rb = body; memcpy(before, rb + 0x120, sizeof(before)); break; }
+            if (g_copBodies[i] == body) {
+                rb = body; memcpy(before, rb + 0x120, sizeof(before)); memcpy(forceBefore, rb + 0x110, sizeof(forceBefore));
+                car = g_copBodyCars[i]; drive = g_copBodyDrive[i];
+                break;
+            }
     } __except (EXCEPTION_EXECUTE_HANDLER) { rb = nullptr; }
-    speedbreaker::BeforeTyres(wheels);   // NF14: MW's Speedbreaker handling on the player's tyres
-    reinterpret_cast<void(__fastcall*)(BYTE*)>(g_origTyreForces)(wheels);
-    speedbreaker::AfterTyres(wheels);
+    if (rb) __try {   // L32: wheels on the ground (see g_copWheelsOn)
+        int on = 0;
+        for (int w = 0; w < 4; ++w) on += *reinterpret_cast<const int*>(wheels + 0x60 + 4 * w) != 0;
+        g_copWheelsOn[rb] = WheelsOn{on, GetTickCount()};
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    // B91: MW's racer tyres / drivetrain on the cop cars instead of U2's tyre pass (mwchassis.cpp; -u2tyres = U2's pass)
+    bool mwTyres = false;
+    if (rb && car && drive && mwchassis::On()) __try {
+        mwTyres = mwchassis::TyrePass(wheels, ReadAt<BYTE*>(car, 0x30), *drive);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        mwTyres = false;
+        static int fails = 0;
+        if (fails < 3) { ++fails; Log("B91: MW tyre pass exception on body %p - U2's pass used", rb); }
+    }
+    if (!mwTyres) {
+        speedbreaker::BeforeTyres(wheels);   // NF14: MW's Speedbreaker handling on the player's tyres
+        reinterpret_cast<void(__fastcall*)(BYTE*)>(g_origTyreForces)(wheels);
+        speedbreaker::AfterTyres(wheels);
+    }
+    if (rb && g_stepProbeCar && rb == RigidBody(g_stepProbeCar)) __try {
+        // -stepprobe: what the tyre pass worked with (wheel system = the physics the navigator copy fills): gas +0x128,
+        // brake +0x12C, per wheel roll speed +0x20.., load +0x50.., longitudinal slip velocity +0x90 (stride 8)
+        auto F = [&](int off) { return *reinterpret_cast<const float*>(wheels + off); };
+        Log("STEPTYRE sim %d gas %.2f brake %.2f | roll %.2f %.2f %.2f %.2f | load %.0f %.0f %.0f %.0f | slip %+.2f %+.2f %+.2f %+.2f",
+            *reinterpret_cast<int*>(kSimTicks), F(0x128), F(0x12C), F(0x20), F(0x24), F(0x28), F(0x2C), F(0x50), F(0x54), F(0x58),
+            F(0x5C), F(0x90), F(0x98), F(0xA0), F(0xA8));
+        // body: inverse mass +0x168, velocity +0xA0, the force the tyre pass added (+0x110 sum, after - before)
+        const float* f = reinterpret_cast<const float*>(rb + 0x110);
+        const float* v = reinterpret_cast<const float*>(rb + kRbVelocity);
+        Log("STEPBODY sim %d invmass %.6f vel %.3f %.3f %.3f | tyre force %.1f %.1f %.1f | force sum %.1f %.1f %.1f",
+            *reinterpret_cast<int*>(kSimTicks), *reinterpret_cast<const float*>(rb + kRbInvMass), v[0], v[1], v[2],
+            f[0] - forceBefore[0], f[1] - forceBefore[1], f[2] - forceBefore[2], f[0], f[1], f[2]);
+        if (mwTyres) mwchassis::ProbeLog(rb);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
     if (!rb) return;
     __try {
         float* torque = reinterpret_cast<float*>(rb + 0x120);
@@ -10263,6 +11246,7 @@ void __fastcall TyreForcesHook(BYTE* wheels) {
         for (int k = 0; k < 3; ++k) torque[k] += (kMwCopYawSpeed - 1.0f) * yaw * up[k];
         static int logged = 0;
         if (logged < 3 && fabsf(yaw) > 1.0f) { ++logged; Log("cop tyre yaw torque %.0f scaled to %.0f (MW YAW_SPEED)", yaw, yaw * kMwCopYawSpeed); }
+        if (mwTyres) mwchassis::AfterYaw(rb);
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 unsigned long* TyreForcesOriginal() { return &g_origTyreForces; }
@@ -10612,7 +11596,8 @@ void OnFrame() {
             pursuitcam::Cancel();   // a failed update must not leave the world frozen by our camera
             g_faulted = true;
             Log("FATAL: exception inside the pursuit update; the mod has switched itself off for this session.");
-            siren::Set(0, false);
+            for (int k = 0; k < siren::kVoices; ++k) siren::SetVoice(k, siren::OFF, 0, 0, 0, 0);
+            siren::Update(0.02f);   // one module tick publishes the deleted voices (UpdateSiren doesn't run again)
             return;
         }
     }
@@ -11631,6 +12616,10 @@ void TestResultsSequence() {
 
 int CopTypeIndex() { return g_copTypeIndex; }
 bool IsCopBody(const unsigned char* body) { return CopBodyIn(body); }
+const mwdrive::CopDrivetrain* CopBodyDrivetrain(const unsigned char* body) {
+    for (int i = 0; i < g_copBodyCount; ++i) if (g_copBodies[i] == body) return g_copBodyDrive[i];
+    return nullptr;
+}
 bool IsPursuitUnit(void* car) {
     size_t k;
     return g_mode != Mode::Idle && FindCopIndex(car, &k);
@@ -11644,6 +12633,9 @@ bool IsPursuitUnit(void* car) {
 bool HasLightBar(void* car) {
     if (g_mode == Mode::Idle) return false;
     size_t k;
+    // MW AIVehiclePursuit::StartFlee: GlareOff(LIGHT_COPS) before AIGoalFleePursuit, so a unit ordered off drives away
+    // dark (until 2026-11-17 it stayed lit while in the unit list)
+    if (FindCopIndex(car, &k) && g_cops[k].fleeing) return false;
     const bool lit = FindCopIndex(car, &k) || IsRoadblockCar(car);
     if (lit && IsWreck(car)) {
         static double lastLog = -10.0;

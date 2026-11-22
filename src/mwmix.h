@@ -22,6 +22,24 @@ void SetShot(bool shot, float camToCar);
 // UpdateParams: SND_PURSUITBREAKER), then the event envelopes and U2's sliders. `paused`: a pause that isn't the
 // pursuit-start camera's own hold (U2's pause menu can show and save the sliders): sliders restored, envelopes held.
 void Update(bool inWorld, bool pursuitBreaker, float realDt, bool paused = false);
+// The cop siren's mixer (MW eMM_COPCAR @Siren, one entry per CSTATEMGR_CopCar state; mwmix.cpp SirenMix): inputs from
+// SFXCTL_3DObjPos (GenerateSinglePlayerMix / UpdateDoppler) and CARSFX_Siren, outputs DMX_VOL / DMX_PITCH.
+struct SirenVoice {
+    bool attached = false;   // the state follows a car (3D control input 15 bit 0)
+    bool sirenOn = false;    // CARSFX_Siren enabled (its DMIX input 5 = 0x7FFF)
+    float distCar = 0;       // input 0: 2-D distance from the player car (m)
+    int azimCam = 0;         // input 3: bAngle of the car from the camera against the camera direction
+    float velCar = 0;        // input 13: |car velocity - player car velocity| (m/s), negative while the distance falls
+    bool velFlip = false;    // input 15 bit 31: velCar changed sign this update
+    int dopplerCents = 0;    // the 3D control's DopplerCents (kept between updates)
+    int db = -10000;         // out: @Siren volume, hundredths of dB
+    float gain = 0;          // out: DMX_VOL / 0x7FFF
+    float pitch = 1;         // out: 1 + PITCH_OFFS / 4096
+    int vol = 0;             // out: DMX_VOL (Q15)
+    int pitchOffs = 0;       // out: PITCH_OFFS = DMX_PITCH - 0x1000
+};
+void SirenMix(SirenVoice v[4]);   // once per frame, after Update
+
 void Restore();   // U2's sliders back to their own values (envelopes keep running)
 void Reset();     // Restore + every envelope idle (world exit, mod off)
 

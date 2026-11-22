@@ -159,7 +159,8 @@ def main():
         rows.append((car.upper(), float(pv['MASS']), tensor, torque, float(engine['IDLE']), float(engine['RED_LINE']),
                      float(engine['MAX_RPM']), float(trans['FINAL_GEAR']), float(trans['TORQUE_SPLIT']), gears,
                      float(ai.get('AccelerationMultiplier', 1.0)), en, trn, boosts, iname, grip, tname,
-                     tgrip, susp, axles, cname, wheels, box, dmg, zones, dname, react, pit))
+                     tgrip, susp, axles, cname, wheels, box, dmg, zones, dname, react, pit,
+                     float(ai.get('MAXIMUM_AI_SPEED', 200.0)), float(ai.get('TopSpeedMultiplier', 1.0))))
         print(rows[-1])
 
     def fl(x):   # a C++ float literal
@@ -183,19 +184,20 @@ def main():
                 '// damage = damagespecs/<ref> HIT_POINTS, HP_THRESHOLD, FORCE, SUPPRESS_DIST; zones = DZ_* (visual, hit points)\n'
                 '// in MW zone order FRONT, REAR, LEFT, RIGHT, LFRONT, RFRONT, LREAR, RREAR, TOP, BOTTOM;\n'
                 '// react / pitReact = collisionreactions (aivehicle PlayerCollisionsDefault / its AIGoalPit entry), zones\n'
-                '// REARSIDE, FRONTSIDE, FRONT, REAR, each r0..r3 (r3 = mass and inertia scale, r1 / r2 = centre-of-mass offset).\n'
+                '// REARSIDE, FRONTSIDE, FRONT, REAR, each r0..r3 (r3 = mass and inertia scale, r1 / r2 = centre-of-mass offset);\n'
+                '// maxAiSpeed = aivehicle/<car> MAXIMUM_AI_SPEED (km/h), topSpeedMult = aivehicle/<car> TopSpeedMultiplier.\n'
                 '#pragma once\nnamespace mwcars {\n'
                 'struct CopCar { const char* name; float mass; float tensorScale[3]; float torque[9]; float idle, redLine, '
                 'maxRpm, finalGear, torqueSplit; float gears[8]; float accelMult; float boost[9]; float grip[2]; '
                 'float tireGrip[4]; float susp[16]; float axles[2]; float wheels[13]; float box[6]; float damage[4]; '
-                'float zones[20]; float react[16]; float pitReact[16]; };\n'
+                'float zones[20]; float react[16]; float pitReact[16]; float maxAiSpeed, topSpeedMult; };\n'
                 'inline const CopCar kCopCars[] = {\n')
         for r in rows:
             f.write('    {"%s", %s, {%s}, {%s}, %s, {%s}, %s, {%s}, {%s}, {%s}, {%s}, {%s}, {%s}, {%s}, {%s}, {%s}, {%s}, '
-                    '{%s}},   // engine/%s, transmission/%s, induction/%s, tires/%s, chassis/%s, damagespecs/%s\n'
+                    '{%s}, %s, %s},   // engine/%s, transmission/%s, induction/%s, tires/%s, chassis/%s, damagespecs/%s\n'
                     % (r[0], fl(r[1]), f3(r[2]), f3(r[3]), f3(r[4:9]), f3(r[9]), fl(r[10]), f3(r[13]), f3(r[15]),
                        f3(r[17]), f3(r[18]), f3(r[19]), f3(r[21]), f3(r[22]), f3(r[23]), f3(r[24]), f3(r[26]),
-                       f3(r[27]), r[11], r[12], r[14], r[16], r[20], r[25]))
+                       f3(r[27]), fl(r[28]), fl(r[29]), r[11], r[12], r[14], r[16], r[20], r[25]))
         f.write('};\n}  // namespace mwcars\n')
 
 

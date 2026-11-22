@@ -69,6 +69,8 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.lightBar = B("Pursuit", "LightBar", c.lightBar);
     c.copEngine = B("Pursuit", "CopEngine", c.copEngine);
     c.copMass = F("Pursuit", "CopMass", c.copMass);
+    c.copThinkInterval = F("Pursuit", "CopThinkInterval", c.copThinkInterval);
+    if (c.copThinkInterval < 0.0f) c.copThinkInterval = 0.0f;
     c.copTorqueScale = F("Pursuit", "CopTorqueScale", c.copTorqueScale);
     if (c.copTorqueScale <= 0.0f) c.copTorqueScale = 1.0f;
     c.copEngineTest = I("Test", "CopEngineTemplate", c.copEngineTest);
@@ -79,6 +81,7 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.mwPursuitCam = B("Pursuit", "MwPursuitCamera", c.mwPursuitCam);
     c.copRacerAI = B("Pursuit", "CopRacerAI", c.copRacerAI);
     c.copPhysicsDriving = B("Pursuit", "CopPhysicsDriving", c.copPhysicsDriving);
+    c.mwCopPhysics = B("Pursuit", "MWCopPhysics", c.mwCopPhysics);
     c.copSteerSign = F("Test", "CopSteerSign", c.copSteerSign);
     c.testNoBust = B("Test", "NoBust", c.testNoBust) || strstr(GetCommandLineA(), "-nobust") != nullptr;
     c.copTopSpeedKmh = F("Pursuit", "CopTopSpeedKmh", c.copTopSpeedKmh);
@@ -120,7 +123,8 @@ void LoadConfig(Config& c, const char* iniPath) {
 }
 
 // The ini a player sees (B86, user 2026-11-15): options only. Developer and experimental switches (CopModel, CopPhysics,
-// CopRacerAI, UseRacersAsCops, CopModelOnly, CopDriver, CopPhysicsDriving, CopTorqueScale, CopHeadlightFarScale,
+// CopRacerAI, UseRacersAsCops, CopModelOnly, CopDriver, CopPhysicsDriving, MWCopPhysics, CopThinkInterval, CopTorqueScale,
+// CopHeadlightFarScale,
 // [HUD] Scale / RadarFlipX / MinimapTraffic and the whole [Test] section) are still read by LoadConfig when added by
 // hand, but are not written here.
 const char kDefaultIni[] =
@@ -165,7 +169,7 @@ const char kDefaultIni[] =
     "BountyCashPercent = 10       ; MW bounty is rep only; e.g. 10 also pays 10% of it as cash on escape\n"
     "\n[Audio]\n"
     "Siren = 1\n"
-    "SirenVolume = 55             ; 0-100\n"
+    "SirenVolume = 100            ; 0-100\n"
     "Music = 1                    ; Most Wanted's interactive pursuit music (read from your MW install)\n"
     "MusicVolume = 70             ; 0-100\n"
     "CopChatter = 1               ; Most Wanted's police radio chatter (read from your MW install)\n"

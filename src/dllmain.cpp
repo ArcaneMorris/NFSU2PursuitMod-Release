@@ -204,7 +204,58 @@ void SbPauseTest(DWORD now) {
     if (phase == 2 && now - sbOnAt >= 5000) { *reinterpret_cast<int*>(game::kGamePaused) = 0; phase = 3; Log("SBPAUSE: resumed (test)"); }
 }
 
+// -musicpause (hidden tests): U2's pause flag held for 10 s once the pursuit music has played 20 s (music freeze check)
+void MusicPauseTest(DWORD now) {
+    static const bool test = bgtest::On() && strstr(GetCommandLineA(), "-musicpause");
+    static DWORD playingAt = 0, pausedAt = 0;
+    static int phase = 0;
+    if (!test) return;
+    if (phase == 0 && music::Playing()) { playingAt = now; phase = 1; }
+    if (phase == 1 && now - playingAt >= 20000) { *reinterpret_cast<int*>(game::kGamePaused) = 1; pausedAt = now; phase = 2; Log("MUSICPAUSE: paused (test)"); }
+    if (phase == 2 && now - pausedAt >= 10000) { *reinterpret_cast<int*>(game::kGamePaused) = 0; phase = 3; Log("MUSICPAUSE: resumed (test)"); }
+}
+
+// B90 diagnostic (live35 2026-11-20: after minimizing several times the audio stayed muted; the log had no main-loop
+// frame from 22:55:05 to the exit 63 s later): the main loop's last frame, the window state, and a watcher thread that
+// logs a stall over 5 s and how it ended.
+volatile DWORD g_lastFrameTick = 0;
+DWORD WINAPI FrameWatch(LPVOID) {
+    bool stalled = false;
+    DWORD since = 0;
+    for (;;) {
+        Sleep(1000);
+        const DWORD last = g_lastFrameTick;
+        if (!last) continue;
+        const DWORD gap = GetTickCount() - last;
+        const HWND hwnd = game::Read<HWND>(game::kGameHwnd);
+        const int flow = game::Read<int>(game::kGameFlowManager);   // 4/5 = loading: no frames by design, not B90
+        if (!stalled && gap > 5000 && flow == 6) {
+            stalled = true; since = last;
+            Log("B90 watch: main loop stalled %.1f s in game (window %p iconic %d visible %d foreground %d, paused %d)", gap / 1000.0, hwnd,
+                hwnd ? int(IsIconic(hwnd)) : -1, hwnd ? int(IsWindowVisible(hwnd)) : -1, int(hwnd && GetForegroundWindow() == hwnd),
+                game::Read<int>(game::kGamePaused));
+        } else if (stalled && last != since) {
+            stalled = false;
+            Log("B90 watch: main loop running again (game flow %d, window iconic %d foreground %d)", flow,
+                hwnd ? int(IsIconic(hwnd)) : -1, int(hwnd && GetForegroundWindow() == hwnd));
+        }
+    }
+}
+void FocusLog() {
+    const HWND hwnd = game::Read<HWND>(game::kGameHwnd);
+    if (!hwnd) return;
+    static int last = -1;
+    const int state = int(GetForegroundWindow() == hwnd) | int(IsIconic(hwnd)) << 1 | int(game::Read<int>(game::kGamePaused) != 0) << 2;
+    if (state != last) {
+        Log("B90 focus: game window %s%s, U2 paused %d", state & 1 ? "in front" : "not in front", state & 2 ? ", minimized" : "",
+            (state >> 2) & 1);
+        last = state;
+    }
+}
+
 void __cdecl FrameHook() {
+    g_lastFrameTick = GetTickCount();
+    FocusLog();
     testsession::OnFrame();
     FrameStats();
     if (!g_cfg.enabled || !g_cfg.mwHud || game::Read<int>(game::kGameFlowManager)!=6 || !mwhud::ResultsWaiting()) rewardaudio::Stop();
@@ -218,6 +269,7 @@ void __cdecl FrameHook() {
         char soundDir[MAX_PATH];
         sprintf_s(soundDir, "%sNFSU2Pursuit\\", g_dir);
         if (g_cfg.siren && !siren::Start(g_cfg.sirenVolume, soundDir)) Log("siren: waveOut unavailable, running silent");
+        if (HANDLE w = CreateThread(nullptr, 0, FrameWatch, nullptr, 0, nullptr)) CloseHandle(w);   // B90
         char pfdata[MAX_PATH];
         bool haveMW = (g_cfg.music || g_cfg.mwHud || g_cfg.chatter || g_cfg.copEngine || g_cfg.mwPursuitCam) && FindMostWanted(pfdata);
         if (haveMW && g_cfg.copEngine) {
@@ -263,6 +315,7 @@ void __cdecl FrameHook() {
         mixLast = mixNow;
         const bool inWorld = game::Read<int>(game::kGameFlowManager) == 6 && game::PlayerCar();
         SbPauseTest(mixNow);
+        MusicPauseTest(mixNow);
         const bool paused = game::Read<int>(game::kGamePaused) != 0 && !pursuitcam::Active();   // (the camera's hold: Uves)
         mwmix::Update(g_cfg.enabled && inWorld, speedbreaker::Active(), mixDt > 0.1f ? 0.1f : mixDt, paused);
         collisionaudio::Update(g_cfg.enabled && inWorld, game::Read<int>(game::kGamePaused) != 0, mixDt > 0.1f ? 0.1f : mixDt);   // NF16
@@ -388,6 +441,11 @@ void Init(HMODULE self) {
         Detour(0x499B10, reinterpret_cast<void*>(&pursuit::RaceEnterHook), 5, pursuit::RaceEnterOriginal()))
         Log("NF12: accepted race entry hooked (active-pursuit restriction)");
     else Log("NF12: race-entry hook unavailable (signature mismatch or detour failed)");
+    // L32: U2's per-frame pose of a scene-bound car (0x439240 -> 0x4309D0), skipped for the player while MW's AI
+    // drives it in a breaker moment (arrest.cpp)
+    if (Matches(0x4392C5, "e80677ffff") && PatchCall(0x4392C5, reinterpret_cast<void*>(&arrest::SceneCarDriveHook), arrest::SceneCarDriveOriginal()))
+        Log("NF11: scene car drive call hooked (original 0x%06X)", *arrest::SceneCarDriveOriginal());
+    else Log("NF11: scene car drive hook unavailable (signature mismatch)");
     if (PatchCall(game::kAssignTrafficCallSite, reinterpret_cast<void*>(&pursuit::AssignTrafficHook), pursuit::AssignTrafficOriginal()))
         Log("traffic model assignment hooked (original 0x%06X)", *pursuit::AssignTrafficOriginal());
     // U2's traffic recycler parks cars (Car::Park 0x5F6E20: out of play, moved off-map) from three places; units

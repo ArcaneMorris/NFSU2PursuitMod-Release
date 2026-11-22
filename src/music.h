@@ -22,6 +22,7 @@ void End(bool busted, bool deferArrest = false); // 0x60AC20 codes 0xE / 0xF; op
 void ReleaseArrestEnd(const char* reason);
 bool ArrestEndPending();
 void Mute(bool muted);          // game window lost focus etc.
+void Freeze(bool frozen);       // pause menu: the stream stops in place and resumes there (MW 0x4B9080 "PauseMenu")
 bool Playing();
 // NF14: low-pass cutoff on the music (MW's Speedbreaker sweep); 65535 or more = off
 void SetLowPass(float hz);

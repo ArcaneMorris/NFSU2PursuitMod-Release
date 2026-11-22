@@ -25,7 +25,7 @@
 // controls are not modelled. Input 1 is a pulse (one Uves cycle per MMiscSound(1)): MW's reset of SFX_Common input 1
 // wasn't found. Not applied: input 8's pitch events ("Pursuit Breaker Pitch" -9.99, "Purs Break Pitch Sml" -6.29: U2 has
 // no bus pitch), its filter event (music low-pass is music.cpp's), "Purs Breaker Boost" +6.00 (car wind / skid reverb:
-// no U2 slider), "UVES boost" +4.66 (MW siren) and "UVES for Spot Cop stream" -16.66 (the mod's own stinger).
+// no U2 slider) and "UVES for Spot Cop stream" -16.66 (the mod's own stinger).
 #include "mwmix.h"
 #include "mw_mixshape.h"
 #include "game.h"
@@ -84,11 +84,12 @@ int ShapeDownOneMinEqPwr(int q15Ratio) {
 
 namespace {
 
-// NFSMixShape::GetCurveOutput (Q15 out) for the curves MAPOUTPUT's events use
+// NFSMixShape::GetCurveOutput (Q15 out) for the curves MAPOUTPUT's events and the cop siren's controls use
 int Curve(int table, int x) {
     switch (table) {
     case 4: return ShapeDownOneMinEqPwr(x);            // SHAPE_DWN_ONE_MIN_EQPWR
     case 5: return ShapeDownOneMinEqPwr(0x7FFF - x);   // SHAPE_UP_ONE_MIN_EQPWR
+    case 6: { const int o = ShapeDownOneMinEqPwr(x); return (o * o) >> 15; }   // SHAPE_DWN_ONE_MIN_EQPWR_SQ
     case 8: return 0x7FFF - x;                         // SHAPE_DWN_LINEAR
     case 9: return x;                                  // SHAPE_UP_LINEAR = DWN_LINEAR(0x7FFF - x)
     default: return 0;
@@ -104,7 +105,10 @@ struct Event {
 const Event kUves{"Uves", ENV_ASR, -2155, 0x8005, 0x00A7, 0x8023, 1};
 const Event kPursuitBreaker{"Pursuit Breaker", ENV_ATR, -2511, 0x401D, 0, 0x401D, 8};
 const Event kLoDuck{"Purs Break Lo Duck", ENV_ATR, -466, 0x8017, 0, 0x8017, 8};
-Event g_uves = kUves, g_pb = kPursuitBreaker, g_loDuck = kLoDuck;
+// The cop siren's (eMM_COPCAR @Siren volume / pitch, see SirenMix): main state events 4 and 2
+const Event kUvesBoost{"UVES boost", ENV_ASR, 466, 0x9005, 0x00B3, 0x9029, 1};
+const Event kPbPitch{"Pursuit Breaker Pitch", ENV_ATR, -999, 0x801D, 0, 0x801D, 8};
+Event g_uves = kUves, g_pb = kPursuitBreaker, g_loDuck = kLoDuck, g_uvesBoost = kUvesBoost, g_pbPitch = kPbPitch;
 int g_input[16];   // the two objects' mixer inputs (0 / 0x7FFF): [1] SFX_Common, [8] SFXCTL_MasterVol
 
 float Stage(unsigned p) { return float(p & 0xFFF) * 16.66667f; }
@@ -182,7 +186,111 @@ float g_camToCar = 0.0f;
 double g_logAt = 0;
 int g_lastInput8 = 0;
 
+// ---- eMM_COPCAR (MAPOUTPUT state 4; CSTATEMGR_CopCar's four states are its four instances) for CARSFX_Siren ----
+// st3DStateParams of the default camera state (cam 0; MW's other camera states aren't modelled): distance type 1 =
+// input 0 (2-D distance to the player car), azimuth type 0 = input 3 (camera azimuth); quadrant min / max (m) Q0..Q3
+// and the curve / doppler word (curves per quadrant in the top nibbles, speed of sound in the low 16 bits).
+struct Quads { int min[4], max[4]; int curves; };
+const Quads kCopCarPos{{2, 2, 2, 2}, {65, 65, 45, 65}, 0x44440154};          // 3D 0 "Cop Car Pos"          (0x81040070)
+const Quads kCopCarPosWide{{8, 8, 8, 8}, {160, 110, 180, 110}, 0x6466014D};  // 3D 1 "Cop Car Pos Wide"     (0x82040070)
+const Quads kCopCarPosVNarrow{{4, 4, 4, 4}, {25, 25, 25, 25}, 0x66660154};   // 3D 2 "Cop Car Pos v Narrow" (0x81040070)
+
+// NFSMixShape::GetAzimShapeOutput (etable2 is never read, as in MW)
+int AzimShape(int table, int d0, int d1, int mix) {
+    const int q0 = Curve(table, d0);
+    const int q1 = mix != 0 ? Curve(table, d1) : 0x7FFF;
+    const int a = mix << 1;
+    return ((q0 * (0x7FFF - a)) >> 15) + ((q1 * a) >> 15);
+}
+
+// NFSMixMap::Update3DMixCtls: q15Rolloff of one control (0 past both quadrant limits)
+int Rolloff(const Quads& p, float dist, int azim) {
+    const int nt = p.curves;
+    int table, i0, i1, mix;
+    switch ((unsigned(azim) >> 14) & 3) {
+    case 0: table = (nt >> 28) & 0xF; i0 = 0; i1 = 1; mix = azim; break;
+    case 1: table = (nt >> 16) & 0xF; i0 = 1; i1 = 2; mix = azim - 0x4000; break;
+    case 2: table = (nt >> 24) & 0xF; i0 = 2; i1 = 3; mix = azim - 0x8000; break;
+    default: table = (nt >> 20) & 0xF; i0 = 3; i1 = 0; mix = azim - 0xC000; break;
+    }
+    const float mn0 = float(p.min[i0]), mx0 = float(p.max[i0]), mn1 = float(p.min[i1]), mx1 = float(p.max[i1]);
+    if (dist > mx0 && dist > mx1) return 0;
+    const float f0 = (fminf(fmaxf(dist, mn0), mx0) - mn0) / (mx0 - mn0);
+    const float f1 = (fminf(fmaxf(dist, mn1), mx1) - mn1) / (mx1 - mn1);
+    return AzimShape(table, int(f0 * 32767.0f), int(f1 * 32767.0f), mix);
+}
+
+// NFSMixMap::ProcessMixMap's mix control: curve output -> CmpdBOut (offset / ratio from nUScaleCntSwing as
+// NFSMixMapState sets them; scaleby = the scale ratios' product, 0x7FFF with none)
+int MixCtlDb(int curveQ15, int swingWord, int scaleby) {
+    int offset = 0, ntmp;
+    if ((swingWord & 0x8000) == 0) { offset = swingWord & 0x7FFF; ntmp = -offset; }
+    else ntmp = int(unsigned(swingWord) | 0xFFFF0000u);
+    const int ratio = 0x7FFF - Q15FromHundredthsDb(ntmp);
+    const int nout = HundredthsDbFromQ15(0x7FFF - (((0x7FFF - curveQ15) * ratio) >> 15)) + offset;
+    return (scaleby * nout) >> 15;
+}
+
+// NFSMixShape::GetCentsFromPitchMult
+int CentsFromPitchMult(float ratio) {
+    if (ratio > 1.0f) return int(float(HundredthsDbFromQ15(int(32767.0f / ratio))) * -1.9931569f);
+    return int(float(HundredthsDbFromQ15(int(ratio * 32767.0f))) * 1.9931569f);
+}
+
 }  // namespace
+
+// MW eMM_COPCAR for the four cop car states (MAPOUTPUT.mxb, tools/mixmap.py; TECHNICAL_REFERENCE §7.7):
+//   @Siren volume (master 8, MixData -7.00 dB, SFXOBJ 0x40040110 = CARSFX_Siren, preset VOL = 3D 1 roll-off + 0):
+//     "Cop Car Pos Wide" roll-off + "SFX" (state sub 4) + "Cop Group Siren Ducker" (main sub 4) + "UVES boost" (main
+//     event 4) + "Cop Car Siren Expand" (mix ctl 0) + "IG Comp Smler" (music event 4) + "Skids Side mag" (player car
+//     mix ctl 21); MixMasterChannels clamps to [-100 dB, 0].
+//   "Cop Car Siren Expand" (0x95040002, swing +12.66): UP_ONE_MIN_EQPWR of "Cop Car Pos v Narrow"'s roll-off.
+//   "Cop Group Siren Ducker" (main sub 4, +5.00 / -9.99): every instance's "Siren Prox Ducker" (0x98040000, -3.33,
+//     DWN_LINEAR of "Cop Car Pos"'s roll-off, scaled by CARSFX_Siren's input 5: 0x7FFF while enabled).
+//   @Siren pitch (master 9, preset PITCH = 3D 1 doppler + 0): doppler + "Pursuit Breaker Pitch" (main event 2);
+//     cents over +24.00 held there, under -48.00 -> 0; DMX_PITCH = GetIntPitchMultFromCents, PITCH_OFFS = that - 0x1000.
+//   Doppler (Update3DMixCtls, camera state < 3): c = 333 m/s (the control's low word), ratio c / (c + v), v = input 13;
+//     a sign change of v (input 15 bit 31) skips the new value that update; DopplerCents += (cents - DopplerCents) x 0.2.
+// U2 adaptations: "SFX" (MW's SFX slider, sound states, speech duckers) is the mod's SirenVolume x U2 master volume;
+// "IG Comp Smler" (MW's interactive music trigger) and "Skids Side mag" (the player's skid SFX) have no U2 source and
+// read 0. The azimuth (input 3) also goes to the voice as PAN (siren.cpp: MW's two-speaker stereo table).
+void SirenMix(SirenVoice v[4]) {
+    int group = 0;
+    for (int i = 0; i < 4; ++i) {
+        const int r = v[i].attached ? Rolloff(kCopCarPos, v[i].distCar, v[i].azimCam) : 0;   // detached: input 15 bit 0 clear
+        const int scaleby = ((v[i].sirenOn ? 0x7FFF : 0) * 0x7FFF) >> 15;
+        group += MixCtlDb(Curve(8, r), 0x0001FEB3, scaleby);
+    }
+    if (group > 500) group = 500;
+    if (group < -999) group = -999;
+    for (int i = 0; i < 4; ++i) {
+        SirenVoice& s = v[i];
+        if (!s.attached) { s.dopplerCents = 0; s.db = -10000; s.gain = 0; s.pitch = 1; s.vol = 0; s.pitchOffs = 0; continue; }
+        const int wideDb = HundredthsDbFromQ15(Rolloff(kCopCarPosWide, s.distCar, s.azimCam));
+        const int expand = MixCtlDb(Curve(5, Rolloff(kCopCarPosVNarrow, s.distCar, s.azimCam)), 0x000004F2, 0x7FFF);
+        int db = wideDb + (-700 + group + g_uvesBoost.output + expand);
+        if (db < -10000) db = -10000;
+        if (db > 0) db = 0;
+        s.db = db;
+        s.vol = Q15FromHundredthsDb(db);
+        s.gain = s.vol / 32767.0f;
+        float fcents = 0.0f;
+        if (!s.velFlip) {
+            float divisor = 333.0f + s.velCar;
+            if (divisor <= 0.0f) divisor = 333.0f;
+            fcents = float(CentsFromPitchMult(333.0f / divisor));
+        }
+        s.dopplerCents += int((fcents - float(s.dopplerCents)) * 0.2f);
+        int cents = s.dopplerCents + g_pbPitch.output;
+        if (cents > 0x960) cents = 0x960;
+        if (cents < -0x12C0) cents = 0;
+        int offs = int(powf(2.0f, float(cents) / 1200.0f) * 4096.0f) - 0x1000;   // GetPitchMultFromCents' tables = 2^(c/1200)
+        if (offs < -0x4000) offs = -0x4000;
+        if (offs > 0x4000) offs = 0x4000;
+        s.pitchOffs = offs;
+        s.pitch = float(0x1000 + offs) / 4096.0f;
+    }
+}
 
 void TriggerUves() { g_input[1] = 0x7FFF; }
 
@@ -204,14 +312,14 @@ void Restore() {
 
 void Reset() {
     Restore();
-    g_uves = kUves; g_pb = kPursuitBreaker; g_loDuck = kLoDuck;
+    g_uves = kUves; g_pb = kPursuitBreaker; g_loDuck = kLoDuck; g_uvesBoost = kUvesBoost; g_pbPitch = kPbPitch;
     for (int& v : g_input) v = 0;
     g_shot = false;
     g_lastInput8 = 0;
 }
 
 void Update(bool inWorld, bool pursuitBreaker, float realDt, bool paused) {
-    if (!inWorld) { if (g_applied || g_input[1] || g_uves.ms > 0 || g_pb.ms > 0 || g_loDuck.ms > 0) Reset(); return; }
+    if (!inWorld) { if (g_applied || g_input[1] || g_uves.ms > 0 || g_pb.ms > 0 || g_loDuck.ms > 0 || g_uvesBoost.ms > 0 || g_pbPitch.ms > 0) Reset(); return; }
     // U2 adaptation (review 2026-11-11): U2's volume sliders are the player's saved audio settings, and U2's pause menu
     // shows and saves them; MW's mixer channels are separate from its options. In a pause (Speedbreaker stays on
     // through it, speedbreaker::Tick) the sliders hold the player's own values and the envelopes stand still, as MW's
@@ -237,6 +345,8 @@ void Update(bool inWorld, bool pursuitBreaker, float realDt, bool paused) {
     UpdateEvent(g_uves, msDelta);
     UpdateEvent(g_pb, msDelta);
     UpdateEvent(g_loDuck, msDelta);
+    UpdateEvent(g_uvesBoost, msDelta);   // (the cop siren's: SirenMix)
+    UpdateEvent(g_pbPitch, msDelta);
     g_input[1] = 0;   // (a pulse: see the header)
     const int carPos = g_shot ? CarPosHundredthsDb(g_camToCar) : 0;
     const int db[4] = {

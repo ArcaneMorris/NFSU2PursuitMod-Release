@@ -1270,6 +1270,7 @@ float ClosingTime(const float* a, const float* b, const float* va, const float* 
 // width (0x765CC0), passing on the side with room (else the side its offset gives); then narrowed entries re-centre
 // (0x765E40). Not ported: the human / racer branch (mode 2 / 4: traffic of one car class counted 1.8 m wide, 6 m back).
 void Nav::AvoidCars(NavPoint* e, int n, float lat, float latVel) {
+    cutMask = 0;
     if (n <= 0 || !self || !others || otherCount <= 0) return;
     const NavCar& me = *self;
     int k0 = NearestEntry(me.pos, e, n);
@@ -1372,6 +1373,7 @@ void Nav::AvoidCars(NavPoint* e, int n, float lat, float latVel) {
         float narrow = w + u;
         for (int j = k; j < n; ++j) {
             bool done = NarrowEdge(e[j], r, narrow, side, flags, navType);
+            if (done && i < 32) cutMask |= 1u << i;
             if (!done && j == k) break;
             // (MW 0x7765A9 tests the other car's height here, not z: (q - pos) x dir with q.y; ported as is)
             float test = (q[0] - e[j].pos[0]) * e[j].dir[0] + (q[1] - e[j].pos[1]) * e[j].dir[1] + (sum + sum);
@@ -1386,6 +1388,7 @@ void Nav::AvoidCars(NavPoint* e, int n, float lat, float latVel) {
 // from it within the span edges: the occluding edge point (+0x158), which side occludes (+0x58 / +0x5C) and the
 // corner-cut target (+0x164) beside it.
 void Nav::Update(bool avoid, const float* p, const float* v) {
+    cutMask = 0;   // (P14 diagnostic: nothing narrowed unless AvoidCars runs below)
     if (!hasBuffer) return;
     sideL = sideR = 0;
     f60 = false;

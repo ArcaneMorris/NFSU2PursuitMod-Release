@@ -15,6 +15,8 @@
 #include "overlay.h"
 
 void Log(const char* fmt, ...);
+// MW EBecomeAICar / EBecomePlayerCar on the player's car (pursuit.cpp)
+namespace pursuit { bool MomentAiBegin(); void MomentAiEnd(const char* why); }
 
 namespace arrest {
 namespace {
@@ -616,21 +618,46 @@ void DrawTransition() {
 }
 bool OwnsCar(void* car) { return car && car == g_cop; }
 // ---- NF11 moment scenes -------------------------------------------------------------------------------------------
-// MW: EPlayRaceNIS(start marker, scene, "Moment") plays a SceneType-0 scene (NisScene +0x18): the player car is car 1,
-// driven by <scene>ZPM_Car1 (ControlRaceCars, INISCarControl::SetNISPosition) until the scene ends, then unbound
-// (UnBindRaceCars); its camera track runs the camera. Root (CAnimScene::Init -> CAnimLocator::GetInitialAnimMatricies):
-// translation = the origin set by SetAnimOriginPosition(marker position, angle), height snapped to the ground,
-// rotation about up by (angle - 90 deg). U2 adaptations: the start marker (MW map, CAnimCandidateData::GetClosestMarker)
-// = the breaker spot (user decision 2026-10-31), its angle = the knocking car's direction of travel at the hit (B57,
-// 2026-11-01; before: the spot heading, the direction the user drove when
-// marking it); U2's scene player plays it (as the arrest scenes,
-// convert_nis.py), started directly without the arrest's fade / world hold (MW cuts to the moment).
+// MW (speed.exe, L32 2026-11-19): a breaker moment is INIS::Load(CAnimChooser::Moment = 4) -> NISActivity::Load
+// 0x6F51F0: GetClosestMarker(scene, position, 75 m) 0x4491E0 (none within 75 m, flt 0x8B02F4: no moment), then
+// `new EBecomeAICar` (0x620A20; body 0x640120) and `new CAnimMomentScene(scene, camera track, rotation, translation)`
+// (0x6EF2C0), state PLAYING. No CAnimScene is loaded for a moment: the bundle's ZPM_Car1 car track is never used (the
+// CAnimScene car binding, ControlRaceCars / SetNISPosition, is the race-start / NIS path). CAnimMomentScene is camera
+// only: elapsed +0xC = 0, length +0x10 = its ICE camera track's Length (ICEManager::GetCameraData 0x47B3F0 -> track
+// +0x10; 1.0 s without camera data). NISActivity::UpdatePlaying 0x6EA750, moment branch: elapsed += dT (0 while paused),
+// elapsed >= length -> COMPLETE; nothing else ends it (no collision test). NISActivity::Release 0x6F7520: type 4 ->
+// `new EBecomePlayerCar` (0x620A50; body 0x640250). EBecomeAICar / EBecomePlayerCar (the player's car) are ported in
+// pursuit.cpp (MomentAiBegin / MomentAiEnd / MomentAiDrive).
+// Root (CAnimLocator::GetInitialAnimMatricies): translation = the origin set by SetAnimOriginPosition(marker position,
+// angle), height snapped to the ground, rotation about up by (angle - 90 deg). U2 adaptations: the start marker (MW map,
+// CAnimCandidateData::GetClosestMarker) = the breaker spot (user decision 2026-10-31), its angle = the nearest U2 road's
+// direction at the spot, the way closer to the knocking car's travel (B57); U2's scene player plays the camera (as the
+// arrest scenes, convert_nis.py), started directly without the arrest's fade / world hold (MW cuts to the moment).
+// U2's scene player binds the player car to the scene's car slot 0 at the build (0x43B000 -> 0x4328B0, SceneType 2) and
+// its per-frame drive 0x439240 -> 0x4309D0 poses it (sim mode 5) from the car track. Here the car stays bound (U2's end
+// 0x437A00 -> 0x5F6D50 then hands the controls back as in the scene-driven version: unbinding left them dead in B57
+// live2-live7) but 0x4309D0 is skipped for it while the moment plays (SceneCarDriveHook), so MW's AI drives it.
 namespace {
+// MW's moment camera track lengths (GLOBAL\InGameB.bun container 0x8003B200, record 0x3B210 per scene, track +0x18
+// Length; every moment record has one track). U2's converted scene records all end at frame 90 (3.0 s).
+struct MomentLen { const char* scene; float len; };
+constexpr MomentLen kMomentCameraLength[] = {
+    {"WMWaterTower", 3.0f}, {"WMConsScaffold", 3.0f}, {"WMPorch", 3.333f}, {"WMAmphitheatre", 3.0f},
+    {"WMPoliceGround", 3.0f}, {"WMRadioTower", 3.0f}, {"WMStripMall", 3.333f}, {"WMGate", 3.0f},
+    {"WMTrailerPark", 3.333f}, {"WMBoat", 3.333f}, {"WMTorusRoofShop", 3.333f}};
+float MomentCameraLength(const char* scene) {
+    for (const MomentLen& m : kMomentCameraLength) if (!strcmp(m.scene, scene)) return m.len;
+    return 1.0f;   // CAnimMomentScene's length without camera data
+}
 struct Moment { int phase = 0, hash = 0, inst = 0; const char* name = ""; game::Vec3 at{}; float heading = 0; DWORD since = 0;
                 float root[3][16]{};
-                bool posed = false; game::Vec3 pos{}, vel{}, fwd{}; float t = 0;   // last scene-driven pose (UnBindRaceCars)
+                float len = 0;                          // MW's camera track length (the shot's end)
+                bool aiDrive = false;                   // the scene's car drive skipped, MW's AI drives the car
+                int skipped = 0;                        // 0x4309D0 calls skipped for the player car
+                game::Vec3 pos{}, vel{}, fwd{};         // the car's pose and velocity (build / end hand-over)
                 int released = 0; bool endRequested = false; };
 Moment g_mo;
+DWORD g_origSceneCarDrive = 0x4309D0;
 
 void MomentRoot(BYTE* sc) {
     // MW rotate Z (angle - 90 deg) in its unswizzled (z up) world; U2's world is z up too, so angle = the spot heading
@@ -653,6 +680,16 @@ void MomentRoot(BYTE* sc) {
     memcpy(g_mo.root, sc + 0x60, sizeof(g_mo.root));
     Log("NF11 moment scene: root %.1f %.1f %.1f, spot heading %.0f deg, scene x axis %.0f deg", at.x, at.y, at.z, g_mo.heading,
         r * 57.29578f);
+}
+// The car's pose and velocity into g_mo: position, body forward (+0x70), rigid-body velocity (the body's +0xC0 copy
+// for a car outside physics).
+void SaveCar(void* car) {
+    g_mo.pos = game::CarPos(car);
+    if (const BYTE* body = game::ReadAt<const BYTE*>(car, game::kCarBody)) {
+        g_mo.fwd = *reinterpret_cast<const game::Vec3*>(body + 0x70);
+        g_mo.vel = *reinterpret_cast<const game::Vec3*>(body + 0xC0);
+    }
+    if (const BYTE* rb = game::RigidBody(car)) g_mo.vel = *reinterpret_cast<const game::Vec3*>(rb + game::kRbVelocity);
 }
 // The car at g_mo's pose and velocity: car position / heading (0x5FBD60, as DriveSceneCop), the physics body (+0x20,
 // as UpdateBreakers' push-out) and the car body (+0xB0 position, +0xC0 velocity).
@@ -693,12 +730,33 @@ bool MomentStart(const char* scene, const game::Vec3& at, float headingDeg) {
 }
 
 bool MomentActive() { return g_mo.phase == 1 || g_mo.phase == 2; }   // 3 = released, only observed
+bool MomentAiDriving() { return g_mo.phase == 2 && g_mo.aiDrive; }
 void MomentRequestEnd() { if (g_mo.phase == 2) g_mo.endRequested = true; }
+
+// The call 0x439240 -> 0x4309D0 (thiscall: the scene, slot index, the slot's car animation; ret 8) at 0x4392C5: U2's
+// per-frame pose of a scene-bound car (first frame placed at the track start by 0x5FBD60, then sim mode 5 and
+// 0x5A40A0 each frame; driver type 0). Skipped for the player's car while MW's AI drives it in a moment (MW never
+// animates the car in a moment, see above); the slot stays bound for U2's own end.
+void __fastcall SceneCarDriveHook(void* scene, void*, int slot, void* anim) {
+    void* car = nullptr;
+    __try {
+        const int idx = *reinterpret_cast<const int*>(0x827BA8 + 0x14 * slot);
+        BYTE* list = game::Read<BYTE*>(0x890080);
+        if (list && idx >= 0) car = *reinterpret_cast<void**>(list + 0x1C + idx * 4);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { car = nullptr; }
+    if (g_mo.phase == 2 && g_mo.aiDrive && car && car == game::PlayerCar()) { ++g_mo.skipped; return; }
+    reinterpret_cast<void(__thiscall*)(void*, int, void*)>(g_origSceneCarDrive)(scene, slot, anim);
+}
+unsigned long* SceneCarDriveOriginal() { return &g_origSceneCarDrive; }
 
 void MomentTick() {
     if (!g_mo.phase) return;
     __try {
-        if (game::Read<int>(game::kGameFlowManager) != 6 || !game::PlayerCar()) { g_mo = Moment{}; return; }
+        if (game::Read<int>(game::kGameFlowManager) != 6 || !game::PlayerCar()) {
+            if (g_mo.aiDrive) pursuit::MomentAiEnd("left gameplay");
+            g_mo = Moment{};
+            return;
+        }
         if (g_mo.phase == 1) {
             if (game::Read<BYTE>(kSceneLoading)) { if (!CallService()) { End(0); g_mo = Moment{}; } return; }
             const int scene = FindLoaded(g_mo.hash);
@@ -706,6 +764,9 @@ void MomentTick() {
                 if (GetTickCount() - g_mo.since > 5000) { Log("NF11 moment scene %s: not loaded after 5 s", g_mo.name); End(0); g_mo = Moment{}; }
                 return;
             }
+            void* car = game::PlayerCar();
+            SaveCar(car);   // MW leaves the car where it is: U2's build moves it to the car track's start and stops it
+            const int mode = game::ReadAt<int>(car, game::kCarSimMode);
             const int inst = reinterpret_cast<int(__thiscall*)(void*, int, int, int, int)>(0x43B240)(Player(), scene, 0, 0, 0);
             BYTE* sc = inst ? SceneInstance(inst) : nullptr;
             if (!sc) { Log("NF11 moment scene %s: build failed", g_mo.name); End(0); g_mo = Moment{}; return; }
@@ -713,74 +774,96 @@ void MomentTick() {
             reinterpret_cast<void(__thiscall*)(void*, int)>(0x43AA40)(Player(), inst);
             if (void* director = game::Read<void*>(0x8900B4))
                 reinterpret_cast<void(__thiscall*)(void*, int, char)>(0x5F1FD0)(director, 0x12, 0);
+            // CAnimMomentScene's length: MW's camera track length. U2's scene tick 0x43ABC0 ends the scene at +0x30 (end
+            // of play) and the record's end is +0x34; both 3.0 s from the converted record, raised to MW's length.
+            g_mo.len = MomentCameraLength(g_mo.name);
+            float* endPlay = reinterpret_cast<float*>(sc + 0x30);
+            float* endScene = reinterpret_cast<float*>(sc + 0x34);
+            const float u2Len = *endPlay;
+            if (*endPlay < g_mo.len) *endPlay = g_mo.len;
+            if (*endScene < g_mo.len) *endScene = g_mo.len;
+            // EBecomeAICar's EEnableAIPhysics (0x638040): the player's chassis is overridden by MW's AI chassis
+            // (SuspensionSimple, string 0x89169C) while the AI drives. U2 stand-in: U2's AI-car simulator, sim mode 3
+            // (MeloMvr, as the cops); the build left the car in mode 5 (0x435F40).
+            g_mo.skipped = 0;
+            // U2's SetSimMode turns mode 3 into the lane follower (4, no rigid body: the AI can't drive it) unless car+0x5C0
+            // (in loaded collision) is set. The scene build moved the car to the car track's start and the player's PhysMov
+            // never refreshed the flag (live33 2026-11-20: mode 5 -> 3 came out 4, "moment AI: not started ... body 0", the
+            // car stood still for the whole shot; the hidden test car had it set from its earlier mode 3). So: car back at
+            // its own pose, the collision section looked up again (Car::UpdateTrackSection 0x5F6CD0, as for units), then mode 3.
+            PutCar(car);
+            reinterpret_cast<void(__fastcall*)(void*)>(game::kUpdateTrackSection)(car);
+            const int inColl = game::ReadAt<BYTE>(car, game::kCarPhysicsAllowed);
+            if (game::ReadAt<int>(car, game::kCarSimMode) != game::SIM_PHYSICS)
+                reinterpret_cast<void(__thiscall*)(void*, int)>(game::kSetSimMode)(car, game::SIM_PHYSICS);
+            if (game::ReadAt<int>(car, game::kCarSimMode) != game::SIM_PHYSICS)
+                Log("NF11 moment scene: car not in physics after the switch (sim mode %d, in collision %d)",
+                    game::ReadAt<int>(car, game::kCarSimMode), inColl);
+            PutCar(car);
             g_mo.inst = inst; g_mo.phase = 2;
-            const game::Vec3 cp = game::CarPos(game::PlayerCar());
-            Log("NF11 moment scene %s playing (%.2f s) after %u ms, car %.1f %.1f %.1f", g_mo.name, *reinterpret_cast<float*>(sc + 0x30),
-                GetTickCount() - g_mo.since, cp.x, cp.y, cp.z);
+            // aiDrive only once MW's AI really drives: a failed start left the car with neither the scene's pose nor a
+            // driver (review 2026-11-20, the live33 freeze). Then the moment ends at once through its normal release, the
+            // car handed back to the player at its pose (U2 adaptation: MW has no such case).
+            g_mo.aiDrive = pursuit::MomentAiBegin();
+            if (!g_mo.aiDrive) {
+                g_mo.endRequested = true;
+                Log("NF11 moment scene %s: MW's AI not started, moment released at once", g_mo.name);
+            }
+            Log("NF11 moment scene %s playing after %u ms: MW camera track %.3f s (U2 record %.2f s), car kept at %.1f %.1f %.1f "
+                "%.0f km/h, sim mode %d -> %d, driver type %d", g_mo.name, GetTickCount() - g_mo.since, g_mo.len, u2Len,
+                g_mo.pos.x, g_mo.pos.y, g_mo.pos.z, sqrtf(g_mo.vel.x * g_mo.vel.x + g_mo.vel.y * g_mo.vel.y) * 3.6f, mode,
+                game::ReadAt<int>(car, game::kCarSimMode), game::CarDriverType(car));
             return;
         }
         BYTE* sc = SceneInstance(g_mo.inst);
         const float t = sc ? *reinterpret_cast<float*>(sc + 0x2C) : 0.0f;
         void* car = game::PlayerCar();
         const game::Vec3 cp = game::CarPos(car);
-        if (g_mo.phase == 3) {   // after the release: logged for 2 s (U2's own fall reset may still move a car that left
-                                 // the road: MW's path is straight along the spot heading)
+        if (g_mo.phase == 3) {   // after the release: logged for 2 s
             if (++g_mo.released % 30 == 0)
-                Log("NF11 moment scene: released +%d frames, car %.1f %.1f %.1f sim mode %d", g_mo.released, cp.x, cp.y, cp.z,
-                    game::ReadAt<int>(car, game::kCarSimMode));
+                Log("NF11 moment scene: released +%d frames, car %.1f %.1f %.1f sim mode %d driver type %d", g_mo.released, cp.x,
+                    cp.y, cp.z, game::ReadAt<int>(car, game::kCarSimMode), game::CarDriverType(car));
             if (g_mo.released >= 120) g_mo = Moment{};
             return;
         }
-        if (sc && t < *reinterpret_cast<float*>(sc + 0x30)) {
+        // MW NISActivity::UpdatePlaying: the moment runs until its camera track's length; only the Speedbreaker key ends
+        // it sooner (NF14, user 2026-10-31). (Until L32 2026-11-19 a world ray ahead of the car's scene path released it
+        // early before walls, B57: the scene drove the car then.)
+        if (sc && t < g_mo.len && !g_mo.endRequested) {
             memcpy(sc + 0x60, g_mo.root, sizeof(g_mo.root));
-            // MW INISCarControl::SetNISPosition: the car takes the animated pose, its velocity from consecutive poses
-            if (game::ReadAt<int>(car, game::kCarSimMode) == 5) {
-                const BYTE* body = game::ReadAt<const BYTE*>(car, game::kCarBody);
-                if (g_mo.posed && t - g_mo.t > 0.05f) {
-                    const float dt = t - g_mo.t;
-                    g_mo.vel = {(cp.x - g_mo.pos.x) / dt, (cp.y - g_mo.pos.y) / dt, (cp.z - g_mo.pos.z) / dt};
-                }
-                if (!g_mo.posed || t - g_mo.t > 0.05f) { g_mo.pos = cp; g_mo.t = t; }
-                if (body) g_mo.fwd = *reinterpret_cast<const game::Vec3*>(body + 0x70);
-                g_mo.posed = true;
-            }
-            // B57 (user 2026-11-01, playtest live8: MW's straight path drove the car through walls and U2's reset put it
-            // on another street): a world ray ahead of the car along its scene velocity (0.8 m up, 0.35 s of travel, at
-            // least 3 m; walls = the sight categories) ends the moment early, car released as at the end. U2 adaptation:
-            // the car can't leave the scene while the camera runs (unbound, U2 left the controls dead: live2-live7).
-            bool wall = false;
-            const float sp = sqrtf(g_mo.vel.x * g_mo.vel.x + g_mo.vel.y * g_mo.vel.y);
-            // from 0.5 s: MW's car track starts some scenes with the car several metres up (water tower: 9 m at
-            // 0.02 s, on the ground by 0.5 s); a ray there hit overhead structure and released the car mid-air
-            if (g_mo.posed && t > 0.5f && sp > 1.0f) {
-                const float look = std::max(3.0f, sp * 0.35f);
-                const game::Vec3 a{cp.x, cp.y, cp.z + 0.8f}, b{a.x + g_mo.vel.x / sp * look, a.y + g_mo.vel.y / sp * look, a.z};
-                game::Vec3 h{};
-                if (worldray::Hit(a, b, worldray::CAT_PLAIN | worldray::CAT_F2, &h)) {
-                    Log("NF11 moment scene %s: wall %.1f m ahead at t %.2f (%.1f %.1f %.1f): released early", g_mo.name,
-                        sqrtf((h.x - a.x) * (h.x - a.x) + (h.y - a.y) * (h.y - a.y)), t, h.x, h.y, h.z);
-                    wall = true;
-                }
-            }
             static DWORD lastLog = 0;
             if (GetTickCount() - lastLog > 500) {
                 lastLog = GetTickCount();
-                Log("NF11 moment scene: t %.2f car %.1f %.1f %.1f sim mode %d", t, cp.x, cp.y, cp.z, game::ReadAt<int>(car, game::kCarSimMode));
+                Log("NF11 moment scene: t %.2f car %.1f %.1f %.1f sim mode %d driver type %d (scene drive skipped %d)", t, cp.x,
+                    cp.y, cp.z, game::ReadAt<int>(car, game::kCarSimMode), game::CarDriverType(car), g_mo.skipped);
             }
-            if (g_mo.endRequested) Log("NF11 moment scene %s: ended early at t %.2f (Speedbreaker key)", g_mo.name, t);
-            if (!wall && !g_mo.endRequested) return;
+            return;
         }
-        Log("NF11 moment scene %s ended at %.2f s, car %.1f %.1f %.1f sim mode %d", g_mo.name, t, cp.x, cp.y, cp.z,
-            game::ReadAt<int>(car, game::kCarSimMode));
+        if (g_mo.endRequested) Log("NF11 moment scene %s: ended early at t %.2f (%s)", g_mo.name, t, g_mo.aiDrive ? "Speedbreaker key" : "no AI");
+        Log("NF11 moment scene %s ended at %.2f s (MW camera track %.3f s), car %.1f %.1f %.1f sim mode %d", g_mo.name, t,
+            g_mo.len, cp.x, cp.y, cp.z, game::ReadAt<int>(car, game::kCarSimMode));
+        // NISActivity::Release -> EBecomePlayerCar. U2's scene tick usually got there first: at end of play (+0x30) it ends
+        // the scene itself (0x437A00 -> 0x5F6D50 on the bound car: driver type 1, the controller, the player's simulator
+        // 0x5F4400, input on). If it hasn't (driver type still the build's 0: Speedbreaker key), the car goes back into
+        // the state U2's scene drive keeps a bound car in (sim mode 5: 0x4309D0 / 0x435F40) so End's restore runs as in
+        // the scene-driven version. Pose and velocity are put back after.
+        SaveCar(car);
+        g_mo.aiDrive = false;
+        pursuit::MomentAiEnd(g_mo.endRequested ? "Speedbreaker key" : "camera track length");
+        const bool restored = game::CarDriverType(car) != 0;
+        Log("NF11 moment scene: %s", restored ? "U2's scene end already handed the car back" : "car handed back through U2's scene end");
+        if (!restored && game::ReadAt<int>(car, game::kCarSimMode) != 5 && game::ReadAt<void*>(car, 0x5CC))
+            reinterpret_cast<void(__thiscall*)(void*, int)>(game::kSetSimMode)(car, 5);
         End(g_mo.inst);
-        // MW UnBindRaceCars: the car stays where the scene left it, moving as it was: the last animated pose and velocity.
-        if (g_mo.posed) {
-            PutCar(car);
-            Log("NF11 moment scene: car released at %.1f %.1f %.1f, %.0f km/h", g_mo.pos.x, g_mo.pos.y, g_mo.pos.z,
-                sqrtf(g_mo.vel.x * g_mo.vel.x + g_mo.vel.y * g_mo.vel.y) * 3.6f);
-        }
+        PutCar(car);
+        Log("NF11 moment scene: car released at %.1f %.1f %.1f, %.0f km/h, sim mode %d, driver type %d", g_mo.pos.x, g_mo.pos.y,
+            g_mo.pos.z, sqrtf(g_mo.vel.x * g_mo.vel.x + g_mo.vel.y * g_mo.vel.y) * 3.6f, game::ReadAt<int>(car, game::kCarSimMode),
+            game::CarDriverType(car));
         g_mo.phase = 3; g_mo.released = 0;
-    } __except (Filter(GetExceptionInformation(), "moment")) { g_mo = Moment{}; }
+    } __except (Filter(GetExceptionInformation(), "moment")) {
+        if (g_mo.aiDrive) pursuit::MomentAiEnd("exception");
+        g_mo = Moment{};
+    }
 }
 
 void Cancel(const char* reason) {

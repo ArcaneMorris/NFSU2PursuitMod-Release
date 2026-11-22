@@ -48,5 +48,10 @@ bool MomentActive();
 // Ends a playing moment early through its normal release (NF14, user 2026-10-31: the Speedbreaker key ends the camera).
 void MomentRequestEnd();
 void MomentTick();
+// L32: the moment is playing with MW's AI driving the player's car (EBecomeAICar .. EBecomePlayerCar)
+bool MomentAiDriving();
+// Patched over U2's call 0x4392C5 (0x439240 -> 0x4309D0, the per-frame pose of a scene-bound car)
+void __fastcall SceneCarDriveHook(void* scene, void* edx, int slot, void* anim);
+unsigned long* SceneCarDriveOriginal();
 
 }  // namespace arrest

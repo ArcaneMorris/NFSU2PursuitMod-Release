@@ -212,8 +212,8 @@ int g_playingId = -1;              // the playing sequence (0x992230 +0x88 -> +8
 int g_completedId = -1;            // the native line whose end the Observer's 0x71EA00 waits for (Update)
 std::vector<uint32_t> g_completedWords;
 std::vector<uint32_t> g_playingWords;   // its parameter words (0x4B1D60(0) of the playing request)
-int g_lastVoice = 0;               // [0x992264] (GameSpeech +0x34, short): U2 adaptation: its writer is untraced; the
-                                   // voice of the native line last played
+int g_lastVoice = 0;               // [0x992264] (GameSpeech +0x34, short): the voice of the last native line played by a
+                                   // speaker with a voice above 1 (writer 0x712BF0)
 float g_deadAirAfter = 0;          // EnforceDeadAir of the last native line
 double g_now = 0;
 World g_world;
@@ -239,24 +239,33 @@ void Request_(const char* name, const std::vector<uint32_t>& words, const Speake
 }
 
 // 0x70C600(r, -1): 0 play, 2 drop, 4 wait.
-int Gate(Request& r) {
+int GateWhy(Request& r, const char** why) {
     const auto& m = *r.m;
     if (r.initDelay) {
-        if (g_now - r.time < m.initDelay) return 4;
+        if (g_now - r.time < m.initDelay) { *why = "init delay"; return 4; }
         r.time = g_now; r.initDelay = false;
     }
     if (g_now - r.time > m.expiry) return 2;
     const Played& p = g_played[m.id];
     if (m.maxPlayback >= 0 && p.count > m.maxPlayback) return 2;
     const double silence = (GetTickCount() - chatter::LastEndTick()) / 1000.0;
-    if (m.deadAir > 0 && silence < m.deadAir) return 4;
-    if (p.count != 0 && g_now - p.last < m.interval) return 4;
+    if (m.deadAir > 0 && silence < m.deadAir) { *why = "dead air"; return 4; }
+    if (p.count != 0 && g_now - p.last < m.interval) { *why = "interval"; return 4; }
     const Speaker* s = r.speaker ? FindSpeaker(r.speaker) : nullptr;
-    if (s && s->dist > m.cullingRange) return 4;
-    if (m.reqLOS && s && !s->sees) return 4;
-    if (g_world.heat > m.maxHeat || g_world.heat < m.minHeat) return 4;
-    if (g_world.speedMph < m.minSpeed || g_world.speedMph > m.maxSpeed) return 4;
+    if (s && s->dist > m.cullingRange) { *why = "culling range"; return 4; }
+    if (m.reqLOS && s && !s->sees) { *why = "speaker LOS"; return 4; }
+    if (g_world.heat > m.maxHeat || g_world.heat < m.minHeat) { *why = "heat"; return 4; }
+    if (g_world.speedMph < m.minSpeed || g_world.speedMph > m.maxSpeed) { *why = "speed"; return 4; }
     return 0;
+}
+int Gate(Request& r) {
+    const char* why = "";
+    const int g = GateWhy(r, &why);
+    // B88 diagnostic (live34: ExtraCops_QuadrentMoving queued 60 s in a search): a request waiting over 5 s says why
+    if (g == 4 && g_now - r.time > 5.0)
+        LogLimited("wait " + std::string(r.m->name), "speech: %s waiting %.1f s (%s, heat %d, %.0f mph)", r.m->name, g_now - r.time, why,
+                   g_world.heat, g_world.speedMph);
+    return g;
 }
 
 const char* ClipText(int bank, int sample) {
@@ -301,7 +310,10 @@ void Schedule() {
         g_playingId = q.m->id;
         g_playingWords = q.words;
         g_deadAirAfter = q.m->enforceDeadAir;
-        g_lastVoice = q.voice;
+        // MW 0x712BF0 (a sequence starting): [0x992264] = the speaker's voice (vt+0x30) only when it is above 1, so
+        // dispatch (voice 1) and speaker-less lines never replace it. B88 (2026-11-20): the mod stored every voice, so after
+        // a dispatch line search mode's LostSuspect went to voice 1 and failed ("native bank/speaker unavailable").
+        if (q.voice > 1) g_lastVoice = q.voice;
         Log("speech: play %s voice %d clips%s", q.m->name, q.voice, ids);
         LinePlayed(q);
         g_completedId = q.m->id; g_completedWords = q.words;   // 0x71EA00 runs when it ends (Update)
@@ -2435,6 +2447,26 @@ bool MusicInit(float topSpeedMps) {
     g_mood.first = true;
     Log("music mood: Init (top speed %.0f mph)", g_mood.top);
     return true;
+}
+
+// MW AIVehiclePursuit::UpdateSiren's SoundAI reads: GetFocus = +0x138 (1 kPursuitFlow, 2 kStrategyFlow, 0x29A kLost,
+// 999 none), GetPursuitDuration = +0x140, IsHighIntensity = 0x701510, Speech::Manager::IsCopSpeechPlaying = the
+// playing native event. Without this controller (no copspeech files) SoundAI's own state: kPursuitFlow (its ctor
+// value), the pursuit time, intensity from the heat and that time, nothing playing.
+SirenView ForSiren(bool pursuit, int heat, float pursuitTime) {
+    SirenView v;
+    if (g_ready) {
+        v.focus = g_state138;
+        v.duration = PursuitSeconds();
+        v.highIntensity = HighIntensity();
+        v.playingId = chatter::Busy() ? g_playingId : -1;
+    } else {
+        v.focus = pursuit ? 1 : 999;
+        v.duration = pursuit ? pursuitTime : -1.0f;
+        v.highIntensity = heat >= mwspeech::kHighIntensityMark || v.duration >= mwspeech::kPursuitDurationHighIntensity;
+        v.playingId = -1;
+    }
+    return v;
 }
 
 }  // namespace nativespeech

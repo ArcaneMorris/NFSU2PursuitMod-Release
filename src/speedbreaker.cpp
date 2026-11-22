@@ -21,6 +21,7 @@
 #include <vector>
 #include <stdio.h>
 #include "game.h"
+#include "mwchassis.h"
 #include "pursuit.h"
 #include "bgtest.h"
 #include "config.h"
@@ -431,6 +432,17 @@ bool CopDragOn() { static const bool on = strstr(GetCommandLineA(), "-copdragon"
 void __fastcall AeroHook(int* self, void*, float* out) {
     float saved = 0.0f, local = 0.0f;
     bool scaled = false, player = false;
+    // B91: a cop body runs MW's Chassis::DoAerodynamics (mwchassis.cpp: cops' DRAG_COEFFICIENT 0, AERO_COEFFICIENT
+    // downforce) instead of U2's drag and downforce, with MW's tyres (-u2tyres = U2's own on both).
+    if (mwchassis::On()) {
+        const mwdrive::CopDrivetrain* d = nullptr;
+        __try { d = pursuit::CopBodyDrivetrain(reinterpret_cast<BYTE*>(self[1])); } __except (EXCEPTION_EXECUTE_HANDLER) { d = nullptr; }
+        if (d) {
+            __try { mwchassis::Aerodynamics(reinterpret_cast<BYTE*>(self[1]), *d); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            if (out) *out = 0.0f;
+            return;
+        }
+    }
     __try {
         player = PlayerBodyIs(reinterpret_cast<BYTE*>(self[1]));
         if (g_in && player) {

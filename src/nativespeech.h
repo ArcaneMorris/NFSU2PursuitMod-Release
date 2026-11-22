@@ -94,5 +94,8 @@ void PlayerCrash(float speedBefore, float speedAfter, double now, int other, flo
 void RoadblockPropHit(bool spikeBelt, float collisionSpeed, double now);   // the suspect hit a prop of the pursuit's roadblock
 void TireBlown(double now);   // SoundAI::MessageTireBlown (0x7132A0): one of the suspect's tyres blew
 bool MusicInit(float topSpeedMps);  // B59: the music mood's Init (0x70ACA0); false without this controller
+// MW SoundAI as AIVehiclePursuit::UpdateSiren reads it (nativespeech.cpp ForSiren)
+struct SirenView { int focus = 999; float duration = -1.0f; bool highIntensity = false; int playingId = -1; };
+SirenView ForSiren(bool pursuit, int heat, float pursuitTime);
 
 }  // namespace nativespeech

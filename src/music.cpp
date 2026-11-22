@@ -209,6 +209,10 @@ bool g_arrestPending = false;
 int g_lastBranch = -1;     // the last node an event branched to (logs)
 float g_gainTarget = 0.0f;
 volatile LONG g_muted = 0;
+// Pause menu: MW's SetSoundControlState 0x4B9080 ("PauseMenu", state 1, mask 0x3F at 0x8EE574) sets submixes 0-2 to
+// rate 0 (0x4B24F0 -> SNDSYS 0x81D0A3, +0xF8 pitch, 0x1000 = 1.0), so the stream stops where it is and resumes there
+// (0x4B2510, rate 0x1000). Frozen: silence out, nothing advances.
+volatile LONG g_frozen = 0;
 // PathFinder callbacks to the game (0x8294E0 registers 0x4B6360 / 0x4B6440): the playing part (PartUpdate) and
 // InteractiveDone; read by the mood machine (nativespeech) on the game thread.
 volatile LONG g_partReport = -1, g_partSeq = 0, g_interactiveDone = 0;
@@ -404,6 +408,7 @@ void Fill(short* out) {
         g_lpz[0][0] = g_lpz[0][1] = g_lpz[1][0] = g_lpz[1][1] = 0.0f;
     }
     for (int i = 0; i < kBufFrames; ++i) {
+        if (g_frozen) { out[2 * i] = out[2 * i + 1] = 0; continue; }
         EnterCriticalSection(&g_lock);
         if (g_cancelPreview) { g_pcm.clear(); g_pos = 0; g_cancelPreview = false; }
         bool cut = g_cutNow && g_pending != -1;
@@ -597,6 +602,12 @@ bool ArrestEndPending() {
     return pending;
 }
 void Mute(bool muted) { g_muted = muted ? 1 : 0; }
+void Freeze(bool frozen) {
+    if ((g_frozen != 0) != frozen)
+        Log("music: %s (MW PauseMenu submix rate %s) at node %d, sample %u of %u", frozen ? "frozen" : "resumed",
+            frozen ? "0" : "0x1000", g_node, unsigned(g_pos), unsigned(g_pcm.size()));
+    g_frozen = frozen ? 1 : 0;
+}
 void SetLowPass(float hz) { g_lowPassHz = hz; }
 
 bool Playing() {

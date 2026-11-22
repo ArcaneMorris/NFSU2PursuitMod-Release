@@ -37,6 +37,7 @@ struct Config {
     bool copDriver = true;           // units in a pursuit are driven by the mod along Bayview's roads
     bool copRacerAI = false;         // ...by U2's racer AI instead (driver type 3). Experimental: it builds no action
     bool copPhysicsDriving = true;   // [Pursuit] CopPhysicsDriving: units drive through U2's physics with MW's AI
+    bool mwCopPhysics = true;        // [Pursuit] MWCopPhysics (B91): MW's racer tyres / drivetrain / aero on the cop cars
                                      // steering and gas/brake (0 = the old kinematic driver)
     float copSteerSign = 1.0f;       // [Test] CopSteerSign: +1/-1, U2's steering direction for the physics driver
     bool debugMenu = false;          // [Debug] DebugMenu: F7 test menu on an isolated career copy (-debugmenu does the same)
@@ -50,6 +51,7 @@ struct Config {
     bool lightBar = true;            // [Pursuit] LightBar: MW's flashing roof lights on pursuing units
     bool copEngine = true;           // [Pursuit] CopEngine: MW's cop engine sound (CAR_70) through U2's racer engines
     float copMass = 0.0f;            // [Pursuit] CopMass: cop car mass in kg, 0 = MW's (2200); user's gameplay option
+    float copThinkInterval = 0.125f; // [Pursuit] CopThinkInterval (hand-added): units' action outputs held this long (MW 0.125 s); 0 = every frame (pre-2026-11-18)
     float copTorqueScale = 1.0f;     // [Pursuit] CopTorqueScale: x MW's cop engine torque, 1 = MW; user's gameplay option (B69)
     int copEngineTest = 0;           // [Test] CopEngineTemplate: 1 = police engines use U2's CAR_12 records, 2 = log 0x461300 calls
     float copHeadlightFarScale = 0.02f;  // [Pursuit] CopHeadlightFarScale: cop headlight size cap at a distance (U2/MW 0.05)
@@ -58,7 +60,7 @@ struct Config {
     int bountyCashPercent = 10;   // MW pays bounty as rep, not cash; >0 also pays a share as cash (default: user 2026-11-15)
     // [Audio]
     bool siren = true;
-    float sirenVolume = 0.55f;
+    float sirenVolume = 1.0f;        // [Audio] SirenVolume: MW "SFX" slider stand-in on top of MW's eMM_COPCAR mix (was 0.55 before the mix port, live35)
     bool music = true;               // Most Wanted's interactive pursuit music
     float musicVolume = 0.7f;
     bool chatter = true;             // Most Wanted's police radio chatter (SOUND\SPEECH\copspeech.big)

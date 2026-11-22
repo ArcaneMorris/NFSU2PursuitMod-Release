@@ -133,6 +133,7 @@ struct PursuitDriver {
     Pid head, speed;
     SteerOut out;
     float gasState = 0;   // +0x750
+    float lastI = 0, lastD = 0, lastP = 0;   // test log (-gaslog): the last GasBrake terms
     bool init = false;
     void Init() { head.Init(5); speed.Init(4); init = true; }
 
@@ -170,10 +171,12 @@ struct PursuitDriver {
         if (want < 0.5f) gasState = -1.0f;                           // 0x890634
         else if (reversing) gasState = fwdSpeed > 1.0f ? -1.0f : 1.0f;
         else if (fwdSpeed < -1.0f) gasState = -1.0f;                // 0x890DA8
-        else
-            gasState += fminf(fmaxf(speed.Integral(), -5.0f), 5.0f) * -0.01f   // 0x890810
-                      + fminf(fmaxf(speed.de.mean, -10.0f), 10.0f) * -0.1f    // 0x891698
-                      + err * -0.4f;                                         // 0x890808
+        else {
+            lastI = fminf(fmaxf(speed.Integral(), -5.0f), 5.0f) * -0.01f;   // 0x890810
+            lastD = fminf(fmaxf(speed.de.mean, -10.0f), 10.0f) * -0.1f;    // 0x891698
+            lastP = err * -0.4f;                                          // 0x890808
+            gasState += lastI + lastD + lastP;
+        }
         gasState = fminf(fmaxf(gasState, -1.0f), 1.0f);
         return gasState;
     }
@@ -316,10 +319,13 @@ inline float PathCurvature(const float* curv, const float* len, int n) {
 // MAXIMUM_AI_SPEED when far or off the suspect's road direction, capped by the road's cornering speed.
 // skill = IVehicleAI vt+0xCC (AIVehicleCopCar: 1.0, 0x4334E0), corner input curvature = 0x778910.
 // jerk = IPursuit::GetIsAJerk (nfsmw AIActionRace.cpp GetDesiredSpeed): distant_cop_speed x 1.1, TopSpeedMultiplier x 1.2.
+// maxAiKmh / topMult = the unit's own aivehicle MAXIMUM_AI_SPEED (km/h, [[vt+0x94]+8]+8 x 0x89098C) and TopSpeedMultiplier
+// (0xEC57E16B), read from its vehicle's attributes (L32, 2026-11-17: were copmidsize's 280 / 1.6 for every unit).
 inline float RaceWantedSpeed(V3 car, V3 carFwd, V3 navPoint, V3 suspect, float suspectSpeed, V3 target, V3 suspectRoadDir,
-                             float curvature, float skill, const RacePotentials& pot, bool jerk = false) {
+                             float curvature, float skill, const RacePotentials& pot, float maxAiKmh, float topMult,
+                             bool jerk = false) {
     auto norm = [](V3 v) { float l = Len(v); return l > 1e-6f ? v * (1.0f / l) : v; };
-    const float maxSpeed = 280.0f * 0.27777779f * (jerk ? 1.1f : 1.0f);   // aivehicle/copmidsize MAXIMUM_AI_SPEED
+    const float maxSpeed = maxAiKmh * 0.27777779f * (jerk ? 1.1f : 1.0f);   // aivehicle MAXIMUM_AI_SPEED x 0x89098C (x 0x8910C4)
     V3 d = norm(target - suspect), toNav = norm(navPoint - car), tdir = norm(suspectRoadDir);
     V3 rel = car - suspect;
     float along = Dot(rel, d);
@@ -337,7 +343,7 @@ inline float RaceWantedSpeed(V3 car, V3 carFwd, V3 navPoint, V3 suspect, float s
     float speed = fminf(fmaxf((1.0f - m) * maxSpeed + m * blend, 0.0f), maxSpeed);
     float corner = CornerSpeed(curvature, pot.startGrip, (pot.endGrip - pot.startGrip) / pot.top, pot.top);
     float v = fminf(speed, corner);
-    float result = Table2(0.85f, 1.0f, skill) * 1.6f * (jerk ? 1.2f : 1.0f) * v;   // 0x8EB3BC x aivehicle TopSpeedMultiplier
+    float result = Table2(0.85f, 1.0f, skill) * topMult * (jerk ? 1.2f : 1.0f) * v;   // 0x8EB3BC x aivehicle TopSpeedMultiplier
     if (speed > 0.0f && speed < result) result = speed;
     return result;
 }
@@ -399,9 +405,9 @@ inline V3 RamTravel(V3 car, V3 suspect, V3 suspectVel, V3 suspectFacing, float b
 // speed 0x407940 with the grip's speed slope scaled by table 0x8EB420 {0.36, 0.9} at skill, then x 0x8EB3BC (skill) x
 // TopSpeedMultiplier (x 1.2 behind GetIsAJerk: a fleeing unit keeps its pursuit, StartFlee only swaps the goal).
 // (No catch-up and no clamp: the branch leaves its speed at -1, 0x4141E5.)
-inline float FleeWantedSpeed(float curvature, float skill, const RacePotentials& pot, bool jerk = false) {
+inline float FleeWantedSpeed(float curvature, float skill, const RacePotentials& pot, float topMult, bool jerk = false) {
     float slope = (pot.endGrip - pot.startGrip) * Table2(0.36f, 0.9f, skill) / pot.top;
-    return Table2(0.85f, 1.0f, skill) * 1.6f * (jerk ? 1.2f : 1.0f) * CornerSpeed(curvature, pot.startGrip, slope, pot.top);
+    return Table2(0.85f, 1.0f, skill) * topMult * (jerk ? 1.2f : 1.0f) * CornerSpeed(curvature, pot.startGrip, slope, pot.top);
 }
 
 // AIActionRace 0x428844..0x428A0B, the route goal of a fleeing unit: suspect + u x -500 (0x891650), u = the unit

@@ -54,6 +54,11 @@ def cop_skins(mw_skin, atlas, slot, template, u2map, replace, small_info=None):
 
 
 HUFF_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'out', 'huff')
+# --huffdump: HUFF records without a decoded copy stay raw (MW places, not re-placed). That pack is only for one hidden
+# "-texdump" run, which writes them to out\huff (U2 decodes HUFF from the installed pack only); then rebuild without it.
+HUFF_DUMP = '--huffdump' in sys.argv
+if HUFF_DUMP:
+    sys.argv.remove('--huffdump')
 
 
 def decoded(t):
@@ -64,8 +69,10 @@ def decoded(t):
     if t.block[:4] == b'HUFF':
         p = os.path.join(HUFF_DIR, '%08X.bin' % t.hash)
         if not os.path.exists(p):
-            sys.exit('HUFF record %#010x has no decoded copy: install a pack containing it, run the game with '
-                     '"-bgtest -texdump" (tools\\test\\bglaunch.ps1 -extra "-texdump"), then rebuild' % t.hash)
+            if HUFF_DUMP:
+                return None
+            sys.exit('HUFF record %#010x has no decoded copy: build again with --huffdump, install that pack, run the game '
+                     'with "-bgtest -texdump" (tools\\test\\bglaunch.ps1 -extra "-texdump"), then rebuild' % t.hash)
         raw = open(p, 'rb').read()
         assert struct.unpack_from('<I', raw, len(raw) - 0x9C + 0x24)[0] == t.hash
         return raw

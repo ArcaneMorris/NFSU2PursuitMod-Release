@@ -182,6 +182,7 @@ struct Nav {
     const NavCar* self = nullptr;
     const NavCar* others = nullptr;
     int otherCount = 0;
+    DWORD cutMask = 0;   // P14 diagnostic: bit i = others[i] narrowed the road in the last AvoidCars
     // 0x775BE0: narrow the buffered road edges (copy e[0..n)) around the cars ahead that the vehicle will meet
     void AvoidCars(NavPoint* e, int n, float lat, float latVel);
     void Flip();                                            // 0x77BAC0
