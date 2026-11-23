@@ -28,6 +28,7 @@ bool Playing();
 void SetLowPass(float hz);
 bool PreviewBusted(int theme); // isolated MW event54 (busted) target node, never a pursuit/outcome trigger
 void StopPreview();
+void Stop(const char* why);   // leave gameplay (garage / shop): fade out and drop the pursuit graph
 bool PreviewActive();
 
 }  // namespace music

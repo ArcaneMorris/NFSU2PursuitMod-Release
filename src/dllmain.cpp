@@ -32,6 +32,8 @@
 #include "rbprops.h"
 #include "arrest.h"
 #include "pursuitcam.h"
+#include "photomode.h"
+#include "overlay.h"
 
 namespace autotest { void Tick(); void PlayerDumpTick(); }
 
@@ -270,6 +272,11 @@ void __cdecl FrameHook() {
         sprintf_s(soundDir, "%sNFSU2Pursuit\\", g_dir);
         if (g_cfg.siren && !siren::Start(g_cfg.sirenVolume, soundDir)) Log("siren: waveOut unavailable, running silent");
         if (HANDLE w = CreateThread(nullptr, 0, FrameWatch, nullptr, 0, nullptr)) CloseHandle(w);   // B90
+        {   // the mod's on-screen text in U2's UI font (photo mode, debug menu, messages)
+            char globalA[MAX_PATH];
+            sprintf_s(globalA, "%s..\\GLOBAL\\GLOBALA.BUN", g_dir);
+            overlay::LoadGameFont(globalA);
+        }
         char pfdata[MAX_PATH];
         bool haveMW = (g_cfg.music || g_cfg.mwHud || g_cfg.chatter || g_cfg.copEngine || g_cfg.mwPursuitCam) && FindMostWanted(pfdata);
         if (haveMW && g_cfg.copEngine) {
@@ -300,12 +307,14 @@ void __cdecl FrameHook() {
     }
     bgtest::OnFrame(game::Read<HWND>(game::kGameHwnd));
     pursuit::OnFrame();
+    photomode::Tick();   // NF17
     __try { copdamage::Update(); } __except (EXCEPTION_EXECUTE_HANDLER) {}   // B28/NF1
     // NF14: MW's Speedbreaker (sets U2's simulation speed; cinematics = MW's NIS gate)
     __try {
         const bool inWorld = game::Read<int>(game::kGameFlowManager) == 6 && game::PlayerCar();
         speedbreaker::Tick(g_cfg.enabled && g_cfg.speedbreaker && inWorld,
-                           arrest::Active() || arrest::MomentActive() || pursuitcam::Active() || !game::NativeHudShown());
+                           arrest::Active() || arrest::MomentActive() || pursuitcam::Active() || photomode::Active() ||
+                           !game::NativeHudShown());
     } __except (EXCEPTION_EXECUTE_HANDLER) { speedbreaker::Restore(); }
     // NF3 / NF14: MW mixer events (inputs 1 and 8) on U2's own volume sliders, on real time
     __try {
@@ -446,6 +455,13 @@ void Init(HMODULE self) {
     if (Matches(0x4392C5, "e80677ffff") && PatchCall(0x4392C5, reinterpret_cast<void*>(&arrest::SceneCarDriveHook), arrest::SceneCarDriveOriginal()))
         Log("NF11: scene car drive call hooked (original 0x%06X)", *arrest::SceneCarDriveOriginal());
     else Log("NF11: scene car drive hook unavailable (signature mismatch)");
+    // NF17: U2's HUD mask (0x600590's call of 0x600090) is 0 while photo mode is on: U2 hides its whole HUD itself
+    photomode::InstallKeyFilter();
+    if (Matches(0x600595, "e8f6faffff") &&
+        PatchCall(0x600595, reinterpret_cast<void*>(&photomode::HudMaskHook), reinterpret_cast<DWORD*>(photomode::HudMaskOriginal()))) {
+        photomode::HudMaskHooked();
+        Log("NF17: HUD mask call hooked (original 0x%06X)", *photomode::HudMaskOriginal());
+    } else Log("NF17: HUD mask hook unavailable (signature mismatch): photo mode hides the HUD through FEng bits");
     if (PatchCall(game::kAssignTrafficCallSite, reinterpret_cast<void*>(&pursuit::AssignTrafficHook), pursuit::AssignTrafficOriginal()))
         Log("traffic model assignment hooked (original 0x%06X)", *pursuit::AssignTrafficOriginal());
     // U2's traffic recycler parks cars (Car::Park 0x5F6E20: out of play, moved off-map) from three places; units

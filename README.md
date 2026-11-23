@@ -75,6 +75,8 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | `ToggleMod` | 120 (F9) | Mod on / off in game |
 | `Speedbreaker` | 71 (G) | Most Wanted's Speedbreaker |
 | `Autopilot` | 117 (F6) | Underground 2's autopilot drives your car |
+| `PhotoMode` | 80 (P) | Photo mode on / off: the world stops, the HUD hides and a free camera flies within 100 m of your car. W/A/S/D move, Q/E down / up, arrow keys look, Z/X zoom, Shift faster, Ctrl slower, H hides the help line |
+| `PhotoShot` | 32 (Space) | In photo mode, saves a PNG to the game's `Photos` folder |
 | `IncidentCapture` | 122 (F11) | Saves a screenshot and recent diagnostics for a bug report |
 | `StartPursuit` | 119 (F8) | Starts a pursuit / raises the heat (debug menu only) |
 | `DebugOverlay` | 118 (F7) | Opens the debug menu (needs `DebugMenu = 1`) |

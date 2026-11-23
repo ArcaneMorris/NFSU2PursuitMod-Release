@@ -28,7 +28,9 @@ void Frame(float x, float y, float w, float h, float t, DWORD color);
 void Tri(float x0, float y0, float x1, float y1, float x2, float y2, DWORD color);
 void Disc(float cx, float cy, float r, DWORD color, int segments = 32);
 void Ring(float cx, float cy, float r, float t, DWORD color, int segments = 48);
-// 5x8 bitmap font; `px` is the size of one font pixel. Lowercase is drawn as uppercase.
+// Text in U2's UI font once LoadGameFont has read it (else a 5x8 bitmap font, lowercase drawn as uppercase); `px` is
+// the size of one 5x8 font pixel: a capital stands 7 px tall in either.
+bool LoadGameFont(const char* bundle);   // U2's GLOBAL\GLOBALA.BUN (FEng font chunk 0x30201 + its texture)
 float TextWidth(const char* s, float px);
 void Text(float x, float y, float px, DWORD color, Align align, const char* s, bool shadow = true);
 void Textf(float x, float y, float px, DWORD color, Align align, const char* fmt, ...);

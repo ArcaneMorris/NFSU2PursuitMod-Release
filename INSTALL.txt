@@ -38,7 +38,8 @@ SPOT RADIUS); each mark is saved to those files right away.
 SETTINGS (scripts\NFSU2Pursuit.ini, edit with the game closed)
 - Every option and all four ini files (NFSU2Pursuit, NFSU2PursuitStats, NFSU2Breakers, NFSU2HidingSpots) are
   explained in the Settings section of the mod's README: github.com/mauricioluna/NFSU2PursuitMod-Release
-- Keys: F9 turns the mod on/off, G is Most Wanted's Speedbreaker, F6 lets U2's autopilot drive your car. All keys
+- Keys: F9 turns the mod on/off, G is Most Wanted's Speedbreaker, F6 lets U2's autopilot drive your car, P is photo mode
+  (free camera, Space saves a PNG to the game's Photos folder). All keys
   are under [Hotkeys].
 - When you update the mod, your ini keeps your values and gets any new options added automatically.
 - MaxHeat = 5 (6 = Black Edition heat level).

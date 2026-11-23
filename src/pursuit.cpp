@@ -24,6 +24,7 @@
 #include "mw_formation.h"
 #include "overlay.h"
 #include "pursuitcam.h"
+#include "photomode.h"
 #include "siren.h"
 #include "music.h"
 #include "chatter.h"
@@ -2298,13 +2299,9 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             const bool own = RaceOwnCar();
             float acc = mwai::RaceAccel(*pot.cop, raceV, kCopSkill, g_playerCar && sp.ok && !own ? Accel(sp, raceV) : -1.0f,
                                         (own ? 1.05f : CopAccelMult(ci)) * (g_jerk.on ? 1.5f : 1.0f), own ? 0.0f : fr[2]);
-            // U2 adaptation (B69): a deceleration while the unit's last pedal was a brake isn't fed to the ramp's pull-down
-            // (MW 0x428D14: below its limit an MW car is on the gas, so slowing there means it can't hold the planned
-            // acceleration: slope, contact). U2's cop car answers the pedals within ~3 frames and the controller pulses
-            // the brake below the wanted speed (task 1 note below), and each pulse dragged the ramp back to the car's
-            // speed: with the player-based acceleration (~6 m/s^2) distant units stuck at 50-60 km/h (hidden
-            // b69r-h2f-diag: ramp 17 m/s against a wanted 77.8 for 8 s). -raceowncar keeps MW's input as is.
-            // Second U2 adaptation (B69): the measured acceleration is low-passed over 0.1 s. MW measures it inside its
+            // (B69's brake-pedal hold on the pull-down's input, a stand-in for U2's tyres, was removed with B91: MW's tyres
+            // and drivetrain answer the pedals as MW's car does, so MW 0x428D14's input is used as MW reads it.)
+            // U2 adaptation (B69): the measured acceleration is low-passed over 0.1 s. MW measures it inside its
             // fixed physics step; read once per frame from U2, a unit on full gas reads e.g. +17 m/s^2 for 4 frames, then
             // -8 (b69r2-h2f-diag), and each such dip below minus the planned ~3.5-9 m/s^2 pulled the ramp down
             // (10-20 times per 2 s). Slowing from a slope or contact lasts longer and still pulls it down.
@@ -2327,9 +2324,6 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 c.raceThinkV = spd;
                 c.raceThinkT = 0.0f;
             }
-            // (off with MW's tyres / drivetrain, mwchassis: the unit answers the pedals as MW's car does, so the brake pulses
-            // this held off don't happen and MW 0x428D14's input is used as MW reads it)
-            if (rampAccelNow < 0.0f && c.pedal < 0.0f && !RaceOwnCar() && !mwchassis::On()) rampAccelNow = 0.0f;
             const float rampBefore = c.raceS;
             const float pull = (rampThink && rampAccelNow < 0.0f && c.raceS < wantRace && c.raceS > spd) ? std::min(rampAccelNow + acc, 0.0f) * rdt : 0.0f;
             if (pull < 0.0f) {   // L33 pull-down trace: each update that pulls the ramp down, with what the car was doing
@@ -2685,19 +2679,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 Log("GASLOG u%d no step frame dt %.4f sim %d spd %.3f", c.unit, dt, *reinterpret_cast<int*>(kSimTicks), spd);
         }
         float frac = c.heldFrac, u = c.heldU;
-        {   // U2 adaptation (task 1, 2026-10-27; stand-in for MW's drivetrain lag: FLYWHEEL_MASS, tyre model). MW's
-            // gas/brake controller 0x42A0B0 is tuned for MW's physics; U2's cop car answers gas / brake within ~3 frames
-            // (+25 / -30 m/s2, grip-limited, mass-independent), so the PID's derivative term turned every speed rise into
-            // a brake pulse: a ~6 Hz gas/brake cycle while below the wanted speed (live 15: a rolling-block unit never
-            // built speed). A brake that starts while the unit is below its want may deepen by at most 4 per second; a
-            // brake above the want (corners, the suspect) stays instant. Hidden A/B heat 3: braking below want 56 -> 15 %,
-            // units ahead of the suspect 3.0 -> 5-7 / min, goal phases 1 -> 9, wall bumps 41 -> 32-37.
-            // Test option -pedalrate N sets the rate (0 = off). Off with MW's tyres / drivetrain (mwchassis, B91): that is
-            // MW's own response, the thing this stood in for.
-            static const float pedalRate = [] { const char* a = strstr(GetCommandLineA(), "-pedalrate "); return a ? float(atof(a + 11)) : mwchassis::On() ? 0.0f : 4.0f; }();
-            if (pedalRate > 0.0f && u < c.pedal && spd < want) { c.pedal = std::max(u, c.pedal - pedalRate * dt); u = c.pedal; }
-            else c.pedal = u;
-        }
+        c.pedal = u;
         // MW PullOver's early input-write branch bypasses gas/brake and clears steer (0x428100).
         if (ramHold) { u = c.pedal = -1.0f; frac = 0.0f; }
         if (ramHold != c.ramHolding) {
@@ -2713,26 +2695,12 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         c.lastU = u;
         float gas = std::max(u, 0.0f), brake = std::max(-u, 0.0f);
         if (forceReverse) { gas = spd > 1.0f ? 0.0f : 1.0f; brake = spd > 1.0f ? 1.0f : 0.0f; frac = 0.0f; }
-        // B25 gameplay adaptation: MW 0x42A0B0 asks for full gas throughout reverse; its gearbox ratio is
-        // transmission/cops GEAR_RATIO[0] = 3.25 (0x691AC0), efficiency 1 (0x691AF0). U2's immediate
-        // drivetrain makes that an excessively fast shove. Keep MW's gear choice and 2 s unstuck timer,
-        // but ease reverse to 25 km/h: full launch power, taper over the last 2 m/s, brake overspeed.
-        // This is a U2 gameplay governor, not a claimed MW reverse-speed limit. No velocity clamp.
-        // Off with MW's drivetrain (mwchassis, B91): MW's reverse gear and engine then give MW's own reverse.
-        static const bool reverseUnlimited = (strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-reverseunlimited")) || mwchassis::On();
-        if (reversing && !reverseUnlimited) {
-            constexpr float reverseSpeed = 25.0f / 3.6f;
-            // B25 editor: Codex. Quarter throttle coincided with weak obstruction recovery (live 21 unit 34).
-            // Keep the speed governor but restore MW's full requested power below its taper.
-            gas = std::min(gas, Clamp((reverseSpeed + spd) / 2.0f, 0.0f, 1.0f));
-            brake = std::max(brake, Clamp((-spd - reverseSpeed) * 0.25f, 0.0f, 1.0f));
-        }
         if (reversing && g_now - c.reverseLog >= 0.5) {
             c.reverseLog = g_now;
-            Log("B25 reverse unit %d: speed %+.2f km/h gas %.3f brake %.3f forced %d governor %d", c.unit,
-                spd * 3.6f, gas, brake, int(forceReverse), int(!reverseUnlimited));
+            Log("B25 reverse unit %d: speed %+.2f km/h gas %.3f brake %.3f forced %d", c.unit,
+                spd * 3.6f, gas, brake, int(forceReverse));
         }
-        // GetUnstuck checks the AI's intent (MW input gas >= 0.5), before our reverse throttle reduction.
+        // GetUnstuck checks the AI's intent (MW input gas >= 0.5).
         c.mwLastGas = std::max(u, 0.0f);
         // MW AIActionAirborne (factory 0x428220, ctor 0x421BD0, vt 0x8914A0, priority 0; in every pursuit goal). The goal's
         // update 0x42B070 asks every other action CanBeAttempted (0x407080) and switches when the current one is finished
@@ -2771,50 +2739,6 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         }
         if (c.car == g_pitCar) { gas = brake = frac = 0.0f; }   // -dbpittest: the trial's unit coasts (no AI recovery)
         if (c.airAction) { gas = brake = frac = 0.0f; ramHold = false; }   // MW AIActionAirborne Execute 0x4070F0
-        {   // B91 U2 adaptation (user 2026-11-21: rolling-block units held back): MW's brake input gives the cop
-            // min(brake x brakeDecel, brakeCap) of deceleration (SuspensionRacer brake torque / radius / mass, capped at
-            // STATIC_GRIP x g: copmidsize 29.5 m/s2 per unit, cap 21.6; tools/gen_copphysics.py), U2's cop car gives 42 m/s2
-            // per unit with no grip cap (hidden -brakeprobe 2026-11-21, 20-45 m/s, logs local: 2026-11-21-bg-brakeprobe.log:
-            // 0.1 -> 5, 0.25 -> 12, 0.5 -> 22-27, 1.0 -> 40-47 m/s2, ~2 m/s2 of it coasting). So each brake MW's controller
-            // (0x42A0B0) asked for cost the unit 1.4-2x MW's speed. U2's brake input is set to give MW's deceleration:
-            // u2 = min(b x brakeDecel, brakeCap) / 42. Every brake request passes (PullOver hold, reverse stops: MW's
-            // brake too). Test option -nobrakemap: U2's brake as asked (the old behaviour).
-            // Off with MW's tyres (mwchassis): the brake input then goes to MW's own brake model.
-            static const bool noMap = strstr(GetCommandLineA(), "-nobrakemap") != nullptr || mwchassis::On();
-            constexpr float kU2BrakeDecel = 42.0f;   // U2 cop car, m/s2 per unit of brake input (measured, see above)
-            if (!noMap && brake > 0.0f) {
-                const mwai::CopPlanner& cp = CopPlannerOf(ci);
-                brake = std::min(brake * cp.brakeDecel, cp.brakeCap) / kU2BrakeDecel;
-            }
-        }
-        {   // -brakeprobe (hidden test tool, B91): U2's deceleration for a constant brake input. One unit at a time, at
-            // >= 20 m/s with no reverse / ram hold, gets brake b (gas 0) for 0.4 s, then 3 s of its own driving; b steps
-            // through the list. Logged: speed at 0.1 s and at 0.4 s (the first 0.1 s left out for U2's control lag).
-            static const bool probe = strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-brakeprobe");
-            static const float kProbe[] = {0.02f, 0.04f, 0.06f, 0.08f, 0.1f, 0.13f, 0.16f, 0.2f, 0.25f, 0.3f, 0.4f, 0.5f, 0.7f, 1.0f};
-            static void* s_car = nullptr;
-            static double s_start = 0, s_next = 0;
-            static float s_v0 = 0, s_v1 = 0;
-            static int s_i = 0;
-            if (probe) {
-                if (s_car && g_now - s_start > 2.0) { s_car = nullptr; s_next = g_now + 3.0; }   // unit gone: next one
-                if (!s_car && g_now > s_next && spd >= 20.0f && !reversing && !ramHold && !c.airAction) {
-                    s_car = c.car; s_start = g_now; s_v0 = spd; s_v1 = -1.0f;
-                }
-                if (s_car == c.car) {
-                    const float b = kProbe[s_i % (sizeof(kProbe) / sizeof(kProbe[0]))];
-                    const double t = g_now - s_start;
-                    if (t < 0.4) { gas = 0.0f; brake = b; }
-                    if (t >= 0.1 && s_v1 < 0.0f) { s_v1 = s_v0 = spd; s_start = g_now - 0.1; }   // measure from here
-                    if (t >= 0.4) {
-                        const float span = float(t - 0.1);
-                        Log("BRAKEPROBE unit %d brake %.2f: %.2f -> %.2f m/s in %.3f s = %+.1f m/s2 (steer %+.2f)", c.unit, b, s_v0, spd,
-                            span, (spd - s_v0) / span, frac);
-                        ++s_i; s_car = nullptr; s_next = g_now + 3.0;
-                    }
-                }
-            }
-        }
         {   // -stepprobe (hidden test tool, B91): U2's response delay to a control step. One unit at a time at >= 20 m/s:
             // gas 1 for 0.5 s, brake 0.5 (raw U2 input) for 0.5 s, gas 1 for 0.5 s; every frame logged (time from the
             // step, sim ticks, speed, the inputs written), then 4 s of its own driving.
@@ -3470,7 +3394,10 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
         }
     }
     ReleaseAll();
-    music::End(busted, busted && g_arrestPending && arrest::Active());
+    // MW posts code 0xF at the bust itself (0x700F70): event 54's branch is routed through the playing node's router
+    // to a ~10 s ending piece, and its sting follows near the arrest scene's end. (The 2026-10-29 deferral to U2's
+    // scene start dates from when the router wasn't ported and only the 1.9 s sting played.)
+    music::End(busted, false);
     if (busted) {
         g_engineCut = true;
         g_garageAfterBust = Read<int>(kRaceType) == 0; // U2 adaptation: native garage return in career free roam
@@ -5282,6 +5209,7 @@ void UpdateNativeSpeech() {
     w.heat = g_heat;
     w.speedMph = g_speed * 2.236989974975586f;   // 0x8967E0
     w.searching = g_mode == Mode::Cooldown;
+    w.inSight = g_sinceSeen < kLoseSightTime;   // IsPerpInSight: a unit saw the suspect within 7 s
     w.pursuitTime = float(g_now - g_stats.start);
     w.formation = g_formation;
     w.collapsed = g_collapsed;
@@ -6815,7 +6743,8 @@ void UpdateCopManager(float dt) {
     // U2's traffic drives police-slot cars on its own: one nobody here uses goes back to the pool once off-screen
     static double lastParkLog = -100;
     for (auto& c : g_cars) {
-        if (!c.car || !c.copModel || !c.inWorld || Managed(c.car) || ReadAt<int>(c.car, kCarSimMode) == SIM_FROZEN) continue;
+        // frozen ones too (live42: units released at a garage entry stay frozen, sim 0, and are still drawn as static cars)
+        if (!c.car || !c.copModel || !c.inWorld || Managed(c.car)) continue;
         if (!OffScreen(c.pos, cam, fwd)) continue;
         if (g_now - lastParkLog > 5.0) { lastParkLog = g_now; Log("pool: police car %p (%s, %.0f m) out of U2's traffic", c.car, c.model, c.dist); }
         UnspawnCar(c.car);
@@ -7400,7 +7329,8 @@ void UpdatePursuit(float dt) {
     for (auto& c : g_cops) {
         const CarInfo* ci = InfoFor(c.car);
         if (!ci) continue;
-        bool stuck = ci->speed < 1.0f && c.dist > 12.0f;
+        // (L38: a car U2 has frozen far away, no rigid body / sim mode 4, stands still without being stuck: not counted)
+        bool stuck = ci->speed < 1.0f && c.dist > 12.0f && RigidBody(c.car) != nullptr;
         c.stalled = stuck ? c.stalled + dt : 0.0f;
         Vec3 toPlayer = g_playerPos - ci->pos;
         bool away = Dot2D(toPlayer, ci->heading) < -0.3f * Len2D(toPlayer) && c.dist > 25.0f;
@@ -10513,12 +10443,19 @@ void InSceneWorld() {
 
 void Draw() {
     ReleaseResultsPause();
+    if (photomode::Active()) {   // NF17: the world's own drawing only (breakers, effects), then the photo mode line
+        if (g_cfg.enabled && !g_inScenePass) DrawBreakerModels();
+        if (g_cfg.enabled) DrawMwParticles();
+        photomode::Draw();
+        return;
+    }
     // NF11 breakers stand in the world (stage 2): drawn first, under the overlay HUD (live5: a model covered the MW
     // speedometer when drawn after it); in U2's frame instead once the frame-tail hook runs (InSceneWorld)
     if (g_cfg.enabled && !g_paused && !g_inScenePass) DrawBreakerModels();
     if (g_cfg.enabled) DrawMwIcons();
     if (g_cfg.enabled) DrawMwParticles();
     DrawGame();
+    photomode::Draw();   // NF17: "not available" note after a refused photo mode key
     DrawTestControls(UiScale() * g_cfg.hudScale);
     if (GetTickCount() < g_entryBlockedUntil)
         Text(Width() * 0.5f, Height() * 0.72f, 2.5f * UiScale(), RGBA(255, 220, 120), CENTER,
@@ -10571,7 +10508,9 @@ bool __cdecl ShopEnterHook() {
             }
         }
     } __except (ExceptionFilter(GetExceptionInformation(), "shop entry")) { g_pendingShop = PendingShopEntry{}; return true; }
-    return reinterpret_cast<bool(__cdecl*)()>(g_origShopEnter)();
+    const bool entered = reinterpret_cast<bool(__cdecl*)()>(g_origShopEnter)();
+    if (entered) music::Stop("shop entry");   // an ending still playing after the pursuit ended
+    return entered;
 }
 
 void __cdecl RaceEnterHook() {
@@ -10595,6 +10534,7 @@ void ServicePendingShopEntry() {
     const DWORD id = g_pendingShop.id;
     g_pendingShop = PendingShopEntry{}; g_summary.show = false;
     Log("NF12: results closed; committing validated native shop entry id=%08X", id);
+    music::Stop("shop entry");
     reinterpret_cast<bool(__cdecl*)()>(g_origShopEnter)();
     } __except (ExceptionFilter(GetExceptionInformation(), "deferred shop entry")) {
         g_pendingShop = PendingShopEntry{};
@@ -11026,6 +10966,7 @@ void TestDrivePlayer(float dt) {
     static mwai::PursuitDriver drv;
     static float stuck = 0, reverseFor = 0, noProgress = 0;
     static double nextPlan = 0;
+    if (photomode::Active()) return;   // NF17: the world is held; the car standing still isn't stuck
     if (!g_playerCar || !roads::Loaded() || dt <= 0 || dt > 0.2f || g_forceStop) return;   // (NF2: bust force stop)
     if (arrest::MomentActive()) return;   // L32: MW's AI drives the car in a breaker moment (MomentAiDrive)
     BYTE* car = static_cast<BYTE*>(g_playerCar);

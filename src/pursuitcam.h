@@ -17,7 +17,7 @@ void Cancel();   // releases only the camera's own pause and mover on world exit
 bool Active();   // the cop camera is on screen
 // Hides U2's HUD while a holder wants it hidden (call every frame with the state), restores it when none does.
 // Holders: HUD_HOLD_RESULTS (MW's post-pursuit screens), HUD_HOLD_SPEEDBREAKER (NF14: MW fades its HUD out).
-enum { HUD_HOLD_RESULTS = 1, HUD_HOLD_SPEEDBREAKER = 2 };
+enum { HUD_HOLD_RESULTS = 1, HUD_HOLD_SPEEDBREAKER = 2, HUD_HOLD_PHOTO = 4 };   // 4: NF17 photo mode
 void HoldHudHidden(bool on, int holder = HUD_HOLD_RESULTS);
 bool HudHeld();   // some holder has U2's HUD hidden
 

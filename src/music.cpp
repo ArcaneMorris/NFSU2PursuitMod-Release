@@ -24,6 +24,7 @@ struct Branch { int lo, hi, dst; };
 struct Node {
     int sample;        // index into the sample table; -1 = end of playback, -3 = fires event `extra`, other negatives = logic-only
     int section, part, repeat;
+    int router;        // 1-based index into the router table (0 = none): PathFinder's transitions out of this node
     unsigned extra;    // event id when sample == -3
     bool header;       // a part's header (notes 0): every audio node's part is such a node; followed, not played
     std::vector<Branch> branches;
@@ -38,6 +39,10 @@ std::vector<Event> g_events;
 std::vector<int> g_vars;               // the .mpf's named variables (rapsheet, pursuitid, partnode, newnode, ambstate)
 int g_pursuitIdVar = -1;
 std::vector<DWORD> g_sampleOffset;     // byte offset of each segment's SCHl stream in the .mus
+// Routers (header 0x10 count, 0x28 offset): count + 1 dwords, each a file offset / 4; router r's entries are the dwords
+// from table[r - 1] to table[r], each (target node << 16 | replacement node). Read by PathFinder's 0x82FF00.
+std::vector<DWORD> g_routerTable;
+std::vector<DWORD> g_routerWords;      // the file from table[0] x 4 on, as dwords (indices relative to table[0])
 FILE* g_mus = nullptr;
 
 DWORD U32(const BYTE* p) { return p[0] | p[1] << 8 | p[2] << 16 | DWORD(p[3]) << 24; }
@@ -70,6 +75,7 @@ bool LoadGraph(const char* path) {
         n.part = U32(&d[o + 8]) & 0xFFFF;
         n.extra = U32(&d[o + 12]);
         n.header = ((U32(&d[o + 8]) >> 24) & 0xF) == 0 && n.sample >= 0;
+        n.router = int(w1 & 0xFFF);
         int nb = (w1 >> 12) & 0x1F;
         for (int k = 0; k < nb && o + 16 + 4 * k + 4 <= d.size(); ++k) {
             const BYTE* b = &d[o + 16 + 4 * k];
@@ -88,6 +94,16 @@ bool LoadGraph(const char* path) {
             e.actions.push_back({int((w1 >> 8) & 0x7F), int((w1 >> 16) & 3), int((w1 >> 18) & 3), int((w1 >> 20) & 7),
                                  int((w1 >> 23) & 7), U32(&d[o + 0x14 + 12 * k + 8])});
         }
+    }
+    const int numRouters = d[0x10];
+    const DWORD routersAt = U32(&d[0x28]);
+    if (numRouters && routersAt + 4 * (numRouters + 1) <= d.size()) {
+        for (int i = 0; i <= numRouters; ++i) g_routerTable.push_back(U32(&d[routersAt + 4 * i]));
+        const DWORD first = g_routerTable.front(), last = g_routerTable.back();
+        bool ok = first <= last && size_t(last) * 4 <= d.size();
+        for (DWORD v : g_routerTable) ok = ok && v >= first && v <= last;
+        if (ok) for (DWORD k = first; k < last; ++k) g_routerWords.push_back(U32(&d[k * 4]));
+        else g_routerTable.clear();
     }
     for (int i = 0; i < numVars && varsAt + 0x14 * i + 0x14 <= d.size(); ++i) {
         const char* name = reinterpret_cast<const char*>(&d[varsAt + 0x14 * i]);
@@ -208,6 +224,7 @@ unsigned g_generation = 0;
 bool g_arrestPending = false;
 int g_lastBranch = -1;     // the last node an event branched to (logs)
 float g_gainTarget = 0.0f;
+bool g_stopping = false;   // Stop(): fading out, then the graph is dropped
 volatile LONG g_muted = 0;
 // Pause menu: MW's SetSoundControlState 0x4B9080 ("PauseMenu", state 1, mask 0x3F at 0x8EE574) sets submixes 0-2 to
 // rate 0 (0x4B24F0 -> SNDSYS 0x81D0A3, +0xF8 pitch, 0x1000 = 1.0), so the stream stops where it is and resumes there
@@ -227,6 +244,21 @@ float g_gain = 0.0f;
 int PickBranch(const Node& n, int c) {
     for (const Branch& b : n.branches) if (c >= b.lo && c <= b.hi) return b.dst;
     return n.branches.empty() ? -1 : n.branches.back().dst;
+}
+
+// PathFinder's router lookup 0x82FF00(from, target): the router of the node the move starts from replaces a target
+// node by its transition node (every entry is checked in order, so the last match wins and entries can chain). No
+// router or from < 0: the target itself.
+int Route(int from, int target) {
+    if (from < 0 || from >= int(g_nodes.size()) || g_routerTable.empty()) return target;
+    const int r = g_nodes[from].router;
+    if (r <= 0 || r >= int(g_routerTable.size())) return target;
+    const DWORD base = g_routerTable.front();
+    for (DWORD k = g_routerTable[r - 1]; k < g_routerTable[r]; ++k) {
+        const DWORD v = g_routerWords[k - base];
+        if (target == int(v >> 16)) target = int(v & 0xFFFF);
+    }
+    return target;
 }
 
 void Queue(int node, bool now) {
@@ -342,6 +374,14 @@ bool NextSegment() {
         return false;
     }
     const unsigned generation = g_generation;
+    // PathFinder resolves every move (an event's BRANCHTO, 0x82EFB0, and the next node at a segment's end, 0x830440)
+    // through 0x830260(from = the track's current node, target): the target and each logic node walked after it go
+    // through the current node's router (0x82FF00), so a cue from a pursuit part plays its transition piece first
+    // (MW run 7: busted in part 106 -> event 54 -> node 409, routed to node 385, a 9.3 s ending, then 409's sting).
+    const int from = g_node;
+    const int asked = node;
+    node = Route(from, node);
+    if (node != asked) Log("music: router of node %d sends node %d to %d", from, asked, node);
     LeaveCriticalSection(&g_lock);
     for (int hops = 0; node >= 0 && node < int(g_nodes.size()) && hops < 64; ++hops) {
         const Node& n = g_nodes[node];
@@ -354,6 +394,7 @@ bool NextSegment() {
             if (g_node != node) g_repeatLeft = n.repeat > 0 ? n.repeat : 0;
             EnterCriticalSection(&g_lock);
             if (generation != g_generation) { LeaveCriticalSection(&g_lock); return false; }
+            if (g_node != node && !g_preview) Log("music node: %d started, controller %d (part %d)", node, g_intensity, n.part);   // as MWPursuitLog's `MW music node:`
             g_node = node;
             if (!g_preview) ReportPart(n.part);
             const bool preview = g_preview;
@@ -361,7 +402,10 @@ bool NextSegment() {
             testsession::AudioEvent("MUSIC", "BACKEND PCM", node, preview ? "ISOLATED ARREST CUE DECODED; WAVEOUT BUFFER FILL" : "GAMEPLAY SEGMENT DECODED; WAVEOUT BUFFER FILL");
             return true;
         }
-        if (n.sample == -1) break;                 // end marker
+        // sample -1 is not an end marker in 0x830260: it only sets the track's channel set (repeat bits, when set, on
+        // a node change) and is followed like any logic node; playback ends where a node has no branch (0x82FE00 < 0).
+        // 46 of MW's 89 such nodes branch on (e.g. 1079 -> 1110, the bust sting after part 1078's ending piece).
+        // U2 adaptation: the channel set isn't ported (the mod mixes a segment's first two channels).
         if (n.sample == -3) {                      // event node: PathFinder runs event `extra`, then its branch
             EnterCriticalSection(&g_lock);
             if (generation != g_generation) { LeaveCriticalSection(&g_lock); return false; }
@@ -372,9 +416,9 @@ bool NextSegment() {
             else if (g_pending >= 0) { next = g_pending; g_pending = -1; g_cutNow = false; }
             LeaveCriticalSection(&g_lock);
             if (stopNow) break;
-            if (next >= 0) { node = next; continue; }
+            if (next >= 0) { node = Route(from, next); continue; }
         }
-        node = PickBranch(n, g_intensity);         // logic-only node: follow it
+        node = Route(from, PickBranch(n, g_intensity));   // logic-only node: follow it (routed, as 0x830260)
     }
     EnterCriticalSection(&g_lock);
     if (generation != g_generation) { LeaveCriticalSection(&g_lock); return false; }
@@ -416,6 +460,13 @@ void Fill(short* out) {
         bool active = g_theme >= 0 || g_node >= 0;
         LeaveCriticalSection(&g_lock);
         g_gain += (target - g_gain) * 0.0002f;      // ~150 ms fades
+        if (g_stopping && g_gain < 0.001f) {         // Stop()'s fade is done: drop the graph
+            EnterCriticalSection(&g_lock);
+            g_stopping = false; g_theme = g_node = g_pending = -1; g_cutNow = false; g_interactive = false; ++g_generation;
+            ReportPart(-1);
+            LeaveCriticalSection(&g_lock);
+            g_pcm.clear(); g_pos = 0; cut = active = false;
+        }
         if (cut || (active && g_pos >= g_pcm.size())) {
             if (!NextSegment()) { g_pcm.clear(); g_pos = 0; }
         }
@@ -531,6 +582,7 @@ void Begin() {
     g_lastValue = 0;
     g_theme = g_pfTheme;
     g_gainTarget = 1.0f;
+    g_stopping = false;
     InterlockedExchange(&g_interactiveDone, 0);
     testsession::AudioEvent("MUSIC", "QUEUED", g_pfTheme, "GAMEPLAY PURSUIT START ACCEPTED; EVENT 28 FROM THE MOOD");
     LeaveCriticalSection(&g_lock);
@@ -628,6 +680,19 @@ bool PreviewBusted(int theme) {
     LeaveCriticalSection(&g_lock);
     testsession::AudioEvent("MUSIC", "QUEUED", target, "ISOLATED EVENT54 FROM-PART NODE; NOT NATURAL ARREST MUSIC EVIDENCE");
     return true;
+}
+// The player left gameplay for U2's front end (garage / shop entry): the MW music fades out (~150 ms) and stops.
+// U2 adaptation: MW's own switch from PathFinder to the front-end music on a safehouse entry isn't traced; U2's
+// garage plays its own music, so the pursuit graph (an ending piece, a sting) must not carry on inside it.
+void Stop(const char* why) {
+    if (!g_out) return;
+    EnterCriticalSection(&g_lock);
+    if (!g_preview && (g_theme >= 0 || g_node >= 0 || g_pending >= 0)) {
+        g_stopping = true; g_gainTarget = 0;
+        Log("music: stop (%s) at node %d", why, g_node);
+        testsession::AudioEvent("MUSIC", "STOP", g_node, "LEFT GAMEPLAY FOR THE FRONT END; FADE OUT");
+    }
+    LeaveCriticalSection(&g_lock);
 }
 void StopPreview() {
     if (!g_out) return;

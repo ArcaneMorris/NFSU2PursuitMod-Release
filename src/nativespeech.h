@@ -38,6 +38,7 @@ struct World {
     std::vector<Unit> units;
     // Strategy flow (0x707EB0): +0x138 0x29A = search mode; the player's IPursuit (+0x130, AIPursuit +0x48)
     bool searching = false;      // +0x138 == 0x29A (the mod's cooldown = MW search mode)
+    bool inSight = true;         // IPursuit vt+0x28 (0x433910: IPursuit +0x114 byte): the suspect seen within 7 s
     float pursuitTime = 0;       // seconds since +0x228 (0x71CB10 / pursuit start): +0x140
     int formation = 0;           // IPursuit vt+0x68 (+0xC0 = AIPursuit +0x108, 0x443BA0's this(+8) +0x100)
     bool collapsed = false;      // vt+0x30 (+0xB8 = AIPursuit +0x100, 0x443300)

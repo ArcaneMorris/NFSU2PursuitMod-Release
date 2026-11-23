@@ -1,5 +1,9 @@
 #include "overlay.h"
+#include <wincodec.h>
+#include <stdint.h>
+#include <ctype.h>
 #include <stdio.h>
+#include <string.h>
 #include <stdarg.h>
 #include <math.h>
 #include <vector>
@@ -329,8 +333,45 @@ bool WorldInScene(IDirect3DDevice9* dev, DrawCallback cb, IDirect3DSurface9* dep
     }
 }
 
+// NF17 photo mode: a ".png" path is written through Windows Imaging Component (24-bit PNG). False on any failure.
+bool SavePng(const char* path, const BYTE* bits, UINT pitch, UINT w, UINT h) {
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // the render thread may already have COM
+    IWICImagingFactory* factory = nullptr;
+    IWICStream* stream = nullptr;
+    IWICBitmapEncoder* encoder = nullptr;
+    IWICBitmapFrameEncode* frame = nullptr;
+    IPropertyBag2* props = nullptr;
+    wchar_t wpath[MAX_PATH];
+    bool ok = MultiByteToWideChar(CP_ACP, 0, path, -1, wpath, MAX_PATH) > 0 &&
+              SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory1, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory))) &&
+              SUCCEEDED(factory->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(wpath, GENERIC_WRITE)) &&
+              SUCCEEDED(factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
+              SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
+              SUCCEEDED(encoder->CreateNewFrame(&frame, &props)) && SUCCEEDED(frame->Initialize(props)) &&
+              SUCCEEDED(frame->SetSize(w, h));
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat24bppBGR;
+    ok = ok && SUCCEEDED(frame->SetPixelFormat(&fmt)) && IsEqualGUID(fmt, GUID_WICPixelFormat24bppBGR);
+    if (ok) {
+        std::vector<BYTE> row(w * 3);
+        for (UINT y = 0; ok && y < h; ++y) {
+            const BYTE* src = bits + y * pitch;
+            for (UINT x = 0; x < w; ++x) { row[x * 3] = src[x * 4]; row[x * 3 + 1] = src[x * 4 + 1]; row[x * 3 + 2] = src[x * 4 + 2]; }
+            ok = SUCCEEDED(frame->WritePixels(1, w * 3, w * 3, row.data()));
+        }
+    }
+    ok = ok && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
+    if (props) props->Release();
+    if (frame) frame->Release();
+    if (encoder) encoder->Release();
+    if (stream) stream->Release();
+    if (factory) factory->Release();
+    if (SUCCEEDED(co)) CoUninitialize();
+    if (!ok) DeleteFileA(path);
+    return ok;
+}
+
 // Screenshot from inside the game (hidden tests: the window is off-screen, nothing is brought to the front): the back
-// buffer through a system-memory copy into a 32-bit BMP.
+// buffer through a system-memory copy into a 32-bit BMP (or a PNG for a ".png" path).
 char g_shotPath[MAX_PATH] = "";
 void SaveBackBuffer(IDirect3DDevice9* dev, const char* path) {
     IDirect3DSurface9 *bb = nullptr, *sys = nullptr;
@@ -347,6 +388,15 @@ void SaveBackBuffer(IDirect3DDevice9* dev, const char* path) {
     D3DLOCKED_RECT lr = {};
     if (SUCCEEDED(hr) && (d.Format == D3DFMT_X8R8G8B8 || d.Format == D3DFMT_A8R8G8B8) &&
         SUCCEEDED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+        const size_t n = strlen(path);
+        if (n > 4 && !_stricmp(path + n - 4, ".png")) {
+            const bool ok = SavePng(path, static_cast<const BYTE*>(lr.pBits), UINT(lr.Pitch), d.Width, d.Height);
+            Log(ok ? "shot: %s (%ux%u, png)" : "shot: png failed: %s (%ux%u)", path, d.Width, d.Height);
+            sys->UnlockRect();
+            sys->Release();
+            bb->Release();
+            return;
+        }
         BITMAPFILEHEADER fh = {};
         BITMAPINFOHEADER ih = {};
         ih.biSize = sizeof(ih);
@@ -479,13 +529,119 @@ void TexQuad(int tex, const float x[4], const float y[4], const QuadUV uv[4], DW
     for (int k : order) Push(x[k], y[k], color, uv[k].u, uv[k].v, uv2[k].u, uv2[k].v);
 }
 
-float TextWidth(const char* s, float px) { return float(strlen(s)) * 6.0f * px - px; }
+// U2's UI font (user 2026-11-22: "change the font ... to the U2 font"): FEng font chunk 0x30201 'FNTF' in U2's
+// GLOBAL\GLOBALA.BUN (conduitmditc_tt21i: 128 glyphs, line 32), the same format MW's HUD font uses (mwfe.cpp), over
+// the texture named like the font (hash CONDUITMDITC_TT21I, 256x256 DXT3) from the bundle's texture pack. Text is
+// scaled so a capital stands 7 font pixels tall, as in the 5x8 font, whose metrics callers lay text out with.
+namespace {
+struct GameGlyph { int w, h, u, v, xo, yo, adv; bool ok; };
+GameGlyph g_gg[256];
+int g_gameFont = 0;
+float g_ggW = 256, g_ggH = 256, g_capTop = 6, g_capH = 20;
+
+uint32_t Rd(const BYTE* p) { return *reinterpret_cast<const uint32_t*>(p); }
+uint32_t HashUp(const char* s) { uint32_t h = 0xFFFFFFFF; for (; *s; ++s) h = h * 33 + uint32_t(toupper(uint8_t(*s))); return h; }
+// every chunk (containers have the top bit set), depth first
+template <class F> void WalkChunks(const BYTE* p, size_t n, F&& f) {
+    for (size_t o = 0; o + 8 <= n;) {
+        const uint32_t id = Rd(p + o), len = Rd(p + o + 4);
+        if (o + 8 + len > n) break;
+        f(id, p + o + 8, size_t(len));
+        if (id & 0x80000000) WalkChunks(p + o + 8, len, f);
+        o += 8 + len;
+    }
+}
+
+float GameTextScale(float px) { return px * 7.0f / g_capH; }
+
+}  // namespace
+
+bool LoadGameFont(const char* bundle) {
+    FILE* f = fopen(bundle, "rb");
+    if (!f) { Log("overlay: U2 font: %s not found, 5x8 font kept", bundle); return false; }
+    std::vector<BYTE> d;
+    fseek(f, 0, SEEK_END); d.resize(size_t(ftell(f))); fseek(f, 0, SEEK_SET);
+    const bool read = fread(d.data(), 1, d.size(), f) == d.size();
+    fclose(f);
+    if (!read) return false;
+    uint32_t texHash = 0;
+    int count = 0;
+    const BYTE *infos = nullptr, *formats = nullptr, *pixels = nullptr;
+    size_t nInfos = 0, nFormats = 0, nPixels = 0;
+    WalkChunks(d.data(), d.size(), [&](uint32_t id, const BYTE* p, size_t n) {
+        if (id == 0x30201 && !count && n > 0x40) {
+            texHash = HashUp(reinterpret_cast<const char*>(p));   // the font's name = its texture's name
+            for (size_t o = 0; o + 0x80 <= n; o += 4) {
+                if (memcmp(p + o, "FNTF", 4)) continue;
+                const uint32_t glyphs = Rd(p + o + 0x14);
+                for (uint32_t i = 0; i < glyphs && o + 0x80 + 16 * (i + 1) <= n; ++i) {
+                    const BYTE* g = p + o + 0x80 + 16 * i;
+                    const int code = *reinterpret_cast<const uint16_t*>(g);
+                    if (code < 0 || code > 255) continue;
+                    g_gg[code] = {g[2], g[3], *reinterpret_cast<const uint16_t*>(g + 4), *reinterpret_cast<const uint16_t*>(g + 6),
+                                  int(int8_t(g[9])), int(g[10]), *reinterpret_cast<const uint16_t*>(g + 14), true};
+                    ++count;
+                }
+                break;
+            }
+        }
+        if (id == 0x33310004) { infos = p; nInfos = n / 0x7C; }
+        if (id == 0x33310005) { formats = p; nFormats = n / 0x20; }
+        if (id == 0x33320002) { pixels = p + 0x78; nPixels = n > 0x78 ? n - 0x78 : 0; }
+    });
+    for (size_t i = 0; count && infos && pixels && i < nInfos; ++i) {
+        const BYTE* r = infos + i * 0x7C;
+        if (Rd(r + 0x24) != texHash) continue;
+        const uint32_t off = Rd(r + 0x30), size = Rd(r + 0x38);
+        const int w = *reinterpret_cast<const uint16_t*>(r + 0x44), h = *reinterpret_cast<const uint16_t*>(r + 0x46);
+        const BYTE* fmt = formats && i < nFormats ? formats + i * 0x20 + 0x18 : nullptr;
+        const TexFormat tf = fmt && !memcmp(fmt, "DXT1", 4) ? TEX_DXT1 : fmt && !memcmp(fmt, "DXT5", 4) ? TEX_DXT5 : TEX_DXT3;
+        if (off + size > nPixels) break;
+        g_gameFont = CreateTexture(w, h, tf, pixels + off, size);
+        g_ggW = float(w); g_ggH = float(h);
+        break;
+    }
+    if (g_gg['A'].ok && g_gg['A'].h > 0) { g_capTop = float(g_gg['A'].yo); g_capH = float(g_gg['A'].h); }
+    Log("overlay: U2 font %s: %d glyphs, texture %s", bundle, count, g_gameFont ? "ok" : "missing (5x8 font kept)");
+    return g_gameFont != 0;
+}
+
+namespace {
+
+void GameText(float x, float y, float px, DWORD color, const char* s) {
+    const float k = GameTextScale(px);
+    for (const char* p = s; *p; ++p) {
+        int ch = uint8_t(*p);
+        if (!g_gg[ch].ok) ch = '?';
+        const GameGlyph& g = g_gg[ch];
+        if (g.w && g.h) {
+            const float gx = x + g.xo * k, gy = y + (g.yo - g_capTop) * k;
+            const float xs[4] = {gx, gx + g.w * k, gx + g.w * k, gx}, ys[4] = {gy, gy, gy + g.h * k, gy + g.h * k};
+            const float u0 = g.u / g_ggW, v0 = g.v / g_ggH, u1 = (g.u + g.w) / g_ggW, v1 = (g.v + g.h) / g_ggH;
+            const QuadUV uv[4] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+            TexQuad(g_gameFont, xs, ys, uv, color);
+        }
+        x += g.adv * k;
+    }
+}
+
+}  // namespace
+
+float TextWidth(const char* s, float px) {
+    if (g_gameFont) {
+        float w = 0;
+        for (const char* p = s; *p; ++p) { const int ch = uint8_t(*p); w += float(g_gg[ch].ok ? g_gg[ch].adv : g_gg['?'].adv); }
+        return w * GameTextScale(px);
+    }
+    return float(strlen(s)) * 6.0f * px - px;
+}
 
 void Text(float x, float y, float px, DWORD color, Align align, const char* s, bool shadow) {
     float w = TextWidth(s, px);
     if (align == CENTER) x -= w * 0.5f;
     else if (align == RIGHT) x -= w;
     if (shadow) Text(x + px * 0.6f, y + px * 0.6f, px, WithAlpha(0xFF000000, ((color >> 24) & 255) / 255.0f * 0.7f), LEFT, s, false);
+    if (g_gameFont) { GameText(x, y, px, color, s); return; }
     for (const char* p = s; *p; ++p, x += 6.0f * px) {
         int ch = (unsigned char)*p;
         if (ch >= 'a' && ch <= 'z') ch -= 32;

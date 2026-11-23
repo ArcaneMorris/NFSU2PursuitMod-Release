@@ -16,6 +16,8 @@ struct Config {
     int keyIncident = VK_F11;   // B62: F6 is U2's autopilot key
     int keySpeedbreaker = 'G';   // NF14: MW's Speedbreaker key (MW key table 0x8F6E84: DirectInput 0x9D Right Ctrl / 0x22 G;
                                  // G, user 2026-10-31: Right Ctrl shifts down in U2 drags)
+    int keyPhotoMode = 'P';      // [Hotkeys] PhotoMode: NF17 photo mode on / off (free camera, world held, HUD hidden)
+    int keyPhotoShot = VK_SPACE; // [Hotkeys] PhotoShot: saves a photo while in photo mode (game folder\Photos, PNG)
     int keyAutopilot = VK_F6;   // [Hotkeys] Autopilot: U2's autopilot drives the player car (user 2026-11-15: F6)
     bool watchCops = false;
     bool logModels = false;          // [Test] LogModels: write the model names U2 requests to scripts/models.log

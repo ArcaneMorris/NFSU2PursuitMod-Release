@@ -5,8 +5,7 @@
 // U2 adaptations (named; each is missing information or a U2 difference, not a design choice):
 // - Controller fields come from the mod's pursuit (World): a pursuit (+0x138 2) or its search mode (0x29A, the mod's
 //   cooldown), +0x108 = the suspect's speed in mph (units taken from 0x707760's m/s x 2.23699 [0x8967E0]; +0x108's writer
-//   untraced). +0x1D4 mode 1 = the mod's search mode or no unit seeing (IPursuit vt+0x34 / vt+0x28 / vt+0x114 not
-//   mapped). +0x118 (0x720DC0's "ahead" direction, writer untraced) is the suspect's heading.
+//   untraced). +0x1D4 mode: 0x720850 (search, the pursuit's 7 s in-sight flag, units seeing; no helicopter in U2). +0x118 (0x720DC0's "ahead" direction, writer untraced) is the suspect's heading.
 // - bRandom (0x45DA30 / 0x45DA70) draws from this file's generator, not MW's shared one.
 // - Speakers are released (0x7159D0) when their vehicle leaves the World (MW: a vehicle gone, or out of the pursuit while
 //   0x9922BC is set). Speaker vt+0x1A0 (0x707A70) returns 0 in MW: no speaker is locked. Speaker lists MW sorts by
@@ -499,8 +498,10 @@ int g_stage1D8 = 5;           // +0x1D8: the search lines said (0x720850: 0..4; 
 bool g_timeExpired = false;   // +0x54 bit 12: DispTimeExpired said
 
 // 0x720850 (before the vehicle loop, so +0x148 is the last update's): no player pursuit -> 2; the suspect not in sight
-// (IPursuit vt+0x34 / vt+0x28 / vt+0x114 == 2: the mod's search mode) or no unit sees it (+0x148 == 0, no helicopter
-// +0xE0) -> 1; else 0. +0x138: the pursuit (re)starting from off or search is 1 until the Pursuit flow is idle (0x701090).
+// (IPursuit vt+0x34 0x433940 = not in sight and +0xE8 / +0xE9 clear; vt+0x28 0x433910 = in sight (seen within 7 s);
+// vt+0x114 == 2 search) or no unit sees it (+0x148 == 0 and no helicopter +0xE0 vt+0x60 / vt+0x70) -> 1; units seeing,
+// the helicopter or the pursuit's roadblock (0x704E00 = vt+0x3C 0x433980, +0x84) -> 0; else unchanged. With vt+0x28
+// set, vt+0x34 is 0, so in U2 (no helicopter) mode 0 = in sight, not searching, a unit seeing. +0x138: the pursuit (re)starting from off or search is 1 until the Pursuit flow is idle (0x701090).
 // U2 adaptation: the mod's pursuit end is 0x71CB10 (+0x138 = 1 in MW) and leaves +0x138 at 999, so a new pursuit (+0x130
 // set) takes it to 1 and counts in +0x158. Mode 0 coming back sets +0x164 = the time since +0x22C. The search-mode part of
 // 0x720850 is UpdateSearch (it needs the flows).
@@ -513,11 +514,19 @@ void UpdateMode() {
     double engagedAt = g_engagedAt;
     if (!g_world.pursuit) {
         if (g_mode != 2) { g_lastMode0At = g_now; g_mode = 2; }
-    } else if (g_world.searching || g_unitsLOS == 0) {
+    } else if (g_world.searching || !g_world.inSight || g_unitsLOS == 0) {   // 0x720850 (no helicopter in U2)
         g_mode = 1;
     } else {
         if (g_mode != 0) g_gap164 = float(g_now - g_lastMode0At);
         g_mode = 0;
+    }
+    {   // the same line as MWPursuitLog's `MW pursuit mode:` (flip-rate comparison, B87)
+        static int lastMode = -12345, lastSeeing = -12345;
+        if (g_mode != lastMode || g_unitsLOS != lastSeeing) {
+            Log("speech: pursuit mode %d%s, units seeing %d, in sight %d, search %d", g_mode, g_mode != lastMode ? " (changed)" : "",
+                g_unitsLOS, int(g_world.inSight), int(g_world.searching));
+            lastMode = g_mode; lastSeeing = g_unitsLOS;
+        }
     }
     if (g_mode == 0) { g_lastMode0At = g_now; g_engagedAt = g_now; }
     else g_lastNonMode0At = g_now;

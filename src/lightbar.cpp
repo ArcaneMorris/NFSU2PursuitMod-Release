@@ -17,6 +17,7 @@
 #include "config.h"
 #include "mw_lightbar.h"
 #include "pursuit.h"
+#include "photomode.h"
 
 void Log(const char* fmt, ...);
 extern Config g_cfg;
@@ -120,7 +121,12 @@ void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot
         BYTE* state = ride ? *reinterpret_cast<BYTE**>(ride + 0x8E4) : nullptr;
         char c = state ? char(state[4]) : 'E';
         if (c == 0xE || c == 0xF) return;                // as U2 does for the car's brake lights
-        const float now = *reinterpret_cast<int*>(kSimClock) / 4000.0f;
+        float now = *reinterpret_cast<int*>(kSimClock) / 4000.0f;
+        {   // NF17: the world clock stands still in photo mode; the bars keep flashing on real time (mod feature, not MW)
+            static DWORD photoStart = 0;
+            if (photomode::Active()) { if (!photoStart) photoStart = GetTickCount(); now += (GetTickCount() - photoStart) / 1000.0f; }
+            else photoStart = 0;
+        }
         // B28/NF1: MW CarRenderInfo::RenderFlaresOnCar: a broken LIGHT_COPRED / COPBLUE / COPWHITE (VehicleFX 0x1000 /
         // 0x2000 / 0x4000; MW types 5 / 6 / 7) draws at intensity 0 (DamageVehicle::IsLightDamaged, via EDamageLights)
         const DWORD broken = copdamage::BrokenLights(car);

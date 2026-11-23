@@ -48,6 +48,8 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.keyIncident = I("Hotkeys", "IncidentCapture", c.keyIncident);
     c.keySpeedbreaker = I("Hotkeys", "Speedbreaker", c.keySpeedbreaker);
     c.keyAutopilot = I("Hotkeys", "Autopilot", c.keyAutopilot);
+    c.keyPhotoMode = I("Hotkeys", "PhotoMode", c.keyPhotoMode);
+    c.keyPhotoShot = I("Hotkeys", "PhotoShot", c.keyPhotoShot);
 
     c.maxHeat = I("Pursuit", "MaxHeat", c.maxHeat);
     if (c.maxHeat < 1) c.maxHeat = 1;
@@ -139,6 +141,8 @@ const char kDefaultIni[] =
     "ToggleMod = 120              ; F9 - mod on / off\n"
     "Speedbreaker = 71            ; G - Most Wanted's Speedbreaker (one of MW's two keys; Right Ctrl shifts down in drags)\n"
     "Autopilot = 117              ; F6 - U2's autopilot drives your car\n"
+    "PhotoMode = 80               ; P - photo mode: free camera, world held, HUD hidden (WASD, Q/E, arrows, Z/X zoom)\n"
+    "PhotoShot = 32               ; Space - in photo mode, saves a PNG to the game's Photos folder\n"
     "IncidentCapture = 122        ; F11 - screenshot + recent diagnostics\n"
     "StartPursuit = 119           ; F8 - forced start / next heat (debug menu session only)\n"
     "DebugOverlay = 118           ; F7 - debug menu (needs DebugMenu = 1)\n"
