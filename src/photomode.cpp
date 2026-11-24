@@ -222,7 +222,11 @@ void PhotoTest() {
     if (step < 0) {
         if (Read<int>(game::kGameFlowManager) != 6 || !game::PlayerCar()) { inWorldAt = 0; return; }
         if (!inWorldAt) inWorldAt = now;
-        if (now - inWorldAt < 15000 || !CanEnter()) return;
+        static const DWORD delay = [] {   // -photodelay N: start N s into the world (e.g. after a -rbtest roadblock)
+            const char* a = strstr(GetCommandLineA(), "-photodelay ");
+            return a ? DWORD(atoi(a + 12)) * 1000u : 15000u;
+        }();
+        if (now - inWorldAt < delay || !CanEnter()) return;
         Enter();
         if (!g_mover) { Log("photo test: could not enter (FAIL)"); step = 99; return; }
         g_scripted = true;

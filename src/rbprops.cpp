@@ -246,6 +246,7 @@ void Clear() {
     g_tyreCar = nullptr;
 }
 
+int Count() { return int(g_props.size()); }
 int SpikeBelts(int rb) {
     return int(std::count_if(g_props.begin(), g_props.end(), [&](const Prop& p) { return p.rb == rb && p.type == 3; }));
 }

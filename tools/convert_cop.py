@@ -28,6 +28,8 @@ U2_LIGHTMATS = {  # light materials every U2 traffic car uses (present in U2's m
     'RUBBER': 0x78743CA1,
     'DECAL': 0x02A05578,   # B50: U2's car decal light material (GLOBALB library), for MW's BADGING decal polygons
     'DULLPLASTIC': 0x0FEDEE40,   # B50: U2's dull plastic light material (GLOBALB library), for MW's *_DULL_PLASTIC
+    'INTERIOR': 0x2787EDAB,      # B93: U2's interior light material (GLOBALB library chunk 0x135200), for MW's INTERIOR
+    'DRIVER': 0x5799E60B,        # B93: U2's driver light material (same library), for MW's DRIVER_COP
 }
 # MW texture hash -> U2 texture hash (U2 has no copy of these MW-global textures)
 TEXTURE_REMAP = {
@@ -85,6 +87,13 @@ def classify(matname):
     # light material of the same name; PLAINNOTHING drew it black where MW's is grey (MW texture and UVs kept).
     if n.endswith('DULL_PLASTIC'):
         return 'DULLPLASTIC', 0x4180
+    # B93 U2 material adaptation (live48: "no interior, missing cop driver"): MW's cabin (INTERIOR, <CAR>_INTERIOR texture;
+    # body and door solids) and driver (DRIVER_COP, <CAR>_DRIVER texture) use U2's INTERIOR / DRIVER light materials of
+    # the same names, with MW's group flags (0x4080). PLAINNOTHING drew both black behind the tinted glass.
+    if n == 'INTERIOR':
+        return 'INTERIOR', 0x4080
+    if n.startswith('DRIVER'):
+        return 'DRIVER', 0x4080
     return 'PLAINNOTHING', 0x4180
 
 

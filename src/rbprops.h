@@ -23,6 +23,7 @@ void Place(int rb, int type, const Vec3& pos, const Vec3& facing);
 void Release(int rb);       // AIRoadBlock::ReleaseAllSmackables (the pieces of a broken sawhorse stay)
 void Clear();               // the world is gone
 int SpikeBelts(int rb);     // IRoadBlock +0x32
+int Count();                // props in the world (all roadblocks)
 // Sawhorse contacts (any hitter) and the spike belts against the player's tyres.
 void Update(float dt, const std::vector<Hitter>& hitters, void (*addCarVel)(void* car, const Vec3& dv));
 // Draws the intact props (overlay world view already set); tex = overlay ids per mw::kBreakerTextures entry.

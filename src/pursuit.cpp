@@ -1042,6 +1042,7 @@ struct Perf {
     bool ok = false;
     float mass, finalDrive, gears[6], idle, shift, maxRpm, torque[9], top, grip, drag;
     float staticGrip;   // min(front, rear) static grip coefficient (+0x1EC / +0x20C), B69 RacePotentialsNow
+    float torTable[10] = {}, torTop = 0;   // MW AccelTor (0x673810) of this car: FillAccelTor / AccelTor
     int numGears;
 };
 constexpr float kWheelRadius = 0.33f;   // m (U2's tyre size isn't in the handling data)
@@ -1063,6 +1064,61 @@ float EngineAccel(const Perf& p, float v) {   // m/s^2 from the engine at speed 
 }
 float Accel(const Perf& p, float v) { return std::max(0.0f, EngineAccel(p, v) - p.drag * v * v); }
 
+// MW's player side of AIActionRace::GetPotentialAcceleration (0x422080 -> AccelTor = the 0x673810 table, the same
+// formula tools/gen_copphysics.py ports for the cop side): mean torque 0x673120 from the peak-torque rpm 0x66C180 to the
+// red line, per forward gear the force torque x final x ratio x efficiency / radius at the gear's red-line speed
+// red / (final x ratio) x radius x 2pi/60, acceleration (force - DRAG_COEFFICIENT v^2) / MASS (the speed where it reaches
+// 0 interpolated between gears), the gear points' piecewise-linear graph (0x653790) sampled at i x top / 9 into 10
+// entries, read back by speed. No traction cap. (B91 live 2026-11-24: the mod's own model - best gear's instantaneous
+// torque, traction cap, drag fitted to zero at the top speed - planned the cops' ramp 20-40 % under MW's.) U2 stand-ins:
+// U2's torque curve (9 points idle..max rpm, kNm, upgrades applied) without MW's induction boost, red line = U2's shift
+// rpm, radius kWheelRadius, gear efficiency 1 (MW's cop transmissions), DRAG_COEFFICIENT = MW chassis/default 0.3.
+void FillAccelTor(Perf& p) {
+    const float red = p.shift;
+    const float step = (p.maxRpm - p.idle) / 8.0f;
+    float rpm = p.idle, best = 0.0f, peak = p.idle;   // 0x66C180
+    for (int k = 0; k < 9; ++k, rpm += step) if (best < p.torque[k]) { best = p.torque[k]; peak = rpm; }
+    peak = Clamp(std::min(peak, red), p.idle, red);
+    float total = 0.0f, count = 0.0f;   // 0x673120 (torque converter weight 1 at and above the peak)
+    rpm = p.idle;
+    for (int k = 0; k < 9; ++k) {
+        if (peak <= rpm) { total += p.torque[k] * 1000.0f; count += 1.0f; }
+        rpm += step;
+        if (red <= rpm) break;
+    }
+    const float torque = count > 0.0f ? total / count : 0.0f;
+    constexpr float kDrag = 0.3f;   // MW chassis/default DRAG_COEFFICIENT
+    float pv[6], pa[6], top = 0.0f, lastV = 0.0f, lastA = 0.0f;
+    int n = 0;
+    for (int g = 0; g < p.numGears; ++g) {
+        const float gr = p.finalDrive * p.gears[g];
+        if (gr <= 0.0f) break;
+        const float force = (1.0f / kWheelRadius) * gr * torque;
+        float spd = (red / gr) * kWheelRadius * 0.10471976f;
+        float acc = (force - spd * kDrag * spd) / p.mass;
+        if (acc <= 0.0f) {
+            if (lastA <= 0.0f) break;
+            spd = (spd - lastV) * (1.0f - lastA / (lastA - acc)) + lastV;
+            acc = 0.0f;
+        }
+        lastV = spd; lastA = acc;
+        top = std::max(top, spd);
+        pv[n] = spd; pa[n] = acc; ++n;
+    }
+    p.torTop = top;
+    for (int i = 0; i < 10; ++i) {
+        const float x = i * top / 9.0f;
+        float y = n ? pa[0] : 0.0f;
+        if (n && x >= pv[n - 1]) y = pa[n - 1];
+        else for (int j = 0; j + 1 < n; ++j)
+            if (pv[j] <= x && x < pv[j + 1]) { y = (x - pv[j]) / (pv[j + 1] - pv[j]) * (pa[j + 1] - pa[j]) + pa[j]; break; }
+        p.torTable[i] = y;
+    }
+}
+float AccelTor(const Perf& p, float v) {
+    return p.torTop > 0.0f ? mwai::Table(p.torTable, 10, 0.0f, 9.0f / p.torTop, fabsf(v)) : Accel(p, v);
+}
+
 // Perf from a handling block in CarTypeInfo layout (e = the type entry, or a car's own block - 0x110).
 bool FillPerf(Perf& p, const BYTE* e) {
     auto f = [e](int o) { return *reinterpret_cast<const float*>(e + o); };
@@ -1080,6 +1136,7 @@ bool FillPerf(Perf& p, const BYTE* e) {
                          : p.shift / 60.0f / (p.gears[p.numGears - 1] * p.finalDrive) * 2.0f * 3.14159265f * kWheelRadius;
     p.drag = 0;
     p.drag = EngineAccel(p, p.top) / (p.top * p.top);
+    FillAccelTor(p);
     p.ok = true;
     return true;
 }
@@ -1146,7 +1203,7 @@ const Perf& PlayerPerf() {
                 // L33: the acceleration the race ramp takes for the player (MW AccelTor, player side) per 20 km/h, to
                 // compare with the measured acceleration (L33 player accel lines)
                 char tab[400]; int n = 0;
-                for (int k = 0; k <= 260; k += 20) n += sprintf_s(tab + n, sizeof(tab) - n, " %d:%.1f", k, Accel(p, k / 3.6f));
+                for (int k = 0; k <= 260; k += 20) n += sprintf_s(tab + n, sizeof(tab) - n, " %d:%.1f", k, AccelTor(p, k / 3.6f));
                 Log("L33 player accel model (m/s2 at km/h):%s", tab);
             }
             tuned = p;
@@ -2297,7 +2354,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             const float raceV = std::max(c.raceS, spd);
             const Perf& sp = PlayerPerf();
             const bool own = RaceOwnCar();
-            float acc = mwai::RaceAccel(*pot.cop, raceV, kCopSkill, g_playerCar && sp.ok && !own ? Accel(sp, raceV) : -1.0f,
+            float acc = mwai::RaceAccel(*pot.cop, raceV, kCopSkill, g_playerCar && sp.ok && !own ? AccelTor(sp, raceV) : -1.0f,
                                         (own ? 1.05f : CopAccelMult(ci)) * (g_jerk.on ? 1.5f : 1.0f), own ? 0.0f : fr[2]);
             // (B69's brake-pedal hold on the pull-down's input, a stand-in for U2's tyres, was removed with B91: MW's tyres
             // and drivetrain answer the pedals as MW's car does, so MW 0x428D14's input is used as MW reads it.)
@@ -2347,7 +2404,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                         Log("L33 ramp unit %d: dist %.0f m, speed %.0f km/h, ramp %.0f, wanted %.0f, suspect %.0f km/h | ramp rise %.2f m/s2 "
                             "(pull-down %.2f), planned %.2f (cop %.2f, player model %.2f at %.0f km/h), measured %.2f, pedal %+.2f",
                             c.unit, c.dist, spd * 3.6f, c.raceS * 3.6f, wantRace * 3.6f, Len2D(g_vel) * 3.6f, c.rampRise / c.rampTime,
-                            c.rampPull / c.rampTime, acc, mwai::CopAccelAt(*pot.cop, raceV), g_playerCar && sp.ok ? Accel(sp, raceV) : -1.0f,
+                            c.rampPull / c.rampTime, acc, mwai::CopAccelAt(*pot.cop, raceV), g_playerCar && sp.ok ? AccelTor(sp, raceV) : -1.0f,
                             raceV * 3.6f, c.raceAccF, c.pedal);
                     c.rampLog = g_now; c.rampPull = c.rampRise = c.rampTime = 0.0f;
                 }
@@ -2452,7 +2509,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 c.ramThinkT += dt;   // (on the think tick, see ActionThinkTick)
                 if (ActionThinkTick(c, dt)) {
                     mwai::SpeedRamp(c.ramRamp, rampSpd, std::min(CopMaxAiKmh(ci) / 3.6f * jM, sp.top * CopTopSpeedMult(ci) * jT),
-                                    Accel(sp, spd) * CopAccelMult(ci) * jA, c.ramThinkT);
+                                    AccelTor(sp, spd) * CopAccelMult(ci) * jA, c.ramThinkT);
                     c.ramThinkT = 0.0f;
                 }
                 if (c.ramRamp < tl) c.dbgLim = c.ramRamp;
@@ -2489,7 +2546,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             const Perf& sp = PlayerPerf();
             if (sp.ok) {
                 cap = std::min(cap, sp.top * CopTopSpeedMult(ci) * jT);
-                float accel = Accel(sp, spd) * CopAccelMult(ci) * jA - fwd[2] * 9.81f;
+                float accel = AccelTor(sp, spd) * CopAccelMult(ci) * jA - fwd[2] * 9.81f;
                 if (PlayerNosEngaged()) { accel *= 0.2f; ++g_nosCapped; }   // 0x427040: the suspect's NOS on -> x0.2 (0x890864)
                 {   static double s_nosAt = 0;
                     if (g_now - s_nosAt > 10.0) { if (g_nosCapped) Log("NOS: suspect's NOS on, off-road acceleration x0.2 on %d unit updates in 10 s", g_nosCapped); s_nosAt = g_now; g_nosCapped = 0; } }
@@ -3893,7 +3950,7 @@ void UpdatePlayer(float dt, bool rules) {
         else if (g_now - t0 >= 0.5 && g_active && g_mode != Mode::Idle) {
             const Perf& sp = PlayerPerf();
             Log("L33 player accel: %.0f km/h, measured %+.2f m/s2, model %.2f", vh * 3.6f, (vh - v0) / float(g_now - t0),
-                sp.ok ? Accel(sp, vh) : -1.0f);
+                sp.ok ? AccelTor(sp, vh) : -1.0f);
             t0 = g_now; v0 = vh;
         }
     }
@@ -4489,6 +4546,23 @@ int BodyDisabled(void* car) {
     BYTE* body = ReadAt<BYTE*>(car, kCarBody);
     return body ? body[0x17] : -1;
 }
+// U2's traffic hide (kTrafficHide 0x409960): sim mode 0, driver +0x550 off, hidden flags +0x77D / +0x77C, and the body's
+// disable count raised (0x5930F0), but the count only when +0x77D was still clear. A car re-ridden while hidden
+// (carpool::ReRide -> SetRide 0x601110 gives it a new body, count 0) and hidden again kept a live collision body: not
+// drawn but solid where it stood (B92, live48: roadblock COPSUV 0F99E880 re-ridden to a TAXI at 11:17:36, hit at the
+// old roadblock spot 11:18:16). The new body is disabled here too (U2's count, undone by Unhide / un-park as usual).
+bool TrafficHidden(void* car);
+void HideCar(void* car) {
+    __try {
+        reinterpret_cast<void(__stdcall*)(void*)>(kTrafficHide)(car);
+        BYTE* body = ReadAt<BYTE*>(car, kCarBody);
+        if (body && body[0x17] == 0 && TrafficHidden(car)) {
+            reinterpret_cast<void(__fastcall*)(void*)>(0x5930F0)(body);
+            static int logged = 0;
+            if (logged < 20) { ++logged; Log("B92: hidden car %p kept a live collision body (re-ridden while hidden): disabled", car); }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 
 std::map<void*, double> g_placedAt;   // when PlaceCar last moved each car (telemetry)
 float PlacedAgo(void* car) {
@@ -4718,7 +4792,7 @@ bool PutInPlay(CarInfo& ci, int ride, const Vec3& p, float hx, float hy, float s
     float pos[4] = {p.x, p.y, p.z + 1.5f, 1.0f};   // drops onto the road: the road height is approximate
     if (!PlaceCar(static_cast<BYTE*>(ci.car), pos, hx, hy, speed)) {   // at rest (MW 0x422690) unless given; PlaceCar un-hides it first
         // back to U2's hidden state (sim mode 0 with the hide's flags), not a frozen car with its driver on
-        __try { reinterpret_cast<void(__stdcall*)(void*)>(kTrafficHide)(ci.car); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        HideCar(ci.car);
         return false;
     }
     static_cast<BYTE*>(ci.car)[kCarAIDriving] = 1;
@@ -6034,7 +6108,7 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
 void UnspawnCar(void* car) {
     g_testCops.erase(car);
     copdamage::Reset(car);   // B28/NF1: an unspawned vehicle's damage goes with it (MW deletes the vehicle)
-    __try { reinterpret_cast<void(__stdcall*)(void*)>(kTrafficHide)(car); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    HideCar(car);
     g_mwVehicles.erase(car);
 }
 
@@ -6063,7 +6137,7 @@ void UpdateLentTraffic(const Vec3& cam, const Vec3& fwd) {
         void* car = it->first;
         if (Managed(car)) { ++it; continue; }
         // only out of view and away from the player: re-riding a car where it stood left an invisible collision body
-        // there (live test 4); hidden again after the re-ride (SetRide builds a new body)
+        // there (live test 4); hidden again after the re-ride (SetRide builds a new body, which only HideCar disables: B92)
         const CarInfo* ci = InfoFor(car);
         if (ci && ci->inWorld && (!OffScreen(ci->pos, cam, fwd) || ci->dist < 150.0f)) { ++it; continue; }
         if (ReadTypeIndex(car, g_typePtrOffset, g_typeOffset) != it->second) {
@@ -6342,7 +6416,7 @@ bool SpawnTraffic(const Vec3& cam, const Vec3& fwd) {
         ok = !TrafficHidden(ci->car);
     } __except (EXCEPTION_EXECUTE_HANDLER) { ok = false; }
     if (!ok) {
-        __try { reinterpret_cast<void(__stdcall*)(void*)>(kTrafficHide)(ci->car); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        HideCar(ci->car);
         ++g_ts.failPlace;
         return false;
     }
@@ -6421,7 +6495,7 @@ void UpdateTrafficManager(float dt, const Vec3& cam, const Vec3& fwd) {
         if (!TrafficCar(c) || !VehicleActive(c) || c.car == g_playerCar) continue;
         bool offWorld = false;
         if (!ValidateVehicle(c, density, cam, &offWorld)) {   // UnSpawn: U2's traffic hide
-            __try { reinterpret_cast<void(__stdcall*)(void*)>(kTrafficHide)(c.car); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+            HideCar(c.car);
             g_tm.offscreen.erase(c.car);
             ++(offWorld ? g_ts.unspawnWorld : g_ts.unspawnOff);
             continue;
@@ -8839,7 +8913,13 @@ void Tick(bool logic) {
     if (!player) {
         g_test.triggerArmed = 0; g_test.cameraPreview = false;
         pursuitcam::Cancel();
-        if (g_active) { Log("left gameplay (flow %d)", flow); ResetSilently(); }
+        if (g_active) {
+            Log("left gameplay (flow %d)", flow);
+            ResetSilently();
+            // an ending still playing when the world goes (live47: bust -> Quit-to-Crib, the routed ending and sting
+            // ran on into the garage menus); U2 adaptation as the shop-entry stop, MW's front-end switch not traced
+            music::Stop("left gameplay");
+        }
         g_active = false;
         g_copBodyCount = 0;
         g_lastSim = -1;
@@ -9815,8 +9895,17 @@ void LoadBreakerTextures() {
 void DrawBreakerModels() {
     const auto& spots = BreakerSpots();   // (none: still the NF6 roadblock props and the pieces)
     // the overlay draws after U2's frontend, so a menu over the world (pause screen, playtest live3) would be covered by
-    // the models: none while the game is paused (U2 adaptation; MW draws them as world geometry under its menus)
-    if (Read<int>(kGamePaused)) return;
+    // the models: none while the game is paused (U2 adaptation; MW draws them as world geometry under its menus).
+    // NF17 photo mode holds the world with the same flag but has no menu (U2's pause menu ends it): drawn then
+    // (live47: no spike belt in a photo)
+    const bool photo = photomode::Active();
+    if (Read<int>(kGamePaused) && !photo) return;
+    static bool photoLogged = false;
+    if (!photo) photoLogged = false;
+    else if (!photoLogged) {
+        photoLogged = true;
+        Log("NF17: world models drawn in photo mode (%d roadblock props, %d breaker spots)", rbprops::Count(), int(spots.size()));
+    }
     if (!g_breakerTexLoaded) LoadBreakerTextures();
     float view[16], proj[16];
     __try {
@@ -10417,7 +10506,7 @@ bool HudOrderTest() { static const bool on = bgtest::On() && strstr(GetCommandLi
 // -depthtest: the same wall 300 m ahead, 2 km wide; nearer scenery must cover it (the world's depth buffer is bound)
 bool DepthTest() { static const bool on = bgtest::On() && strstr(GetCommandLineA(), "-depthtest"); return on; }
 void InSceneWorld() {
-    if (g_cfg.enabled && !g_paused) DrawBreakerModels();
+    if (g_cfg.enabled && (!g_paused || photomode::Active())) DrawBreakerModels();
     if (!HudOrderTest() && !DepthTest()) return;
     const float dist = DepthTest() ? 300.0f : 4.0f, half = DepthTest() ? 1000.0f : 20.0f;
     // test: a grey wall ahead of U2's camera filling the view; U2's HUD must show on top of it
@@ -10913,7 +11002,7 @@ void MomentAiDrive(float dt) {
         m.heldPotential = nav.atEnd ? 0.0f : mwai::FleeWantedSpeed(m.heldCurv, kMomentAiSkill, pot, kPlayerTopSpeedMult, g_jerk.on);
         const Perf& sp = PlayerPerf();
         const float accelV = std::max(spd, m.speedLimit);
-        const float accel = std::max((sp.ok ? Accel(sp, accelV) : mwai::CopAccelAt(accelV)) * kPlayerAccelMult * (g_jerk.on ? 1.5f : 1.0f) *
+        const float accel = std::max((sp.ok ? AccelTor(sp, accelV) : mwai::CopAccelAt(accelV)) * kPlayerAccelMult * (g_jerk.on ? 1.5f : 1.0f) *
                                      mwai::Table2(0.65f, 1.0f, kMomentAiSkill) - 9.81f * row[2], 0.0f);
         if (m.thought && span > 0.0f) {
             float rampAccel = (spd - m.thinkV) / span;
