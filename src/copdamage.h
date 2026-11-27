@@ -6,6 +6,8 @@ namespace copdamage {
 
 // Hooks U2's CarRenderInfo::UpdateCarParts (0x634800).
 bool Install(bool (*detour)(DWORD target, void* fn, int len, DWORD* trampoline));
+// B93: hooks U2's light material loader (0x48E070) so DRIVER gets MW's values (the cop driver); before GLOBALB loads.
+bool InstallLightMaterials(bool (*detour)(DWORD target, void* fn, int len, DWORD* trampoline));
 // MW DamageVehicle::OnImpact's visual part (0x69C030): the zone's sequencer stimuli and its new level = min(2, ratio x
 // VisualScale). other: what was hit (IMPACT_* bits).
 enum { IMPACT_VEHICLE = 1, IMPACT_COP = 2, IMPACT_PLAYER = 4 };

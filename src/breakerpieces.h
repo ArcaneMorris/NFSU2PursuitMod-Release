@@ -12,7 +12,9 @@ namespace pieces {
 using game::Vec3;
 
 // A car the pieces collide with (MW: every awake rigid body). U2 adaptation: the cars the mod tracks.
-struct Car { void* car; Vec3 pos, vel, heading; float mass; bool animating = false; };   // animating: a moment scene drives it
+// animating: a moment scene drives it. R (haveR): the body's axes in the world (rows forward, side, up: U2's rigid body
+// matrix, kRbMatrix); without it the box is flat on the heading.
+struct Car { void* car; Vec3 pos, vel, heading; float mass; bool animating = false; float R[9] = {}; bool haveR = false; };
 
 // MW smackable NO_CAR_EFFECT (attributes.bin): RBVehicle::ModifyCollision (nfsmw RBVehicle.cpp) makes the car immobile
 // in a collision with a free smackable that has it, so the car keeps its speed and the object takes the whole impulse.

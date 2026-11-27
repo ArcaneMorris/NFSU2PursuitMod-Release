@@ -5,16 +5,30 @@ Need for Speed: Most Wanted (2005) police pursuits in Need for Speed: Undergroun
 The mod ports Most Wanted's pursuit system into Underground 2 PC v1.2. Where possible it ports Most Wanted's own
 code and data directly; every place where Underground 2 needs an adaptation is named in the source.
 
-**Status: work in progress.** v0.5.0 is the most stable build so far; expect bugs.
+**Status: work in progress.** Each release is playtested before it is tagged, but expect bugs. The latest version is
+on the [Releases](../../releases) page.
 
 ## Features
 
 - Most Wanted's cop cars, heat levels and cop AI, including Rhino SUVs.
+- Police light bars and flashing headlights.
+- Photo mode: the world stops and a free camera flies around your car.
 - Roadblocks and spike strips.
 - Pursuit breakers: ram their supports to drop them on the cops behind you.
 - Hiding spots: wait in one, out of sight, during cooldown to escape faster.
 - Most Wanted's bust and evade rules, infractions, bounty and fines.
 - Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install.
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Cop cruisers chasing on the highway](screenshots/pursuit-highway.jpg) | ![A pack of pursuit units](screenshots/pursuit-pack.jpg) |
+| ![Most Wanted cop cars around the player](screenshots/cop-cars.jpg) | ![A roadblock ahead](screenshots/roadblock-ahead.jpg) |
+| ![Chase through an underpass](screenshots/chase-underpass.jpg) | ![A cop formation seen from above in photo mode](screenshots/formation-from-above.jpg) |
+| ![Spike strip roadblock in town](screenshots/spike-strip-roadblock.jpg) | ![Rhino SUV roadblock with spikes](screenshots/rhino-roadblock.jpg) |
+
+All taken in game with the mod's photo mode.
 
 ## Requirements
 
@@ -158,6 +172,18 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 - `NFSU2HidingSpots.ini`: `[HidingSpots] Count`, then one `[SpotN]` per spot with `Position` (x y z) and `Radius`
   (metres).
 
+## Known limitations
+
+- Pursuits run in career free roam only.
+- No police helicopter and no Sergeant Cross yet.
+- The results screens show bounty and infractions, but no Blacklist milestones. The Excessive Speeding infraction is
+  never marked.
+- Some police radio lines are missing: jumps, location and off-road call-outs, and helicopter lines. They need Most
+  Wanted map data or features that Underground 2 doesn't have.
+- A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house). A breaker's fallen model
+  has no collision of its own; its loose pieces do.
+- In the arrest scene your car can clip through a busting cop, as in Most Wanted.
+
 ## Troubleshooting
 
 - **The mod does nothing:** check that the game is v1.2 and that `scripts\NFSU2Pursuit.asi` and `dinput8.dll` are
@@ -169,7 +195,7 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 
 Please [open an issue](../../issues). Say what happened and what you expected, and attach
 `scripts\NFSU2Pursuit.log` from your Underground 2 folder. The game rewrites the log on every start, so copy it
-right after the problem.
+right after the problem. Its first line names the mod version and build.
 
 ## Mod compatibility
 

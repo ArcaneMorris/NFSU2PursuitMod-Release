@@ -37,6 +37,7 @@
 #include "carpool.h"
 #include "mw_damageseq.h"
 #include "mw_carfragments.h"
+#include "mw_lightmats.h"
 #include "breakerpieces.h"
 #include "overlay.h"
 
@@ -906,7 +907,39 @@ void __fastcall UpdateCarPartsHook(BYTE* ri) {
     __try { LogGlassTextures(ri); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 
+// B93 driver (2026-11-25, live49: "the cop is full black"): MW's cop driver mesh uses the DRIVER light material. U2 has
+// one of that name, but blank (PLAINNOTHING's values; U2's own drivers use PLAINNOTHING and no U2 car uses DRIVER), so
+// it drew MW's driver black. U2's light material chunk loader 0x48E070 (MW 0x501A10, same record layout up to U2's
+// 0xA0) gets MW's values (mw_lightmats.h) before it runs its own setup.
+constexpr DWORD kLightMaterialLoader = 0x48E070;
+DWORD g_lightMaterialTrampoline = 0;
+
+int __cdecl LightMaterialLoaderHook(DWORD* chunk) {
+    if (chunk[0] == 0x135200 && chunk[1] >= 0xA0) {
+        BYTE* rec = reinterpret_cast<BYTE*>(chunk + 2);
+        const DWORD hash = *reinterpret_cast<const DWORD*>(rec + 0x0C);
+        for (const auto& m : mwlightmats::kLightMaterials) {
+            if (m.hash != hash || *reinterpret_cast<const int*>(rec + 0x10) != 3) continue;
+            memcpy(rec + 0x34, m.values, sizeof(m.values));
+            Log("B93: light material %s takes MW's values (cop driver)", m.name);
+        }
+    }
+    return reinterpret_cast<int(__cdecl*)(DWORD*)>(g_lightMaterialTrampoline)(chunk);
+}
+
 }  // namespace
+
+bool InstallLightMaterials(bool (*detour)(DWORD, void*, int, DWORD*)) {
+    // 0x48E070: mov eax, [esp+4]; mov ecx, [eax] (6 bytes)
+    const BYTE expect[] = {0x8B, 0x44, 0x24, 0x04, 0x8B, 0x08};
+    if (memcmp(reinterpret_cast<void*>(kLightMaterialLoader), expect, sizeof(expect))) {
+        Log("B93: light material loader 0x48E070 differs from U2 v1.2; cop drivers keep U2's DRIVER light material");
+        return false;
+    }
+    if (!detour(kLightMaterialLoader, reinterpret_cast<void*>(&LightMaterialLoaderHook), 6, &g_lightMaterialTrampoline)) return false;
+    Log("B93: light material loader hooked (MW's DRIVER values for the cop driver)");
+    return true;
+}
 
 bool Install(bool (*detour)(DWORD, void*, int, DWORD*)) {
     pieces::SetCarFrame(&CarFrame);

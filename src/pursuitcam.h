@@ -20,5 +20,6 @@ bool Active();   // the cop camera is on screen
 enum { HUD_HOLD_RESULTS = 1, HUD_HOLD_SPEEDBREAKER = 2, HUD_HOLD_PHOTO = 4 };   // 4: NF17 photo mode
 void HoldHudHidden(bool on, int holder = HUD_HOLD_RESULTS);
 bool HudHeld();   // some holder has U2's HUD hidden
+bool HudHeldBy(int holder);
 
 }  // namespace pursuitcam

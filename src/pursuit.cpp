@@ -213,6 +213,7 @@ struct Message { std::string text; DWORD color; double until; };
 Mode g_mode = Mode::Idle;
 bool g_traxPaused = false;   // EA Trax song paused by the mod (UpdateTrax)
 double g_traxAsserted = 0;
+bool g_escapeMusicCut = false;   // an escape ended: stop the graph once its results close (CutEscapeMusic)
 bool g_active = false, g_allowedHere = false, g_forced = false, g_debug = false, g_paused = false;
 bool g_logTableSoon = false, g_logTableNow = false;
 double g_now = 0, g_lastSim = -1;
@@ -2594,13 +2595,18 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             if (bdv > 4.0f && g_now - c.bumpLog > 1.0) {
                 c.bumpLog = g_now;
                 float nd = hypotf(g_playerPos.x - pos[0], g_playerPos.y - pos[1]);
-                for (const auto& o : g_cars) if (o.car && o.inWorld && o.car != c.car) nd = std::min(nd, hypotf(o.pos.x - pos[0], o.pos.y - pos[1]));
+                const char* nk = "the player";   // B98: what the nearest car is (as the MW logger's contact kinds)
+                for (const auto& o : g_cars)
+                    if (o.car && o.inWorld && o.car != c.car) {
+                        const float d = hypotf(o.pos.x - pos[0], o.pos.y - pos[1]);
+                        if (d < nd) { nd = d; nk = Managed(o.car) ? "police" : "traffic"; }
+                    }
                 roads::Point rp{}; float rdx = 1, rdy = 0, w14 = 0, w16 = 0;
                 float rd = roads::Loaded() ? roads::NearestRoadPoint(pos[0], pos[1], pos[2], 40.0f, &rp, &rdx, &rdy, &w14, &w16) : 40.0f;
                 float off = (pos[0] - rp.x) * -rdy + (pos[1] - rp.y) * rdx;
-                Log("unit %d bump dv %.1f at %.0f km/h (%s), nearest car %.1f m, road off %+.1f (dist %.1f) w14 %.1f w16 %.1f, pos %.0f %.0f",
+                Log("unit %d bump dv %.1f at %.0f km/h (%s), nearest car %.1f m (%s), road off %+.1f (dist %.1f) w14 %.1f w16 %.1f, pos %.0f %.0f",
                     c.unit, bdv, sqrtf(c.bumpV[0] * c.bumpV[0] + c.bumpV[1] * c.bumpV[1]) * 3.6f,
-                    c.headOnRam ? "HeadOnRam" : c.ramming ? "Ram" : direct ? "OffRoad" : "Race", nd, off, rd, w14, w16, pos[0], pos[1]);
+                    c.headOnRam ? "HeadOnRam" : c.ramming ? "Ram" : direct ? "OffRoad" : "Race", nd, nk, off, rd, w14, w16, pos[0], pos[1]);
             }
             c.bumpV[0] = vel[0]; c.bumpV[1] = vel[1]; c.bumpV[2] = vel[2];
         }
@@ -3455,6 +3461,7 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
     // to a ~10 s ending piece, and its sting follows near the arrest scene's end. (The 2026-10-29 deferral to U2's
     // scene start dates from when the router wasn't ported and only the 1.9 s sting played.)
     music::End(busted, false);
+    g_escapeMusicCut = !busted;
     if (busted) {
         g_engineCut = true;
         g_garageAfterBust = Read<int>(kRaceType) == 0; // U2 adaptation: native garage return in career free roam
@@ -3819,6 +3826,31 @@ bool ReadCar(void* car, RawCar* out) {
 
 double g_lastUnusableLog[kMaxCars] = {};
 
+// Cop car shadows (live43, user: "the cop car casts no shadow"). U2 draws a car's shadow with the texture the
+// CarRenderInfo ctor (0x638190) looks up as "<car>_SHADOWIG" (0x6387EB, "%s_SHADOWFE" in the front end; hash 0x43DB50,
+// FindTextureInfo 0x4901D0(hash, 0, 0)) into +0x33C; none of the MW cop cars has one (nor has MW: its cop TEXTURES.BIN
+// hold no <car>_SHADOW*, MW PC shades car shadows with its shadow-map effects, car_shadow_map.efx), so +0x33C stays 0 and
+// U2 draws none. U2 adaptation: an empty +0x33C on a cop gets the always-loaded shadow of the U2 traffic car of its build
+// (CARS/TEXTURES.BIN: 4DR_SEDAN_SHADOWIG for the sedans, COUPE_SHADOWIG for the GTO / sport cars, SUV_SHADOWIG for the SUVs).
+void LogCopShadow(const char* model, const char* donor, void* tex) {
+    static std::set<std::string> logged;
+    if (logged.insert(model).second) Log("cop shadow: %s takes U2's %s (texture %p)", model, donor, tex);
+}
+void CopShadow(void* car, const char* model) {
+    __try {
+        BYTE* ri = ReadAt<BYTE*>(car, 0x554);   // CarRenderInfo (copdamage kCarRenderInfo)
+        if (!ri || *reinterpret_cast<void**>(ri + 0x33C)) return;
+        const char* donor = !_strnicmp(model, "COPSUV", 6) ? "SUV_SHADOWIG"
+                          : !_strnicmp(model, "COPGTO", 6) || !_strnicmp(model, "COPSPORT", 8) ? "COUPE_SHADOWIG" : "4DR_SEDAN_SHADOWIG";
+        DWORD h = 0xFFFFFFFF;   // bStringHash (0x43DB50)
+        for (const char* p = donor; *p; ++p) h = h * 33 + BYTE(*p);
+        void* tex = reinterpret_cast<void*(__cdecl*)(DWORD, int, int)>(0x4901D0)(h, 0, 0);
+        if (!tex) return;
+        *reinterpret_cast<void**>(ri + 0x33C) = tex;
+        LogCopShadow(model, donor, tex);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 void SampleWorld(float dt) {
     for (int i = 0; i < kMaxCars; ++i) {
         CarInfo& ci = g_cars[i];
@@ -3866,6 +3898,7 @@ void SampleWorld(float dt) {
             const char* n = TypeName(t);
             if (n) strncpy_s(ci.model, n, _TRUNCATE);
             ci.copModel = carpool::IsCopType(t) || (n && !_stricmp(n, g_cfg.copModel));   // any MW cop car type
+            if (ci.copModel && ci.inWorld) CopShadow(car, ci.model);
         }
         bool aiKind = ci.driverType == 2 || ci.driverType == 3 || ci.driverType == 4;
         bool modelOk = !g_cfg.copModelOnly || g_typeOffset < 0 || ci.copModel;
@@ -4912,9 +4945,17 @@ bool SpawnUnit(int roster) {
     }
     if (!PutInPlay(*ci, ride, spot, hx, hy)) return false;
     g_spawnNavs[ci->car] = unitNav;
-    Log("spawn: %s unit (%s) %p at %.0f %.0f %.1f, %.0f m from the camera, %.0f m from the suspect, timer %.1f, allowance %d",
+    // B97 check: the unit's facing against the suspect's travel and against the line to the suspect (deg; 0 = same way)
+    const Vec3 sdir = Len2D(g_vel) >= 1.0f ? Vec3{g_vel.x, g_vel.y, 0} * (1.0f / Len2D(g_vel)) : g_suspectRoadDir;
+    const Vec3 toS{g_playerPos.x - spot.x, g_playerPos.y - spot.y, 0};
+    const float toSl = Len2D(toS);
+    const float aTravel = acosf(std::max(-1.0f, std::min(1.0f, hx * sdir.x + hy * sdir.y))) * 57.29578f;
+    const float aToS = toSl > 1e-3f ? acosf(std::max(-1.0f, std::min(1.0f, (hx * toS.x + hy * toS.y) / toSl))) * 57.29578f : 0.0f;
+    const float ahead = sdir.x * -toS.x + sdir.y * -toS.y;
+    Log("spawn: %s unit (%s) %p at %.0f %.0f %.1f, %.0f m from the camera, %.0f m from the suspect, timer %.1f, allowance %d;"
+        " B97 facing %.0f deg from the suspect's travel, %.0f deg from the line to it, %.0f m ahead along its travel",
         kind.vehicle, how, ci->car, spot.x, spot.y, spot.z, hypotf(spot.x - cam.x, spot.y - cam.y),
-        hypotf(spot.x - g_playerPos.x, spot.y - g_playerPos.y), g_spawnTimer, g_allowanceTotal);
+        hypotf(spot.x - g_playerPos.x, spot.y - g_playerPos.y), g_spawnTimer, g_allowanceTotal, aTravel, aToS, ahead);
     Log("spawn: main branch fails since the last spawn: no target %d, no walk %d, < 150 m %d, > 400 m %d, car near %d"
         " (walk %.0f m); spot dz %.1f m from the suspect", s_mainFail[0], s_mainFail[1], s_mainFail[2], s_mainFail[3],
         s_mainFail[4], s_lastLen, spot.z - g_playerPos.z);
@@ -6896,7 +6937,7 @@ void UpdateHiding(float dt, bool holdTimers) {
     static double hiddenAt = 0;
     if (test && hidden && hiddenAt == 0) hiddenAt = g_now;
     if (test && hiddenAt > 0 && testShots < 3 && g_now - hiddenAt > 1.0 + testShots) {
-        char path[64]; sprintf_s(path, "scripts\shot_hide_%02d.bmp", testShots++);
+        char path[64]; sprintf_s(path, "scripts\\shot_hide_%02d.bmp", testShots++);
         overlay::RequestShot(path);
         Log("DBHIDING shot %s (hidden %d, mode %d)", path, int(hidden), int(g_mode));
     }
@@ -7764,7 +7805,23 @@ void UpdateTrax() {
     }
 }
 
+// MW leaves the pursuit music after an escape (live50, user: "escaping still plays the annoying ending sting after a
+// while"): PFEATrax's update 0x4E7770 in state 1 (interactive) calls 0x4E7570, which keeps the graph only while the mood
+// object's pursuit exists (0x701070: +0x20C vt+0x10 != -1); once it is gone it fades 0.1 s (0x4DF6D0) and posts the
+// free-roam event (vt+0x38 = 0x4DF110, state 2). MW log 2026-11-27: escape code 14 at 10:04:50.4, pursuit gone at 53.6,
+// free-roam event 17 at 58.8 right after the results page, cutting the 10.3 s ending piece (node 1104) 7 s in, so MW's
+// sting never plays. U2 adaptation: U2's free-roam music is EA Trax, so the mod stops the graph (Stop's ~150 ms fade) once
+// the escape's results page has closed, and UpdateTrax resumes the song. Busted is unchanged (the arrest keeps it).
+void CutEscapeMusic() {
+    if (!g_escapeMusicCut) return;
+    if (g_startPending || g_mode != Mode::Idle) { g_escapeMusicCut = false; return; }   // a new pursuit took over
+    if (mwhud::ShowingResults()) return;
+    g_escapeMusicCut = false;
+    if (music::Playing()) music::Stop("MW free-roam switch after the escape (0x4E7570)");
+}
+
 void UpdateMusic() {
+    CutEscapeMusic();
     UpdateTrax();
     HWND hwnd = Read<HWND>(kGameHwnd);
     bool presentationHold = arrest::Active() || (MwHud() && mwhud::ShowingResults());
@@ -9790,7 +9847,19 @@ void UpdateBreakers(float dt) {
     for (const BreakerHitter& h : hitters) propHitters.push_back({h.car, h.pos, h.vel, h.heading, h.mass, h.player});
     rbprops::Update(dt, propHitters, AddCarVelXY);
     std::vector<pieces::Car> cars;
-    for (const BreakerHitter& h : hitters) cars.push_back({h.car, h.pos, h.vel, h.heading, h.mass, false});   // (L32: no moment scene animates the car)
+    for (const BreakerHitter& h : hitters) {
+        pieces::Car c{h.car, h.pos, h.vel, h.heading, h.mass, false};   // (L32: no moment scene animates the car)
+        if (const BYTE* rb = RigidBody(h.car)) {   // B96: the body's rows (forward, side, up), unit length
+            for (int r = 0; r < 3; ++r) {
+                const float* m = reinterpret_cast<const float*>(rb + kRbMatrix + 0x10 * r);
+                const float l = sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+                if (!(l > 0.5f && l < 2.0f)) break;
+                for (int k = 0; k < 3; ++k) c.R[3 * r + k] = m[k] / l;
+                c.haveR = r == 2;
+            }
+        }
+        cars.push_back(c);
+    }
     pieces::Update(dt, cars, AddCarVelXY);
 }
 
@@ -10244,6 +10313,9 @@ void DrawMostWantedHud() {
         st.meter = std::max(MwPursuitMeter(), -0.999f);
     }
     st.backupLeft = g_eng.state == 1 ? g_eng.timer : 0.0f;
+    // MW 0x6F13F0 (0x6F1979-0x6F199F): board vt+0x0C <- IPerpetrator vt+0x34 IsPartiallyHidden (0x408FF0): zone timer
+    // (AIPerpVehicle +0x788, NF13 g_hzTimer) > 0.07 s -> min(timer / latch (+0x78C, g_hzLatch), 1), else 0
+    st.howHidden = g_mode != Mode::Idle && g_hzTimer > 0.07f ? std::min(g_hzTimer / std::max(g_hzLatch, 0.001f), 1.0f) : 0.0f;
     // MW's board middle counter (0x6F13F0 -> board vt+0x28; draw 0x57AEE0): IPursuit vt+0xD0 (0x433CA0) = units
     // still available, max(pool +0x18C - lost +0x194, 1), one less with a helicopter in the pursuit (vt+0x88; the mod
     // has none)
@@ -10574,6 +10646,10 @@ void BlockEntry(const char* kind) {
 }
 }
 unsigned long* ShopEnterOriginal() { return &g_origShopEnter; }
+bool EngageBlocked() {
+    __try { return EntryRestrictionApplies() && (g_mode == Mode::Pursuit || g_startPending); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 unsigned long* RaceEnterOriginal() { return &g_origRaceEnter; }
 
 bool __cdecl ShopEnterHook() {
@@ -10608,6 +10684,24 @@ void __cdecl RaceEnterHook() {
         if (g_pendingShop.active) return;
     } __except (ExceptionFilter(GetExceptionInformation(), "race entry")) { return; }
     reinterpret_cast<void(__cdecl*)()>(g_origRaceEnter)();
+}
+
+// NF12 (live50, user: "pressing enter still opens the Enter store? menu"): the engage key is U2's input 0xBF in
+// 0x602BD0, which asks 0x5278F0 whether an engage trigger is in range (+0x8724 event, +0x871C race, +0x8728 shop; flag
+// +0x7138 clear), then sets +0x7138, saves the triggers (0x500B00) and requests pause state 0x11 (0x5F41E0); that state
+// runs 0x606730 case 0x11 -> 0x498D00, which pushes UI_Engage*Dialog, and the dialog resumes the game when it closes.
+// Skipping only the dialog left the game paused (live53 soft lock), so U2 adaptation: while a chase blocks entry
+// (EngageBlocked, the condition that hides the prompt) 0x5278F0 answers "no trigger in range" and Enter does what it
+// does away from a shop.
+unsigned long g_origEngageAvailable = 0;
+unsigned long* EngageAvailableOriginal() { return &g_origEngageAvailable; }
+unsigned long __fastcall EngageAvailableHook(void* self, void*) {
+    if (EngageBlocked()) {
+        static DWORD loggedAt = 0;
+        if (GetTickCount() - loggedAt > 3000) { loggedAt = GetTickCount(); Log("NF12: engage key ignored during the chase (0x5278F0 -> no trigger)"); }
+        return 0;
+    }
+    return reinterpret_cast<unsigned long(__fastcall*)(void*, void*)>(g_origEngageAvailable)(self, nullptr);
 }
 
 void ServicePendingShopEntry() {

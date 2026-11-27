@@ -970,7 +970,10 @@ void Collect(Obj* o, float px, float py, float pz, const float pc[4], float sx, 
         int v = int(o->d[i]);
         f.c[i] = (v < 0 ? 0 : v > 255 ? 255 : v) / 255.0f * pc[i];
     }
-    if (o->type == 1 || o->type == 12 || o->type == 2) out.push_back(f);
+    // MW FEngine::RenderObject (nfsmw FEngine.cpp:863): an object goes to the sorter only if its pivot + position in its
+    // parent's context, through the view (identity: cFEngGameInterface::GetViewTransformation), has z > 0. NF15: the
+    // ticket's Generic_Alert '!' (Infractions.fng 001716A8, z -2, the only such object in the screens the mod draws).
+    if ((o->type == 1 || o->type == 12 || o->type == 2) && f.z + F(o->d[6]) > 0.0f) out.push_back(f);
     bool group = o->type == 5;
     float km[4] = {pm[0], pm[1], pm[2], pm[3]};
     if (group) {   // a group's rotation turns everything below it

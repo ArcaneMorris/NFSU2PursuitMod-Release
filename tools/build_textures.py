@@ -17,6 +17,12 @@ MW_GLOBAL_TEXTURES = {
     0x721AFF7C: 'CARBONFIBRE',   # copgto*, copsport*, copsuv
     0x0A155545: 'WINDOW_DAMAGE0',   # B28/NF1: MW's cracked glass (VehiclePartDamageBehaviour::ManageGlassDamage)
 }
+# MW textures from other MW GLOBAL bundles (build_cop_textures.py scans each file for its hashes)
+MW_GLOBAL_TEXTURES_OTHER = {
+    # B93 driver (2026-11-25): every MW cop's DRIVER_A solid uses DRIVER_COP (256x256 DXT1: face, hair, uniform, badge),
+    # stored in MW's GLOBAL\InGameA.bun; U2's DRIVER (GLOBALB, 64x64 silhouette) drew MW's driver mesh grey.
+    'InGameA.bun': {0xBF19330C: 'DRIVER_COP'},
+}
 
 
 def main():

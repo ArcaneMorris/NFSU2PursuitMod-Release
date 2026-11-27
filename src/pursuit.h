@@ -11,6 +11,11 @@ void OnFrame();
 void Init();
 // U2 accepted shop/race callbacks: NF12 active-chase restrictions and results-before-entry adaptation.
 bool __cdecl ShopEnterHook();
+// NF12: an active chase (not cooldown) in career free roam, when shop / garage entry is blocked: U2's engage prompt
+// widget is hidden through its HUD mask bit (photomode::HudMaskHook)
+bool EngageBlocked();
+unsigned long __fastcall EngageAvailableHook(void* self, void*);
+unsigned long* EngageAvailableOriginal();
 unsigned long* ShopEnterOriginal();
 void __cdecl RaceEnterHook();
 unsigned long* RaceEnterOriginal();

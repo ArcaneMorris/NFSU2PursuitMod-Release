@@ -96,9 +96,28 @@ bool Repoint(DWORD at, DWORD from, DWORD to, bool dry) {
     return true;
 }
 
+// Missing-data adaptation (release test 2026-11-25): engine 43's sound banks are MW's files, copied into U2's
+// SOUND\ENGINE by CopyAssets (first frame, needs Most Wanted). Without them U2's world load waits for the banks forever
+// (loading screen never ends). U2 opens them relative to its folder (the working directory), so check the same paths;
+// when any is missing the police keep no engine sound (as when the racers use all three engine classes).
+bool AssetsPresent() {
+    static int logged = 0;
+    const char* files[] = {g_ee, g_spu, g_gin, g_dcl, g_swtn};
+    for (const char* f : files) {
+        char p[MAX_PATH];
+        wsprintfA(p, "SOUND\\ENGINE\\%s", f);
+        if (GetFileAttributesA(p) == INVALID_FILE_ATTRIBUTES) {
+            if (!logged++) Log("copengine: SOUND\\ENGINE\\%s missing (Most Wanted not found?): police keep no engine sound", f);
+            return false;
+        }
+    }
+    return true;
+}
+
 // After U2 picked the racers' engines: one engine object per police slot, with MW's cop records.
 BYTE* __fastcall SetupHook(BYTE* mgr) {
     BYTE* r = reinterpret_cast<BYTE*(__fastcall*)(BYTE*)>(g_origSetup)(mgr);
+    if (!AssetsPresent()) return r;
     __try {
         bool used[3] = {};
         for (BYTE* o = *reinterpret_cast<BYTE**>(mgr + 0x10); o; o = *reinterpret_cast<BYTE**>(o + 4)) {
@@ -168,7 +187,7 @@ void __fastcall MessageHook(BYTE* self) {
 
 int __fastcall RemoveHook(void* audio, void* edx, void* car) {
     __try {
-        if (g_ok && car && IsPoliceCar(car)) {
+        if (g_ok && car && IsPoliceCar(car) && AssetsPresent()) {
             void* m = AiEngines(audio);
             if (m) reinterpret_cast<void(__fastcall*)(void*, void*, void*)>((*reinterpret_cast<void***>(m))[0x28 / 4])(m, nullptr, car);
             return 0;
@@ -254,7 +273,7 @@ void CopyAssets(const char* mwDir, const char* u2Dir) {
 }
 
 bool AddCar(void* audio, void* car) {
-    if (!g_ok || !IsPoliceCar(car)) return false;
+    if (!g_ok || !IsPoliceCar(car) || !AssetsPresent()) return false;
     void* m = AiEngines(audio);
     if (m) reinterpret_cast<int(__fastcall*)(void*, void*, void*)>((*reinterpret_cast<void***>(m))[0x10 / 4])(m, nullptr, car);
     return true;

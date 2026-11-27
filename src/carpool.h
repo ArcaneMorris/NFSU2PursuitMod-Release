@@ -11,6 +11,7 @@ namespace carpool {
 
 bool PatchLimits();        // code patches; call once at startup
 int AuditSkinLayers(const char* when, const unsigned char* skip);   // B55: layers with fewer users than loaded models using them
+void LogLoaderRides();   // release soak: CarLoader entries (RideInfo pool use)
 bool PatchNisMemory();     // big NIS scenes (MW arrest scenes) get their own memory, not the track streamer's
 void OnFrame();            // finishes the slot-list move if U2 built its list before the patch
 bool IsPoliceSlotId(int id);

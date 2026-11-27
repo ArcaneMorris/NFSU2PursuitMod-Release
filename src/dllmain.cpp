@@ -1,4 +1,10 @@
 // NFSU2 Pursuit Mod - entry point. Loaded by Ultimate ASI Loader (dinput8.dll) from scripts\.
+#ifndef MOD_VERSION
+#define MOD_VERSION "dev"   // build.bat passes the root VERSION file
+#endif
+#ifndef MOD_COMMIT
+#define MOD_COMMIT "unknown"
+#endif
 #include <windows.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -66,6 +72,11 @@ bool Matches(DWORD addr, const char* hex) {
 // else a "Need For Speed Most Wanted*" folder next to this game's folder.
 bool FindMostWanted(char* out) {
     char base[MAX_PATH] = "";
+    // release test: a player without Most Wanted (this PC's registry always finds it); hidden runs only
+    if (strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-nomwtest")) {
+        Log("music: Most Wanted not found - set MWPath in the ini (-nomwtest)");
+        return false;
+    }
     if (g_cfg.mwPath[0]) strcpy_s(base, g_cfg.mwPath);
     const char* keys[] = {"SOFTWARE\\EA GAMES\\Need for Speed Most Wanted",
                           "SOFTWARE\\EA GAMES\\Need for Speed Most Wanted Black Edition"};
@@ -138,6 +149,7 @@ void FrameStats() {
             }
             Log("pools:%s", n ? line : " none");
             carpool::AuditSkinLayers("periodic", nullptr);
+            carpool::LogLoaderRides();
             // B11: the car texture packs (TexPack slots, 0x61C570: name +8, users +0x50, state +0x52 (2 = no file),
             // +0x53, flags +0x54), every slot of the pool's chunks (+8 next chunk, +0x24 slots, +0x28 slot size)
             __try {
@@ -397,7 +409,7 @@ void Init(HMODULE self) {
     LoadConfig(g_cfg, ini);
     if (bgtest::Init()) g_cfg.autoTest = true;   // launched with -bgtest: unattended self-test, out of sight
     if (g_cfg.debugLog) g_log = _fsopen(logPath, "w", _SH_DENYNO);  // readable while the game runs
-    Log("NFSU2 Pursuit Mod 1.0 loading");
+    Log("NFSU2 Pursuit Mod %s (%s) loading", MOD_VERSION, MOD_COMMIT);   // build.bat: the root VERSION file, git HEAD
 
     bool ok = true;
     for (const auto& sig : game::kSignatures) {
@@ -450,6 +462,11 @@ void Init(HMODULE self) {
         Detour(0x499B10, reinterpret_cast<void*>(&pursuit::RaceEnterHook), 5, pursuit::RaceEnterOriginal()))
         Log("NF12: accepted race entry hooked (active-pursuit restriction)");
     else Log("NF12: race-entry hook unavailable (signature mismatch or detour failed)");
+    // U2's engage-trigger check 0x5278F0: push esi / mov esi,ecx / mov al,[esi+0x7138] (9 bytes, no relative operand).
+    if (Matches(0x5278F0, "568bf18a863871000084c0") &&
+        Detour(0x5278F0, reinterpret_cast<void*>(&pursuit::EngageAvailableHook), 9, pursuit::EngageAvailableOriginal()))
+        Log("NF12: engage-trigger check hooked (engage key ignored during a chase)");
+    else Log("NF12: engage-trigger hook unavailable (signature mismatch or detour failed)");
     // L32: U2's per-frame pose of a scene-bound car (0x439240 -> 0x4309D0), skipped for the player while MW's AI
     // drives it in a breaker moment (arrest.cpp)
     if (Matches(0x4392C5, "e80677ffff") && PatchCall(0x4392C5, reinterpret_cast<void*>(&arrest::SceneCarDriveHook), arrest::SceneCarDriveOriginal()))
@@ -499,6 +516,7 @@ void Init(HMODULE self) {
         Log("navigator -> physics copy hooked (pursuit units drive with MW's AI controls through U2's physics)");
     lightbar::Install(&Detour);
     if (g_cfg.carPool) copdamage::Install(&Detour);   // B28/NF1 MW visible cop damage
+    copdamage::InstallLightMaterials(&Detour);          // B93 cop driver: MW's DRIVER light material
     if (Detour(0x5AA760, reinterpret_cast<void*>(&pursuit::EngineTickHook), 6, pursuit::EngineTickOriginal()) &&
         Detour(0x594300, reinterpret_cast<void*>(&pursuit::EngineTorqueHook), 6, pursuit::EngineTorqueOriginal()))
         Log("NF2: busted-player engine RPM and torque gates installed");

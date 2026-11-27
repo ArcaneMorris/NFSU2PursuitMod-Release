@@ -100,9 +100,51 @@ void __fastcall BuildHook(BYTE* ri) {
     }
 }
 
+// P15 (user report 2026-11-20, MW run 1: MW cop cars flash their headlights alternately in a pursuit): MW
+// CarRenderInfo::RenderFlaresOnCar (nfsmw CarRender.cpp:2520-2670) sets flashHeadlights while LIGHT_COPWHITE is on and
+// scales the LEFT_HEADLIGHT flare (0x9DB90133) by coplightflicker(Ftime, 0) = bCos(Ftime x copm 12) and the
+// RIGHT_HEADLIGHT flare (0xD09091C6) by 1 - that, base headlight intensity 1; Ftime = Sim time + the render info's random
+// time base (here the light bar flares' +0xC offset). U2 draws the car's headlights itself (0x615630, type 0 -> the cop
+// headlight type 18), so while the light bar is on they are taken out of the list for U2's pass and drawn below with
+// MW's intensity; a broken headlight (LIGHT_LHEAD 1 / LIGHT_RHEAD 2, copdamage::BrokenLights) stays dark.
+constexpr unsigned kLeftHeadlight = 0x9DB90133u, kRightHeadlight = 0xD09091C6u;
+float HeadlightIntensity(unsigned hash, float t) {
+    const float flicker = cosf(t * 12.0f);   // coplightflicker(Ftime, 0): copt x 0 offset, copm 12
+    if (hash == kLeftHeadlight) return flicker;
+    if (hash == kRightHeadlight) return 1.0f - flicker;
+    return 1.0f;
+}
+
 void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot, unsigned flags, int pass, float scale) {
+    BYTE* pulled[8];
+    int pulledN = 0;
+    __try {   // P15: the flashing headlights leave U2's pass
+        BYTE* car = g_cfg.enabled && g_cfg.lightBar ? *reinterpret_cast<BYTE**>(ri) : nullptr;
+        if (car && IsCopInfo(ri) && pursuit::HasLightBar(car)) {
+            BYTE* head = ri + 0x3F0;
+            for (BYTE* n = *reinterpret_cast<BYTE**>(head); n && n != head && pulledN < 8;) {
+                BYTE* next = reinterpret_cast<BYTE**>(n)[0];
+                if (n[0x2C] == kCopHeadlightType) {
+                    BYTE* prev = reinterpret_cast<BYTE**>(n)[1];
+                    reinterpret_cast<BYTE**>(prev)[0] = next;
+                    reinterpret_cast<BYTE**>(next)[1] = prev;
+                    pulled[pulledN++] = n;
+                }
+                n = next;
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
     reinterpret_cast<void(__fastcall*)(BYTE*, void*, void*, float*, float*, unsigned, int, float)>(g_origDraw)(
         ri, edx, view, pos, rot, flags, pass, scale);
+    if (pulledN) {
+        static int s_logged = 0;
+        if (s_logged < 2) { ++s_logged; Log("P15: cop headlights flash (MW coplightflicker): %d headlight flares of car render info %p drawn by the mod", pulledN, ri); }
+    }
+    for (int k = pulledN - 1; k >= 0; --k) {   // back in place (each kept its own next / prev)
+        BYTE* n = pulled[k];
+        reinterpret_cast<BYTE**>(reinterpret_cast<BYTE**>(n)[1])[0] = n;
+        reinterpret_cast<BYTE**>(reinterpret_cast<BYTE**>(n)[0])[1] = n;
+    }
     if (!g_cfg.enabled || !g_cfg.lightBar) return;
     __try {
         BYTE* car = *reinterpret_cast<BYTE**>(ri);
@@ -120,7 +162,7 @@ void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot
         BYTE* ride = *reinterpret_cast<BYTE**>(ri + 4);
         BYTE* state = ride ? *reinterpret_cast<BYTE**>(ride + 0x8E4) : nullptr;
         char c = state ? char(state[4]) : 'E';
-        if (c == 0xE || c == 0xF) return;                // as U2 does for the car's brake lights
+        const bool barOff = c == 0xE || c == 0xF;        // as U2 does for the car's brake lights (the bar flares only)
         float now = *reinterpret_cast<int*>(kSimClock) / 4000.0f;
         {   // NF17: the world clock stands still in photo mode; the bars keep flashing on real time (mod feature, not MW)
             static DWORD photoStart = 0;
@@ -131,11 +173,23 @@ void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot
         // 0x2000 / 0x4000; MW types 5 / 6 / 7) draws at intensity 0 (DamageVehicle::IsLightDamaged, via EDamageLights)
         const DWORD broken = copdamage::BrokenLights(car);
         BYTE* head = ri + 0x3F0;
+        float timebase = 0.0f;   // the render info's random time base (the light bar flares carry it at +0xC)
+        for (BYTE* n = *reinterpret_cast<BYTE**>(head); n && n != head; n = *reinterpret_cast<BYTE**>(n))
+            if (n[0x2C] >= kFirstType && n[0x2C] < kFirstType + 3) { timebase = reinterpret_cast<float*>(n)[3]; break; }
         for (BYTE* n = *reinterpret_cast<BYTE**>(head); n && n != head; n = *reinterpret_cast<BYTE**>(n)) {
-            if (n[0x2C] < kFirstType || n[0x2C] >= kFirstType + 3) continue;
-            if (broken & (0x1000u << (n[0x2C] - kFirstType))) continue;
+            const bool headlight = n[0x2C] == kCopHeadlightType;
+            if (headlight) {
+                bool mine = false;
+                for (int k = 0; k < pulledN; ++k) mine |= pulled[k] == n;
+                if (!mine) continue;
+                const unsigned hash = *reinterpret_cast<unsigned*>(n + 8);
+                if ((hash == kLeftHeadlight && (broken & 1)) || (hash == kRightHeadlight && (broken & 2))) continue;
+            } else {
+                if (barOff || n[0x2C] < kFirstType || n[0x2C] >= kFirstType + 3) continue;
+                if (broken & (0x1000u << (n[0x2C] - kFirstType))) continue;
+            }
             const float* v = reinterpret_cast<float*>(n);
-            float i = Intensity(n[0x2E], n[0x2F], now + v[3]);
+            float i = headlight ? HeadlightIntensity(*reinterpret_cast<unsigned*>(n + 8), now + timebase) : Intensity(n[0x2E], n[0x2F], now + v[3]);
             if (i <= 0.0f) continue;
             if (i > 1.0f) i = 1.0f;
             if (scale != 0.0f) i *= scale;

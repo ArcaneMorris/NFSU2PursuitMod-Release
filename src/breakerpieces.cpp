@@ -16,8 +16,9 @@
 // U2 adaptations (MW's collision detection, WCollider and Dynamics/Geometry, isn't ported):
 // - ground contacts: the box corners under the U2 world surface found by a vertical world ray at the body's centre
 //   (a horizontal plane, normal up); each frame the body is lifted out by the deepest corner;
-// - object contacts: the deepest box corner inside another body's box (normal = that box's face), for piece / piece and
-//   piece / car;
+// - object contacts (B96, 2026-11-26): MW's box / box FindIntersection (PC 0x4879B0) ported from speed.exe, per box
+//   pair as OnObjectOverlap; was the deepest box corner inside the other box, which missed boxes crossing edge-on (a
+//   scaffold post through the car's side) and let the car drive through fallen pieces;
 // - a car is a Moment of its CarTypeInfo mass, MW's Inertia::Box of a 4.6 x 1.9 x 1.4 m box, rigidbodyspecs default,
 //   no angular velocity; only its velocity change on the ground plane goes back to U2, and Separate moves only the piece.
 #include <windows.h>
@@ -194,6 +195,8 @@ struct Body {
     const mw::BreakerPiece* p;
     Vec3 x{}, v{}, w{}, F{}, T{};
     float q[4] = {0, 0, 0, 1}, R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    Vec3 px{}; float pR[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};   // B96: the pose at OnBeginFrame (Primitive::Prepare, mPrevPosition)
+    bool prepared = false;
     int state = 0;            // MW Volatile::state: 0 awake, 1 asleep
     int contacts = 0;
     float groundZ = -1e9f; Vec3 groundAt{1e9f, 0, 0};
@@ -213,8 +216,9 @@ struct Body {
 std::vector<Body> g_bodies;
 double g_time = 0;
 
-// world boxes of a body: centre, axes (rows), half sizes
-struct WBox { Vec3 c, ax[3]; float h[3]; };
+// world boxes of a body: centre, axes (rows), half sizes; delta = the centre's move since OnBeginFrame (B96: MW
+// Primitive::SetCollision's dP = position - mPrevPosition, Geometry::mDelta)
+struct WBox { Vec3 c, ax[3]; float h[3]; Vec3 delta{}; };
 void Boxes(const Body& b, std::vector<WBox>& out) {
     out.clear();
     for (int i = 0; i < b.p->boxes; ++i) {
@@ -222,6 +226,7 @@ void Boxes(const Body& b, std::vector<WBox>& out) {
         WBox w;
         w.c = Row(V(f), b.R) + b.x;
         for (int k = 0; k < 3; ++k) { w.h[k] = f[3 + k]; w.ax[k] = Row(V(f + 6 + 3 * k), b.R); }
+        if (b.prepared) w.delta = w.c - (Row(V(f), b.pR) + b.px);
         out.push_back(w);
     }
 }
@@ -293,38 +298,92 @@ void Corners(const WBox& w, Vec3* c) {
     for (int i = 0; i < 8; ++i)
         c[i] = w.c + w.ax[0] * (i & 1 ? w.h[0] : -w.h[0]) + w.ax[1] * (i & 2 ? w.h[1] : -w.h[1]) + w.ax[2] * (i & 4 ? w.h[2] : -w.h[2]);
 }
-// deepest corner of box `in` inside box `of`: depth, outward normal of `of`, the corner
-bool CornerInside(const WBox& in, const WBox& of, float* depth, Vec3* n, Vec3* pt) {
-    Vec3 c[8];
-    Corners(in, c);
-    bool any = false;
-    for (const Vec3& p : c) {
-        const Vec3 d = p - of.c;
-        float best = 1e9f; int bk = -1; float sgn = 1;
-        int k = 0;
-        for (; k < 3; ++k) {
-            const float l = Dot(d, of.ax[k]), pen = of.h[k] - fabsf(l);
-            if (pen <= 0) break;
-            if (pen < best) { best = pen; bk = k; sgn = l < 0 ? -1.0f : 1.0f; }
-        }
-        if (k < 3 || bk < 0) continue;
-        if (best > *depth) { *depth = best; *n = of.ax[bk] * sgn; *pt = p; any = true; }
-    }
-    return any;
+// ---- B96: MW Dynamics::Collision::Geometry::FindIntersection, box vs box (PC 0x4879B0, table 0x895408[1*3+1]) ----
+// Geometry.cpp isn't in the nfsmw decompilation; ported from speed.exe. Geometry fields: mPosition = c, mNormal[k] =
+// ax[k], mExtent[k] = ax[k] x h[k], mDimension = h, mDelta = delta. The result is A (RigidBody::OnObjectOverlap passes
+// FindIntersection(&geomA, &geomB, &geomA)): normal from B to A, point, overlap (mOverlap, negative = penetration),
+// penetrates (mPenetratesOther: the point is A's, A penetrates B).
+struct Hit { Vec3 point, normal; float overlap; bool penetrates; };
+
+// 0x4875B0: the segment from `from` to `to` against the plane through `onPlane` (normal n): t = (onPlane - from).n /
+// (to - from).n, |(to - from).n| > 1e-6 (0x8953F4), 0 <= t <= 1 (0x89096C), the point from + (to - from) x t
+bool SegmentPlane(const Vec3& from, const Vec3& to, const Vec3& onPlane, const Vec3& n, Vec3* out) {
+    const float den = Dot(to - from, n);
+    if (!(fabsf(den) > 1e-6f)) return false;
+    const float t = Dot(onPlane - from, n) / den;
+    if (t < 0 || !(t <= 1.0f)) return false;
+    *out = from + (to - from) * t;
+    return true;
 }
-// a's boxes against b's: normal from b to a
-bool Contact(const std::vector<WBox>& a, const std::vector<WBox>& b, float* depth, Vec3* n, Vec3* pt, bool* aIntoB) {
-    *depth = 0;
-    bool any = false;
-    for (const WBox& x : a)
-        for (const WBox& y : b) {
-            Vec3 nn, pp;
-            float d = *depth;
-            if (CornerInside(x, y, &d, &nn, &pp)) { *depth = d; *n = nn; *pt = pp; *aIntoB = true; any = true; }
-            d = *depth;
-            if (CornerInside(y, x, &d, &nn, &pp)) { *depth = d; *n = Neg(nn); *pt = pp; *aIntoB = false; any = true; }
+
+bool BoxBox(const WBox& A, const WBox& B, Hit* out) {
+    static const int kOrder[3] = {0, 2, 1};                       // the face axes in MW's order ({0, 2, 1} at esp+0x5C)
+    static const int kOthers[3][2] = {{1, 2}, {0, 2}, {0, 1}};    // esp+0xD0
+    Hit h{};
+    float best = -100000.0f;                                       // 0xC7C35000
+    const WBox* P0 = nullptr;
+    int iBest = -1;
+    Vec3 nBest{};
+    // two passes: A's faces against B's vertices, then B's against A's
+    for (int pass = 0; pass < 2; ++pass) {
+        const WBox& P = pass ? B : A;
+        const WBox& Q = pass ? A : B;
+        const Vec3 d = P.c - Q.c, dD = P.delta - Q.delta, e = d - dD;   // e: the separation before this step's moves
+        for (int k = 0; k < 3; ++k) {
+            const int i = kOrder[k];
+            Vec3 n = P.ax[i];
+            if (Dot(e, n) < 0) n = Neg(n);                         // n from Q towards P
+            float s = Dot(d, n) - P.h[i];
+            Vec3 c = Q.c;                                          // Q's vertex deepest towards P
+            for (int m = 0; m < 3; ++m) {
+                const Vec3 ext = Q.ax[m] * Q.h[m];
+                const float t = Dot(n, ext);
+                s -= fabsf(t);
+                if (t < 0) c = c - ext;
+                else if (t > 0) c = c + ext;
+            }
+            if (s > 0) return false;                               // separated on this axis
+            const float v = s - Dot(dD, n);                        // the separation on it before this step
+            if (v > best) {                                        // the axis they were least into before
+                best = v; h.overlap = s; h.point = c; P0 = &P; iBest = i; nBest = n;
+                if (&P == &A) { h.normal = n; h.penetrates = false; }
+                else { h.normal = Neg(n); h.penetrates = true; }
+            }
         }
-    return any;
+    }
+    if (!P0 || iBest < 0) return false;
+    // the vertex inside the face's bounds: that contact; else where one of Q's edges from it crosses P's side face
+    const WBox& P = *P0;
+    const WBox& Q = P0 == &A ? B : A;
+    const Vec3 dD = P.delta - Q.delta, cP = h.point - P.c, cQ = h.point - Q.c;
+    int inside = 0;
+    for (int j = 0; j < 2; ++j) {
+        const int m = kOthers[iBest][j];
+        Vec3 u = P.ax[m];
+        if (Dot(u, cP + dD) < 0) u = Neg(u);
+        if (!(Dot(u, cP) > P.h[m])) { ++inside; continue; }
+        const Vec3 onPlane = P.c + u * P.h[m];
+        for (int k = 0; k < 3; ++k) {
+            const Vec3 other = h.point - Q.ax[k] * (2.0f * Dot(cQ, Q.ax[k]));   // the edge's other vertex
+            Vec3 X;
+            if (!SegmentPlane(other, h.point, onPlane, u, &X)) continue;
+            const Vec3 xP = X - P.c, xPd = xP + dD;
+            const float dist = -Dot(nBest, xP), g = dist - P.h[iBest];
+            if (!(g < 0)) continue;
+            int r = 0;
+            for (; r < 2; ++r) {
+                const int ax = kOthers[m][r];
+                float sv;
+                if (ax == iBest) sv = dist;
+                else { sv = Dot(xP, P.ax[ax]); if (Dot(xPd, P.ax[ax]) < 0) sv = -sv; }
+                if (sv > P.h[ax]) break;
+            }
+            if (r == 2) { h.overlap = g; h.point = X; *out = h; return true; }
+        }
+    }
+    if (inside != 2) return false;
+    *out = h;
+    return true;
 }
 
 // RigidBody::DoIntegration
@@ -433,6 +492,14 @@ void Walls(Body& b, std::vector<WBox>& boxes) {
     }
     if (deepest <= 0) return;
     b.x = b.x + hitN * deepest;
+    if (Len(b.v) > 30.0f) {   // B96 check: a runaway piece at a wall
+        static double lastW = -10;
+        if (g_time - lastW > 0.5) {
+            lastW = g_time;
+            Log("B96 fast piece at a wall: %s v %.1f, wall normal %.2f %.2f %.2f, pushed out %.2f m", b.p->solid, Len(b.v), hitN.x, hitN.y,
+                hitN.z, deepest);
+        }
+    }
     Moment m = b.MakeMoment();
     Plane pl{hitP, hitN, std::min(b.p->wallFriction[1], b.p->wallFriction[0]), b.p->wallFriction[0]};
     m.elasticity = Len(Mul(RowT(pl.normal, b.R), V(b.p->wallElasticity)));
@@ -465,11 +532,17 @@ namespace {
 
 Moment CarMoment(const Car& c, float* R) {
     Moment m;
-    Vec3 f{c.heading.x, c.heading.y, 0};
-    const float fl = Len2D(f);
-    f = fl > 1e-3f ? f * (1.0f / fl) : Vec3{1, 0, 0};
-    const float rows[9] = {f.x, f.y, 0, -f.y, f.x, 0, 0, 0, 1};
-    memcpy(R, rows, sizeof rows); memcpy(m.R, rows, sizeof rows);
+    if (c.haveR) {   // B96: the car's own orientation, as MW's car primitive (a flat box lines its up axis up exactly with
+                     // upright pieces, where FindIntersection's deepest point stays mid-face and misses the contact)
+        memcpy(R, c.R, sizeof c.R);
+    } else {
+        Vec3 f{c.heading.x, c.heading.y, 0};
+        const float fl = Len2D(f);
+        f = fl > 1e-3f ? f * (1.0f / fl) : Vec3{1, 0, 0};
+        const float rows[9] = {f.x, f.y, 0, -f.y, f.x, 0, 0, 0, 1};
+        memcpy(R, rows, sizeof rows);
+    }
+    memcpy(m.R, R, 9 * sizeof(float));
     const float L = 4.6f, W = 1.9f, H = 1.4f;   // Inertia::Box(mass, ...) on the car's axes
     m.inertia = Vec3{(W * W + H * H) / 12.0f, (L * L + H * H) / 12.0f, (L * L + W * W) / 12.0f} * c.mass;
     m.cg = {0, 0, 0}; m.v = c.vel; m.w = {0, 0, 0}; m.pos = c.pos;
@@ -477,12 +550,14 @@ Moment CarMoment(const Car& c, float* R) {
     return m;
 }
 constexpr float kCarObjFriction[2] = {0.35f, 0.23f};   // rigidbodyspecs default OBJ_FRICTION
+int g_carReacts = 0;   // B96: car contacts that reacted this second (1 s log)
 
-// RigidBody::ResolveObjectCollision for piece a against piece b (car: b == nullptr, c = the car)
-void Objects(Body& a, Body* b, const Car* c, std::vector<WBox>& ba, std::vector<WBox>& bb,
+// RigidBody::ResolveObjectCollision for piece a against piece b (car: b == nullptr, c = the car), from
+// FindIntersection's result: normal n from b to a, point pt, depth = -mOverlap, aIntoB = PenetratesOther
+void Resolve(Body& a, Body* b, const Car* c, const Vec3& n, const Vec3& pt0, float depth, bool aIntoB,
              void (*addCarVel)(void*, const Vec3&)) {
-    float depth; Vec3 n, pt; bool aIntoB;
-    if (!Contact(ba, bb, &depth, &n, &pt, &aIntoB) || depth <= 1e-6f) return;
+    if (depth <= 1e-6f) return;   // Separate: overlap <= Epsilon
+    Vec3 pt = pt0;
     Moment ma = a.MakeMoment(), mb;
     float carR[9];
     if (b) mb = b->MakeMoment(); else mb = CarMoment(*c, carR);
@@ -502,10 +577,13 @@ void Objects(Body& a, Body* b, const Car* c, std::vector<WBox>& ba, std::vector<
     if (!aImm && bImm) mb.immobile = true;
     ma.scale = V(a.p->objMomentScale);
     if (b) mb.scale = V(b->p->objMomentScale);
-    // Separate (MW: by closing speeds for two smackables, else by mass; U2: a car isn't moved)
-    if (ma.immobile && (b ? mb.immobile : true)) return;
+    // Separate (MW: by closing speeds for two smackables, else by mass; U2: a car isn't moved). B96: MW returns only when
+    // both are immobile; an IMMOBILE_OBJECT_COLLISIONS piece against a mobile car (RBVehicle::ModifyCollision leaves the
+    // car mobile: NO_CAR_EFFECT counts only for a mobile smackable) reacts on the car, which MW would also move out.
+    if (ma.immobile && mb.immobile) return;
     Vec3 dA{}, dB{};
-    if (!b || mb.immobile) dA = n * depth;
+    if (!b) { if (!ma.immobile) dA = n * depth; }
+    else if (mb.immobile) dA = n * depth;
     else if (ma.immobile) dB = n * -depth;
     else {
         const float sa = -Dot(a.v, n), sb = Dot(b->v, n), closing = sa + sb;
@@ -521,6 +599,16 @@ void Objects(Body& a, Body* b, const Car* c, std::vector<WBox>& ba, std::vector<
     if (b) { b->x = b->x + dB; mb.pos = b->x; }
     pl.point = pl.point + (aIntoB ? dA : dB);
     if (!React(ma, mb, pl, 32)) return;
+    if (!b) {   // B96 check: the car's contacts (NO_CAR_EFFECT ones included, which the car-hits line below skips)
+        ++g_carReacts;
+        static DWORD lastC = 0;
+        if (GetTickCount() - lastC > 500) {
+            lastC = GetTickCount();
+            Log("B96 car contact: %s (%s %.0f kg%s%s), depth %.2f m, normal %.2f %.2f %.2f, piece %.1f -> %.1f m/s, car %.1f m/s",
+                a.p->solid, a.p->smackable, a.p->mass, ma.immobile ? ", immobile" : "", carImmobile ? ", NO_CAR_EFFECT" : "", depth,
+                n.x, n.y, n.z, Len(a.v), Len(ma.v), Len(c->vel));
+        }
+    }
     {   // ResolveObjectCollision's COLLISION_INFO (type 1): impulseA / impulseB -> each smackable's Effects (NF16)
         const float force = Len(ma.force);
         const bool primary = !b && c->car == game::PlayerCar();
@@ -538,8 +626,31 @@ void Objects(Body& a, Body* b, const Car* c, std::vector<WBox>& ba, std::vector<
         static DWORD last = 0;
         if (GetTickCount() - last > 1000) {
             last = GetTickCount();
-            Log("NF11 pieces: car hits %s (%s %.0f kg): car %.1f -> %.1f m/s, piece %.1f m/s, depth %.2f m", a.p->solid, a.p->smackable,
-                a.p->mass, Len(c->vel), Len(mb.v), Len(a.v), depth);
+            Log("NF11 pieces: car hits %s (%s %.0f kg%s): car %.1f -> %.1f m/s, piece %.1f m/s, depth %.2f m", a.p->solid, a.p->smackable,
+                a.p->mass, ma.immobile ? ", immobile" : "", Len(c->vel), Len(mb.v), Len(a.v), depth);
+        }
+    }
+}
+
+int g_pairHits = 0, g_carPairs = 0, g_carHits = 0;   // B96: this second's box hits; car box pairs tested / hit (1 s log)
+
+// RigidBody::OnObjectOverlap: each of a's boxes (set from its pose now: SetCollision) against each of b's (or the car's
+// box), FindIntersection(&geomA, &geomB, &geomA) and ResolveObjectCollision per intersecting pair
+void Objects(Body& a, Body* b, const Car* c, const WBox* carBox, std::vector<WBox>& ba, std::vector<WBox>& bb,
+             void (*addCarVel)(void*, const Vec3&)) {
+    const int na = a.p->boxes, nb = b ? b->p->boxes : 1;
+    for (int i = 0; i < na; ++i) {
+        Boxes(a, ba);
+        const WBox geomA = ba[i];
+        for (int j = 0; j < nb; ++j) {
+            WBox geomB;
+            if (b) { Boxes(*b, bb); geomB = bb[j]; } else geomB = *carBox;
+            Hit hit;
+            if (!b) ++g_carPairs;
+            if (!BoxBox(geomA, geomB, &hit)) continue;
+            ++g_pairHits;
+            if (!b) ++g_carHits;
+            Resolve(a, b, c, hit.normal, hit.point, -hit.overlap, hit.penetrates, addCarVel);
         }
     }
 }
@@ -806,6 +917,7 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
         g_time += h;
         // OnBeginFrame
         for (Body& b : g_bodies) {
+            b.px = b.x; memcpy(b.pR, b.R, sizeof b.pR); b.prepared = true;   // Primitive::Prepare (mPrevPosition)
             Integrate(b, h);
             b.F = {0, 0, 0}; b.T = {0, 0, 0};
             if (b.state == 0) b.F.z += b.p->gravity * b.p->mass;
@@ -820,9 +932,7 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
                 Body& b = g_bodies[j];
                 if (a.state && b.state) continue;
                 if (Len(b.CgWorld() - ca) > a.p->radius + b.p->radius + 1.0f) continue;
-                Boxes(b, bb);
-                Objects(a, &b, nullptr, ba, bb, addCarVel);
-                Boxes(a, ba);
+                Objects(a, &b, nullptr, nullptr, ba, bb, addCarVel);
             }
             for (const Car& c : cars) {
                 if (c.car == a.ignoreCar) continue;
@@ -832,9 +942,10 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
                 WBox cb;
                 cb.c = c.pos; cb.h[0] = 2.3f; cb.h[1] = 0.95f; cb.h[2] = 0.7f;
                 cb.ax[0] = V(R); cb.ax[1] = V(R + 3); cb.ax[2] = V(R + 6);
-                bb.assign(1, cb);
-                Objects(a, nullptr, &c, ba, bb, addCarVel);
-                Boxes(a, ba);
+                // mDelta: U2 moves the car once a frame, so its move since the last step is the frame's (vel x dt) in the
+                // first step and none in the others (U2 adaptation: the car's per-frame position, not MW's per-step)
+                cb.delta = s == 0 ? c.vel * dt : Vec3{};
+                Objects(a, nullptr, &c, &cb, ba, bb, addCarVel);
             }
         }
         // OnEndFrame
@@ -844,6 +955,14 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
             Ground(b, ba);
             Drag(b);
             if (Len(b.v) + Len(b.w) * b.p->radius < b.p->sleepVelocity && b.contacts > 2) b.state = 1;   // ShouldSleep
+            static double lastFast = -10;   // B96 check: a runaway piece (energy gain)
+            if (Len(b.v) > 30.0f && g_time - lastFast > 0.5) {
+                lastFast = g_time;
+                const Vec3 cw = b.CgWorld();
+                Log("B96 fast piece: %s (%s %.0f kg) v %.1f %.1f %.1f w %.1f, centre %.1f m above ground, ground contacts %d, at %.1f %.1f %.1f",
+                    b.p->solid, b.p->smackable, b.p->mass, b.v.x, b.v.y, b.v.z, Len(b.w), b.groundZ > -1e8f ? cw.z - b.groundZ : -1.0f,
+                    b.contacts, cw.x, cw.y, cw.z);
+            }
         }
         if (!g_joints.empty()) SolveJoints();   // 0x48C910: last in the physics step (0x6B93C0)
     }
@@ -856,9 +975,10 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
             vmax = std::max(vmax, Len(b.v));
             if (b.groundZ > -1e8f) hmax = std::max(hmax, b.CgWorld().z - b.groundZ);
         }
-        Log("NF11 pieces: %d bodies, %d awake, fastest %.1f m/s, highest centre %.1f m above ground, wall contacts %d", int(g_bodies.size()),
-            awake, vmax, hmax, g_wallHits);
-        g_wallHits = 0;
+        Log("NF11 pieces: %d bodies, %d awake, fastest %.1f m/s, highest centre %.1f m above ground, wall contacts %d, box hits %d"
+            " (car: %d pairs, %d hits, %d reacted)", int(g_bodies.size()), awake, vmax, hmax, g_wallHits, g_pairHits, g_carPairs,
+            g_carHits, g_carReacts);
+        g_wallHits = g_pairHits = g_carPairs = g_carHits = g_carReacts = 0;
     }
 }
 

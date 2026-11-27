@@ -30,7 +30,13 @@ U2_LIGHTMATS = {  # light materials every U2 traffic car uses (present in U2's m
     'DULLPLASTIC': 0x0FEDEE40,   # B50: U2's dull plastic light material (GLOBALB library), for MW's *_DULL_PLASTIC
     'INTERIOR': 0x2787EDAB,      # B93: U2's interior light material (GLOBALB library chunk 0x135200), for MW's INTERIOR
     'DRIVER': 0x5799E60B,        # B93: U2's driver light material (same library), for MW's DRIVER_COP
+    # B93 glass: MW's own window light materials, all three present under the same names in U2's GLOBALB library
+    # (U2's racers use WINDSHIELD / CLEARPLASTIC on their glass)
+    'WINDSHIELD': 0x471A1DCA, 'WINDOWMASK': 0x3ED70C43, 'CLEARPLASTIC': 0x33A26CB6,
 }
+assert all(U2_LIGHTMATS[n] == bhash(n) for n in ('WINDSHIELD', 'WINDOWMASK', 'CLEARPLASTIC'))
+MW_GLASS = {bhash(n): n for n in ('WINDSHIELD', 'WINDOWMASK', 'CLEARPLASTIC')}
+TRAFFIC_GLASS = False   # --trafficglass: every window on U2's TRAFFICWINDOWS (the build before 2026-11-25)
 # MW texture hash -> U2 texture hash (U2 has no copy of these MW-global textures)
 TEXTURE_REMAP = {
     # U2 resolves traffic skins through the slot's own <SLOT>_SKIN1..8 names (build_cop_textures.py
@@ -38,7 +44,8 @@ TEXTURE_REMAP = {
     bhash('COPMIDSIZE_SKIN1'): None,
     # MW names its plate and driver textures differently; U2 ships its own equivalents.
     0x4C95C6F8: bhash('LICENSE_PLATE'),
-    0xBF19330C: bhash('DRIVER'),           # DRIVER_COP
+    # DRIVER_COP (0xBF19330C) stays MW's: build_cop_textures.py adds MW's texture to CARS\TEXTURES.BIN (B93 driver,
+    # 2026-11-25; mapping it to U2's DRIVER silhouette drew the driver grey). --u2driver = the old mapping.
     # MW renders lamp lenses with dynamic textures that don't exist on disk: use MW's glass.
     bhash('HEADLIGHT_LEFT'): bhash('WINDOW_FRONT'),
     bhash('HEADLIGHT_RIGHT'): bhash('WINDOW_FRONT'),
@@ -59,8 +66,14 @@ LENS_NAMES = ('HEADLIGHT_LEFT', 'HEADLIGHT_RIGHT', 'BRAKELIGHT_LEFT', 'BRAKELIGH
 LENS_ALIAS = {}
 
 
-def classify(matname):
+def classify(matname, mw_lightmat=0):
     n = matname.upper()
+    # B93 glass (2026-11-25): MW gives every cop window mesh WINDSHIELD (WINDOW_FRONT / _REAR / _REAR_DEFROST),
+    # WINDOWMASK (WINDOW_*_MASK, the black border) or CLEARPLASTIC (door glass WINDOW_TOP), group flags 0x4180.
+    # TRAFFICWINDOWS (U2's traffic glass, which has no cabin behind it) drew the panes dark, hiding the B93 cabin
+    # and driver. Keep MW's light material and flags.
+    if 'WINDOW' in n and mw_lightmat in MW_GLASS and not TRAFFIC_GLASS:
+        return MW_GLASS[mw_lightmat], 0x4180
     # MW's painted body panels: BODY, and BODY_TOP/REAR/LEFT/RIGHT on copgto*/copsport* (B1: those fell through to
     # PLAINNOTHING and drew black without the livery)
     if n in ('BODY', 'BODY_TOP', 'BODY_REAR', 'BODY_LEFT', 'BODY_RIGHT', 'BODY_FRONT'):
@@ -146,7 +159,7 @@ class Merged:
             self.indices += [base + i for i in part]
             tex = solid.textures[mm.diffuse]
             tex = LENS_ALIAS.get(tex) or TEXTURE_REMAP.get(tex, tex)
-            lmname, flags = classify(getattr(mm, 'name', ''))
+            lmname, flags = classify(getattr(mm, 'name', ''), solid.lightmats[mm.lightmat])
             self.groups.append((mm.bmin, mm.bmax, self._index(self.textures, tex),
                                 self._index(self.lightmats, U2_LIGHTMATS[lmname]), start, n, flags))
 
@@ -385,7 +398,11 @@ def main():
     damage_parts = '--merged' not in sys.argv
     if damage_parts:
         LENS_ALIAS.update({bhash(n): bhash('WINDOW_REAR') for n in LENS_NAMES})
-    sys.argv = [x for x in sys.argv if x not in ('--mw-tires', '--u2-tires', '--merged')]
+    global TRAFFIC_GLASS
+    TRAFFIC_GLASS = '--trafficglass' in sys.argv
+    if '--u2driver' in sys.argv:
+        TEXTURE_REMAP[0xBF19330C] = bhash('DRIVER')
+    sys.argv = [x for x in sys.argv if x not in ('--mw-tires', '--u2-tires', '--merged', '--trafficglass', '--u2driver')]
     mw_dir, mw_name, u2_dir, out_dir = sys.argv[1:5]
     # The car is named after the output folder; the U2 template car keeps its own names (e.g. a COPMIDSIZE car
     # type built on 4DR_SEDAN02's layout, loaded next to the real 4DR_SEDAN02).

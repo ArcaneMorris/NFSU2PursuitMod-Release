@@ -461,5 +461,6 @@ void HoldHudHidden(bool on, int holder) {
     }
 }
 bool HudHeld() { return g_holders != 0; }
+bool HudHeldBy(int holder) { return (g_holders & holder) != 0; }
 
 }  // namespace pursuitcam

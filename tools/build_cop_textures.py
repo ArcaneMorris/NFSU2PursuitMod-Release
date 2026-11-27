@@ -18,7 +18,7 @@ import sys
 import cop_skin
 from dxt import encode_dxt1, resize
 import jdlz
-from build_textures import MW_GLOBAL_TEXTURES
+from build_textures import MW_GLOBAL_TEXTURES, MW_GLOBAL_TEXTURES_OTHER
 from nfsgeom import bhash
 from tpk import Texture, find_tpks, merge_preserving, patch_memory_file, read_tpk
 
@@ -142,6 +142,15 @@ def main():
             if t.hash in MW_GLOBAL_TEXTURES and t.hash not in added and t.ulen > 0x9C:
                 extra.append(t)
                 added.add(t.hash)
+    for bundle, wanted in MW_GLOBAL_TEXTURES_OTHER.items():
+        g = open(os.path.join(mw, 'GLOBAL', bundle), 'rb').read()
+        for st, sz in find_tpks(g):
+            for t in read_tpk(g, st, sz)[1]:
+                if t.hash in wanted and t.hash not in added and t.ulen > 0x9C:
+                    extra.append(t)
+                    added.add(t.hash)
+        missing = [n for h, n in wanted.items() if h not in added]
+        assert not missing, (bundle, missing)
     extra = place_after(extra + replace, u2tex)
     replace = extra[len(extra) - len(replace):]
     extra = extra[:len(extra) - len(replace)]

@@ -254,13 +254,14 @@ void __cdecl CopTextureUsage(DWORD* usage, int* ride, void* frontend, int flags)
     int count = int(usage[0x8A]);
     if (count < 0 || count > 0x45) return;
     const int before = count;
-    for (DWORD hash : {0x03C906EFu, 0xE38806E3u, 0x0A155545u}) {
+    // + MW's DRIVER_COP (B93 driver, 2026-11-25): the DRIVER_A solid keeps MW's texture, added to CARS\TEXTURES.BIN
+    for (DWORD hash : {0x03C906EFu, 0xE38806E3u, 0x0A155545u, 0xBF19330Cu}) {
         if (count == 0x45) { Log("B43 requests: %s texture list full", name); break; }
         count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, hash);
     }
     usage[0x8A] = DWORD(count);
     if (strstr(GetCommandLineA(), "-wheelaudit"))
-        Log("B43 requests: %s %d -> %d (MW TREAD/TIRE_BACK, B28 WINDOW_DAMAGE0)", name, before, count);
+        Log("B43 requests: %s %d -> %d (MW TREAD/TIRE_BACK, B28 WINDOW_DAMAGE0, B93 DRIVER_COP)", name, before, count);
 }
 
 // B55 diagnostic (playtest 12: SkinLayer 221 -> 102 when COPGTO unloaded, no purge release in that window): every
@@ -838,9 +839,17 @@ void AddCopType() {
         for (DWORD at : kTypeBytesLimits) ok &= PatchDword(at, kTypes * kTypeStride, (kTypes + n) * kTypeStride);
         for (DWORD at : kTypeCountLimits) ok &= PatchByte(at, kTypes, BYTE(kTypes + n));
         if (pass == 0 && ok) {
-            g_types = static_cast<BYTE*>(VirtualAlloc(nullptr, kMaxTypes * kTypeStride, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-            ok = g_types != nullptr;
+            // B99 (live51 / live54 crash in the crib's Car List): U2's Car List builder 0x4E0160 sets an item's +0x918 to
+            // [0x8A1CCC] + type x 0x890 and its scroll handler 0x4B04C0 reads +0x844 of it (0x4B0601); one item had type -1,
+            // i.e. the entry before the table (both crash pointers = base - 0x890). In GlobalB that reads the bytes before
+            // U2's table; before a fresh VirtualAlloc it is an unmapped page. So the table keeps one leading entry holding
+            // the same 0x890 bytes that precede U2's table, and index -1 reads what it reads in the unmodded game.
+            BYTE* block = static_cast<BYTE*>(VirtualAlloc(nullptr, (kMaxTypes + 1) * kTypeStride, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+            ok = block != nullptr;
             if (!ok) break;
+            g_types = block + kTypeStride;
+            __try { memcpy(block, old - kTypeStride, kTypeStride); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { Log("cartypes: bytes before U2's table unreadable; leading entry left zero"); }
             memcpy(g_types, old, kTypes * kTypeStride);
             for (int k = 0; k < n; ++k)
                 FillCopType(g_types + (kTypes + k) * kTypeStride, names[k], kTypes + k, old + from * kTypeStride, old);
@@ -1144,6 +1153,38 @@ bool PatchNisMemory() {
     g_dryRun = false;
     if (!ok) Log("nis: scene loader code differs from U2 v1.2; big scenes use the track streamer's memory");
     return ok;
+}
+
+// Release soak 2026-11-25 (RideInfo pool 12 -> 32 in 60 min, never down): U2's CarLoader (0x8A3288) keeps one entry per
+// loaded ride in its +0x58 list (entry = a CarLoadedRideInfoSlotPool slot): +8 load handles (0x63BC70 +1, 0x63AE00 -1),
+// +0xC a second count, +0x910 car type record (name first), +0x123C handle. 0x63AE00 frees an entry (0x63A000) only when both
+// counts are 0; a full pool makes the next load purge (0x63A1B0) in a loop. Logged with the pools: handle, the two
+// counts, type, and whether a traffic-manager record still points at it (rec) or not (orphan).
+void LogLoaderRides() {
+    char line[1400];
+    int n = 0, count = 0, orphans = 0;
+    __try {
+        BYTE* head = reinterpret_cast<BYTE*>(kCarLoader) + 0x58;
+        int guard = 0;
+        for (BYTE* e = *reinterpret_cast<BYTE**>(head); e && e != head && guard < 128; e = *reinterpret_cast<BYTE**>(e), ++guard) {
+            ++count;
+            const DWORD handle = *reinterpret_cast<DWORD*>(e + 0x123C);
+            const char* type = *reinterpret_cast<const char* const*>(e + 0x910);   // car type record (name first), 0x637840
+            bool rec = false;
+            if (g_manager) {
+                BYTE* rh = g_manager + 0x900;
+                int g2 = 0;
+                for (BYTE* r = *reinterpret_cast<BYTE**>(rh); r && r != rh && g2 < 64; r = *reinterpret_cast<BYTE**>(r), ++g2)
+                    if (*reinterpret_cast<DWORD*>(r + 0x8F8) == handle) rec = true;
+            }
+            if (!rec) ++orphans;
+            if (n < 1300)
+                n += wsprintfA(line + n, " %.15s:%d/%d%s", type ? type : "?",
+                               *reinterpret_cast<int*>(e + 8), *reinterpret_cast<int*>(e + 0xC), rec ? "" : "*");
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { Log("loader rides: unreadable"); return; }
+    line[n] = 0;
+    Log("loader rides: %d (%d orphan*, loads/second count):%s", count, orphans, line);
 }
 
 }  // namespace carpool

@@ -652,7 +652,7 @@ void Tick() {
             if (now - lastLog > 2000) { lastLog = now; pursuit::LogStatus(); }
             if (bgtest::On()) KeepDriving(now);
             static DWORD idleSince = 0;   // background runs: a lost pursuit starts again after 5 s, for more test time
-            if (bgtest::On() && !pursuit::TestPursuitActive()) {
+            if (bgtest::On() && !pursuit::TestPursuitActive() && !strstr(GetCommandLineA(), "-norestart")) {   // -norestart: one pursuit only
                 if (!idleSince || arrest::Active()) idleSince = now;   // (not during a bust's arrest scene)
                 else if (now - idleSince > 5000) { Log("autotest: pursuit over, forcing a new one"); pursuit::ForceStart(); pursuit::SetHeat(TestHeat()); idleSince = 0; }
             } else idleSince = 0;

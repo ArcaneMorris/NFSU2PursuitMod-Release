@@ -13,6 +13,7 @@ struct State {
     float meter;            // MW pursuit meter: >0 busted progress, <0 evade progress, -1 cooldown
     float cooldownElapsed, cooldownTotal;
     float backupLeft;       // seconds until backup arrives, 0 = none called
+    float howHidden = 0.0f; // MW board vt+0x0C (+0x3C): IPerpetrator::IsPartiallyHidden amount 0..1, > 0 shows HIDING
     int copsEngaged, copsDamaged, copsDestroyed;
     int bounty;
     float pursuitTime;      // seconds

@@ -4,6 +4,7 @@
 #include "game.h"
 #include "overlay.h"
 #include "pursuitcam.h"
+#include "pursuit.h"
 #include "arrest.h"
 #include "bgtest.h"
 #include <windows.h>
@@ -181,7 +182,8 @@ void Enter() {
         g_lastUpdate = 0;
         g_anchor = game::CarPos(game::PlayerCar());
         if (!Read<int>(game::kGamePaused)) { *reinterpret_cast<int*>(game::kGamePaused) = 1; g_froze = true; }
-        if (!g_maskHooked) pursuitcam::HoldHudHidden(true, pursuitcam::HUD_HOLD_PHOTO);   // fallback: FEng visibility bits
+        // FEng visibility bits as well as U2's mask: the top-left D-pad / mode icon stays under mask 0 (live53 photos)
+        pursuitcam::HoldHudHidden(true, pursuitcam::HUD_HOLD_PHOTO);
         g_maskCallsSeen = g_maskCalls;
         g_beganAt = GetTickCount();
         g_help = true;
@@ -448,9 +450,33 @@ void InstallKeyFilter() {
 }
 
 unsigned __int64 __fastcall HudMaskHook(void* player) {
-    const unsigned __int64 m = reinterpret_cast<unsigned __int64(__fastcall*)(void*)>(g_origMask)(player);
+    unsigned __int64 m = reinterpret_cast<unsigned __int64(__fastcall*)(void*)>(g_origMask)(player);
     g_realMask = m;
     ++g_maskCalls;
+    // NF15: also 0 under MW's post-pursuit screens. The mod's results pause stops physics only: the player update
+    // (0x6005F0 -> 0x600590 -> HUD update 0x4EC5A0) keeps running, and U2's cash widget (HUD +0x80, update 0x4A9EF0,
+    // mask high bit 0x80000 in career free roam) shows Cash_Bank / Cash_data / Cash_header with 0x50CA50 every frame,
+    // over the FEng-bit hide (live49: "escaped: still shows Bank"). With mask 0 U2 hides it itself (0x50CA00).
+    static bool resultsHeld = false;
+    const bool held = pursuitcam::HudHeldBy(pursuitcam::HUD_HOLD_RESULTS);
+    if (held != resultsHeld) {
+        resultsHeld = held;
+        Log("NF15: U2 HUD mask %s under MW's post-pursuit screens (U2's mask %08X%08X, cash widget bit %d)", held ? "0" : "back",
+            unsigned(m >> 32), unsigned(m), int((m >> 32) & 0x80000 ? 1 : 0));
+    }
+    if (held) return 0;
+    // NF12 (user: hide the "Enter Store/Garage?" prompt and the top-left icon during a chase): U2's engage widget
+    // (ctor 0x4F83D0, built at 0x4F9005: Engage_Backing / DPAD backing and highlight / Mode_Icon, the event or shop
+    // prompt at the top left) shows while the mask's high dword has its bit 0x2 (widget +0x14 = 2; the widget test
+    // is mask & bits, as the cash widget 0x4A9EF0). Cleared while entry is blocked (active chase, not cooldown, where
+    // entering a shop stays the escape); U2 shows it again by the real mask after.
+    static bool engageHidden = false;
+    const bool hideEngage = pursuit::EngageBlocked();
+    if (hideEngage != engageHidden) {
+        engageHidden = hideEngage;
+        Log("NF12: U2 engage prompt %s (mask high bit 0x2 was %d)", hideEngage ? "hidden for the chase" : "back", int((m >> 32) & 2 ? 1 : 0));
+    }
+    if (hideEngage) m &= ~(static_cast<unsigned __int64>(2) << 32);
     return g_mover ? 0 : m;
 }
 DWORD* HudMaskOriginal() { return &g_origMask; }
@@ -469,7 +495,7 @@ void Cancel() {
     *reinterpret_cast<int*>(kSlow) = 0;
     if (g_froze) { *reinterpret_cast<int*>(game::kGamePaused) = 0; g_froze = false; }
     if (g_beganAt) {
-        if (!g_maskHooked) pursuitcam::HoldHudHidden(false, pursuitcam::HUD_HOLD_PHOTO);
+        pursuitcam::HoldHudHidden(false, pursuitcam::HUD_HOLD_PHOTO);
         Log("photo mode: off after %.1f s, sim %d, U2 state %d, pause %d", (GetTickCount() - g_beganAt) * 0.001f,
             Read<int>(game::kSimTicks), U2State(), Read<int>(game::kGamePaused));
         g_beganAt = 0;
@@ -503,7 +529,7 @@ void Tick() {
                 Cancel();
                 return;
             }
-            if (!g_maskHooked) pursuitcam::HoldHudHidden(true, pursuitcam::HUD_HOLD_PHOTO);
+            pursuitcam::HoldHudHidden(true, pursuitcam::HUD_HOLD_PHOTO);
             if (g_savedName[0] && g_shotAt && !g_savedAt && GetTickCount() - g_shotAt > 400) g_savedAt = GetTickCount();
             if (g_scripted) return;
             if (g_cfg.keyPhotoMode && KeyPressed(g_cfg.keyPhotoMode)) { Cancel(); return; }

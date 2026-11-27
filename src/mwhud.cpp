@@ -242,7 +242,9 @@ void UpdateBoard(const State& s) {
         return;
     }
     Ensure(bTop, APPEAR);
-    Ensure(bCounts, APPEAR);
+    // The counts group (board +0x78, 0xE0B1430B: engaged / damaged / destroyed icons) is never made to appear by MW's
+    // board (0x57AEE0 only plays LEAVE on it outside a pursuit; 0x57B780 / 0x57BAF0 / 0x5A0100.. don't touch it), so
+    // it stays out (live54, user: the icons "shouldn't be there in the first place"; HIDING overlapped them).
     char buf[32];
     FormatTime(buf, sizeof(buf), s.pursuitTime);
     mwfe::Printf(tTime, "%s", buf);
@@ -264,7 +266,10 @@ void UpdateBoard(const State& s) {
             Log("B49 rendered bar: fraction=%.3f width=%.3f full=%.3f left=%.3f expected-left=%.3f", filled, w, w0[5], x - w * 0.5f, g_leftEdge[5]);
             lastProbe = filled;
         }
-        if (mwfe::IsScript(hideGrp, APPEAR)) mwfe::SetScript(hideGrp, LEAVE);   // hiding spots: not in U2
+        // MW 0x57AEE0 (cooldown branch): the HIDING group (board +0xBC, 0x5C2A4F20) appears while board +0x3C > 0
+        // (IsPartiallyHidden's amount) and leaves once it is 0 (user, live50: "missing the HIDING indicator")
+        if (s.howHidden > 0.0f) { if (!mwfe::IsScript(hideGrp, APPEAR)) mwfe::SetScript(hideGrp, APPEAR); }
+        else if (mwfe::IsScript(hideGrp, APPEAR)) mwfe::SetScript(hideGrp, LEAVE);
         return;
     }
     if (!mwfe::IsScript(bCool, BAR_IN)) {
