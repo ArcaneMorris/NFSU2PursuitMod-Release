@@ -174,15 +174,13 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 
 ## Known limitations
 
-- Pursuits run in career free roam only.
 - No police helicopter and no Sergeant Cross yet.
-- The results screens show bounty and infractions, but no Blacklist milestones. The Excessive Speeding infraction is
-  never marked.
+- The results screens show bounty and infractions, but no Blacklist milestones.
 - Some police radio lines are missing: jumps, location and off-road call-outs, and helicopter lines. They need Most
   Wanted map data or features that Underground 2 doesn't have.
-- A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house). A breaker's fallen model
-  has no collision of its own; its loose pieces do.
-- In the arrest scene your car can clip through a busting cop, as in Most Wanted.
+- A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house).
+- In the arrest scene your car can clip through a busting cop, as in Most Wanted. Also arrest scene police vehicles
+  that interact with the player or cop are buggy.
 
 ## Troubleshooting
 
