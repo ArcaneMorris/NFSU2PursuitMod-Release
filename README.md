@@ -5,19 +5,22 @@ Need for Speed: Most Wanted (2005) police pursuits in Need for Speed: Undergroun
 The mod ports Most Wanted's pursuit system into Underground 2 PC v1.2. Where possible it ports Most Wanted's own
 code and data directly; every place where Underground 2 needs an adaptation is named in the source.
 
-**Status: work in progress.** Each release is playtested before it is tagged, but expect bugs. The latest version is
-on the [Releases](../../releases) page.
+**Status: work in progress.** Releases are playtested, but expect bugs; each release's notes say what changed and
+what hasn't been playtested yet. The latest version is on the [Releases](../../releases) page.
 
 ## Features
 
-- Most Wanted's cop cars, heat levels and cop AI, including Rhino SUVs.
-- Police light bars and flashing headlights.
-- Photo mode: the world stops and a free camera flies around your car.
-- Roadblocks and spike strips.
-- Pursuit breakers: ram their supports to drop them on the cops behind you.
-- Hiding spots: wait in one, out of sight, during cooldown to escape faster.
-- Most Wanted's bust and evade rules, infractions, bounty and fines.
-- Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install.
+- Most Wanted's cop cars with their drivers and cabins, heat levels and cop AI, including Rhino SUVs. Heat 6 (Black
+  Edition) is optional.
+- Police light bars, sirens and flashing headlights.
+- Roadblocks and spike strips, and Most Wanted's support strategies (Rhino rams, heavy roadblocks).
+- Pursuit breakers: ram their supports to drop them on the cops behind you; the loose pieces block cars.
+- Hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
+- Most Wanted's bust and evade rules, infractions, bounty and fines, with the arrest scene and the results screens.
+- Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install. The radio describes your car
+  by colour and make.
+- Most Wanted's Speedbreaker and radar detector.
+- Photo mode: the world stops, the HUD hides and a free camera flies around your car.
 
 ## Screenshots
 
@@ -48,8 +51,8 @@ one, for example from WidescreenFix, keep yours.
 
 ## Play
 
-Start Career and drive in free roam. Break the law near a police car to start a pursuit. F9 turns the mod on and
-off in game.
+Start Career and drive in free roam. Break the law near a police car to start a pursuit. Shops and garages are
+closed while you're chased; in cooldown, entering one ends the pursuit. F9 turns the mod on and off in game.
 
 ## Settings
 
@@ -176,11 +179,17 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 
 - No police helicopter and no Sergeant Cross yet.
 - The results screens show bounty and infractions, but no Blacklist milestones.
-- Some police radio lines are missing: jumps, location and off-road call-outs, and helicopter lines. They need Most
-  Wanted map data or features that Underground 2 doesn't have.
+- Some police radio lines are missing: jumps, location and off-road call-outs, 911 calls about traffic you hit, and
+  helicopter lines. They need Most Wanted map data or features that Underground 2 doesn't have.
+- Most Wanted's radio has no word for some makes (Honda, Acura, Toyota except the Supra, Ford Focus, Hyundai, Infiniti,
+  Peugeot, Hummer, Lincoln). Those cars are called a "sports car", as Most Wanted does for its own such cars.
+- No screen effect when the heat rises.
 - A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house).
 - In the arrest scene your car can clip through a busting cop, as in Most Wanted. Also arrest scene police vehicles
   that interact with the player or cop are buggy.
+- Pursuit units often hit each other and traffic.
+- Rhino rams end almost at once and are rare, a Most Wanted bug the mod keeps.
+- A roadblock can stay where it is after the pursuit ends until you drive out of view, as in Most Wanted.
 
 ## Troubleshooting
 
