@@ -1,10 +1,10 @@
 NFSU2 PURSUIT MOD - Need for Speed: Most Wanted's police pursuits in Need for Speed: Underground 2
 Version: see the release this guide came with
 
-A fan mod. It brings Most Wanted (2005) police pursuits into Underground 2's free roam: Most Wanted's cop cars,
-heat levels, AI, roadblocks, Rhino SUVs, pursuit breakers, hiding spots, bust/evade rules, HUD, music and police
-radio. It is unfinished work in
-progress: expect bugs.
+A fan mod. It brings Most Wanted (2005) police pursuits into Underground 2's free roam: Most Wanted's cop cars and
+drivers, heat levels, cop AI, roadblocks, spike strips, Rhino SUVs, pursuit breakers, hiding spots, bust and evade
+rules, arrest scenes, results screens, HUD, music, police radio, Speedbreaker and a photo mode. It is unfinished work
+in progress: expect bugs.
 
 REQUIREMENTS
 - Need for Speed: Underground 2 for PC, patched to v1.2 (the mod only works with SPEED2.EXE v1.2).
@@ -18,7 +18,7 @@ Copy these from your Underground 2 folder somewhere safe (the mod replaces them)
 - CARS\TEXTURES.BIN
 - GLOBAL\GlobalMemoryFile.bin
 - the NIS folder
-- dinput8.dll, if you already have one (another ASI loader)
+- dinput8.dll, if you already have one (another ASI loader, for example from WidescreenFix: keep yours and skip ours)
 - scripts\NFSU2Breakers.ini and scripts\NFSU2HidingSpots.ini, if you marked your own spots (the zip's replace them)
 
 INSTALL
@@ -26,7 +26,10 @@ INSTALL
 2. Open the zip's "Need for Speed - Underground 2" folder and copy everything in it into your Underground 2 folder
    (the one with SPEED2.EXE). Allow it to replace files.
 3. Start the game. The first start creates scripts\NFSU2Pursuit.ini (all settings, with comments).
-4. Play Career free roam: break the law near a police car to start a pursuit.
+4. Play Career free roam: break the law near a police car to start a pursuit. Shops and garages are closed while
+   you're chased; in cooldown, entering one ends the pursuit.
+Updating from an earlier version: install the same way. Your settings and your pursuit career (heat, bounty, fines)
+are kept.
 
 PURSUIT BREAKERS AND HIDING SPOTS
 The zip brings the author's marked spots (scripts\NFSU2Breakers.ini, scripts\NFSU2HidingSpots.ini). During a
@@ -37,11 +40,12 @@ SPOT RADIUS); each mark is saved to those files right away.
 
 SETTINGS (scripts\NFSU2Pursuit.ini, edit with the game closed)
 - Every option and all four ini files (NFSU2Pursuit, NFSU2PursuitStats, NFSU2Breakers, NFSU2HidingSpots) are
-  explained in the Settings section of the mod's README: github.com/mauricioluna/NFSU2PursuitMod-Release
+  explained in the Settings section of the mod's README: github.com/ArcaneMorris/NFSU2PursuitMod-Release
 - Keys: F9 turns the mod on/off, G is Most Wanted's Speedbreaker, F6 lets U2's autopilot drive your car, P is photo mode
   (free camera, Space saves a PNG to the game's Photos folder). All keys
   are under [Hotkeys].
-- When you update the mod, your ini keeps your values and gets any new options added automatically.
+- When you update the mod, your ini keeps your values; new options are added and options the mod no longer uses are
+  removed automatically.
 - MaxHeat = 5 (6 = Black Edition heat level).
 - MWPath = your Most Wanted folder, if it is not found automatically.
 - [Debug] DebugMenu = 1 enables the F7 test menu. It then runs on a throwaway copy of your career that is not saved;
@@ -50,9 +54,12 @@ SETTINGS (scripts\NFSU2Pursuit.ini, edit with the game closed)
   TestMenuApply = 45 for Page Up / Page Down / Home / End / Insert).
 - Your heat, bounty and unpaid fines are saved in scripts\NFSU2PursuitStats.ini, apart from the settings: deleting
   that file starts your pursuit career over; deleting NFSU2Pursuit.ini only resets the settings.
-- After a problem, scripts\NFSU2Pursuit.log tells what happened: include it with any bug report.
+- After a problem, scripts\NFSU2Pursuit.log tells what happened: include it with any bug report (open an issue on
+  the GitHub page above). The game rewrites the log on every start, so copy it right after the problem.
 
 UNINSTALL
-Delete scripts\NFSU2Pursuit.asi, scripts\NFSU2Pursuit.ini, scripts\NFSU2PursuitStats.ini, scripts\NFSU2Pursuit.log, scripts\NFSU2Breakers.ini,
-scripts\NFSU2HidingSpots.ini, the scripts\NFSU2Pursuit folder and the CARS\COP... folders, then put your backed-up files back (and your own dinput8.dll, or delete ours if
-you had none).
+1. Delete scripts\NFSU2Pursuit.asi, scripts\NFSU2Pursuit.ini, scripts\NFSU2PursuitStats.ini, scripts\NFSU2Pursuit.log,
+   scripts\NFSU2Breakers.ini, scripts\NFSU2HidingSpots.ini, the scripts\NFSU2Pursuit folder and the CARS\COP... folders.
+2. Put your backed-up CARS\TEXTURES.BIN and GLOBAL\GlobalMemoryFile.bin back, and replace the whole NIS folder with
+   your backup (the mod adds scene files to it).
+3. Put your own dinput8.dll back, or delete ours if you had none.
