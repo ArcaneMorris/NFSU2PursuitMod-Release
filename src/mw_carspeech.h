@@ -29,6 +29,17 @@ const CarType kCarTypes[] = {
     {"IMPREZA", 0x1000},   // Subaru (MW imprezawrx)
     {"CORSA", 0x4000000},   // Opel (enum)
     {"ESCALADE", 0x40000000},   // Cadillac (MW cts)
+    {"PEUGOT", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"PEUGOT106", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"FOCUS", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"COROLLA", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"CELICA", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"CIVIC", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"RSX", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"TIBURON", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"G35", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"HUMMER", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
+    {"NAVIGATOR", 0x10000000},   // no MW make word (MW monaro / punto: sports car)
 };
 
 // U2 paint part (CarPart +0 key) -> Type_car_color (Red 1 .. Beige 0x1000)
