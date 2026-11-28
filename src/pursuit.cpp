@@ -5291,10 +5291,19 @@ void PlayerCarWords(nativespeech::World& w) {
         if (!ride) return;
         const int type = *reinterpret_cast<const int*>(ride);
         const BYTE* types = Read<const BYTE*>(kCarTypeTable);
+        // -dbcartype NAME (hidden tests only): the words of U2 car type NAME (e.g. COROLLA) instead of the driven car's
+        // type, for a car the no-profile test can't drive; paint, gate and requests stay the real ones
+        static char forced[32] = "?";
+        if (forced[0] == '?') {
+            forced[0] = 0;
+            const char* a = strstr(GetCommandLineA(), "-dbcartype ");
+            if (a && bgtest::On()) sscanf_s(a + 11, "%31s", forced, unsigned(sizeof(forced)));
+        }
         if (types && type >= 0 && type < 46) {   // U2's own 46 types (carpool adds the cop types after them)
             const BYTE* info = types + type * kCarTypeStride;
+            const char* name = forced[0] ? forced : reinterpret_cast<const char*>(info);
             for (const auto& t : mwcarspeech::kCarTypes)
-                if (!_stricmp(reinterpret_cast<const char*>(info), t.u2Type)) w.carType = t.verbalType;
+                if (!_stricmp(name, t.u2Type)) w.carType = t.verbalType;
             w.carTypeOK = w.carType != 0 && w.carType != 0x800000 && *reinterpret_cast<const int*>(info + kCarTypeUsage) != 2;
         }
         const DWORD* const* slots = reinterpret_cast<const DWORD* const*>(ride + 0x590);
@@ -5310,8 +5319,9 @@ void PlayerCarWords(nativespeech::World& w) {
         if (memcmp(now, logged, sizeof(now))) {
             memcpy(logged, now, sizeof(now));
             const DWORD* paint = reinterpret_cast<const DWORD* const*>(ride + 0x590)[63];
-            Log("P9 car words: type %d %s, VerbalType 0x%X (ok %d), paint part 0x%08X -> colour 0x%X, custom 0x%X, %s", type,
-                types && type >= 0 && type < 46 ? reinterpret_cast<const char*>(types + type * kCarTypeStride) : "?", w.carType,
+            Log("P9 car words: type %d %s%s%s, VerbalType 0x%X (ok %d), paint part 0x%08X -> colour 0x%X, custom 0x%X, %s", type,
+                types && type >= 0 && type < 46 ? reinterpret_cast<const char*>(types + type * kCarTypeStride) : "?",
+                forced[0] ? " -> words of -dbcartype " : "", forced, w.carType,
                 int(w.carTypeOK), paint ? paint[0] : 0u, w.carColour, w.carCustom, w.kph ? "km/h" : "mph");
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}

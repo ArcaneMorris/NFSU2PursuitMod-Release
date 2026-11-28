@@ -526,6 +526,67 @@ void KeepDriving(DWORD now) {
     pursuit::TestDrivePlayer(dt);
 }
 
+// -realcareer menu driver (hidden tests): reads which U2 screens are up (0x52CF60, package shown) and presses what a
+// player would, so the run loads the saved profile and drives its own car. Enter on the title, on the profile list
+// (MC_List: the saved profile), on "Load complete" (MC_Main alone), on the main menu's "Continue" (UI_Main; Left + Enter
+// after 3 tries, for a carousel layout), on Resume Career and on the crib's "Return to Explore Mode"; dialogs get Enter, Left + Enter
+// or Right + Enter in turn; screens off the route get Escape. A back-buffer frame of each new screen and every 8 s.
+void RealCareerMenus(DWORD now, int flow) {
+    if (flow != 3) return;
+    const auto shown = reinterpret_cast<char(__cdecl*)(const char*)>(0x52CF60);
+    static const char* const kPk[] = {"MC_List.fng", "MC_Main.fng", "MC_Bootup.fng", "GenericDialog.fng",
+        "GenericDialog_SMALL.fng", "GenericDialog_MED.fng", "GenericDialog_LARGE.fng", "GenericDialog_Animate_SMALL.fng",
+        "GenericDialog_Animate_MED.fng", "GenericDialog_Animate_LARGE.fng", "GenericDialog_ThreeButton.fng", "UI_Main.fng",
+        "MU_Main_PC.fng", "UI_StartCareer.fng", "UI_CareerCrib.fng", "GarageMain.fng", "FEPkg_GarageMain.fng",
+        "UI_ProfileManager.fng", "PC_Loading.fng", "loading_boot.fng", "Loading_Tips.fng", "UG_LS_Splash.fng",
+        "UI_QRModeSelect.fng", "UI_OptionsMain.fng", "MU_QuickRaceCarSelect.fng", "UI_CareerCarSelect.fng",
+        "UI_Status_Master.fng", "UI_ChooseCustomizeCategory.fng", "UI_OLMain.fng", "UI_QRCarSelect.fng"};
+    constexpr int kCount = int(sizeof(kPk) / sizeof(kPk[0])), kDialogFirst = 3, kDialogLast = 10, kOffRoute = 22;
+    unsigned mask = 0;
+    for (int i = 0; i < kCount; ++i) if (shown(kPk[i])) mask |= 1u << i;
+    static unsigned lastMask = ~0u;
+    static DWORD since = 0, lastFrame = 0, nextAt = 0;
+    static int tries = 0, frames = 0, dialogs = 0;
+    static BYTE pending = 0;
+    if (mask != lastMask) {
+        char buf[512] = ""; size_t n = 0;
+        for (int i = 0; i < kCount; ++i) if (mask & (1u << i)) n += sprintf_s(buf + n, sizeof(buf) - n, " %s", kPk[i]);
+        Log("autotest: -realcareer screens:%s", n ? buf : " (none known)");
+        lastMask = mask; since = now; tries = 0;
+    }
+    if (frames < 80 && (since == now || now - lastFrame > 20000)) {
+        char name[64]; sprintf_s(name, "scripts\\shot_rc_%02d.bmp", frames++);
+        overlay::RequestShot(name);
+        Log("autotest: -realcareer frame %s", name);
+        lastFrame = now;
+    }
+    if (now < nextAt) return;
+    if (pending) { if (bgtest::Tap(pending)) pending = 0; nextAt = now + 1500; return; }
+    const auto has = [&](int i) { return (mask & (1u << i)) != 0; };
+    bool dialog = false, other = false;
+    for (int i = kDialogFirst; i <= kDialogLast; ++i) dialog |= has(i);
+    for (int i = kOffRoute; i < kCount; ++i) other |= has(i);
+    BYTE key = 0;
+    if (dialog) {                                                // each time a dialog opens: Enter, Left + Enter, Right + Enter
+        const int v = tries == 0 ? dialogs++ % 3 : (dialogs + 2) % 3;
+        if (v == 0) key = 0x1C; else { key = v == 1 ? kLeft : 0xCD; pending = 0x1C; }
+    }
+    else if (other) key = 0x01;                                  // a screen off the route: Escape back
+    else if (has(11) || has(12)) {                               // main menu (over the GarageMain backdrop)
+        if (tries < 3) key = 0x1C;                               // "Continue"
+        else { key = kLeft; pending = 0x1C; }
+    }
+    else if (has(13)) key = 0x1C;                                // Resume Career
+    else if (has(14)) key = 0x1C;                                // crib: Return to Explore Mode
+    else if (has(0)) key = 0x1C;                                 // profile list: the saved (highlighted) profile
+    else if (has(1)) key = 0x1C;                                 // Save/Load frame alone: "Load complete" Continue
+    else if (has(2) || has(17) || has(18) || has(19) || has(20)) key = 0;   // loading
+    else key = 0x1C;                                             // title "Press Enter Key" (no known package)
+    if (key) ++tries;
+    if (key && bgtest::Tap(key)) Log("autotest: -realcareer key 0x%02X%s", key, pending ? " (+ Enter)" : "");
+    nextAt = now + (pending ? 600 : has(0) ? 30000 : 2500);   // the list loads slowly: a second Enter cancels it
+}
+
 void Tick() {
     if (pursuit::TestNF2EngineScenario() && pursuit::TestNF2Done()) {
         static DWORD frontendSince = 0;
@@ -592,10 +653,17 @@ void Tick() {
     if (bgtest::On() && strstr(GetCommandLineA(), "-dbmenutest") && g_step >= 2) pursuit::TestDebugMenu();
     static int lastFlow = -1;
     if (flow != lastFlow) { Log("autotest: game flow %d -> %d", lastFlow, flow); lastFlow = flow; }
+    if (g_step == 1 && bgtest::On() && strstr(GetCommandLineA(), "-realcareer")) RealCareerMenus(now, flow);
     switch (g_step) {
         case 0:  // wait for a settled frontend
             if (flow != 3) { g_t0 = now; break; }
-            if (now - g_t0 > 12000 && bgtest::On()) {   // background run: career free roam, without menu input
+            if (now - g_t0 > 12000 && bgtest::On() && strstr(GetCommandLineA(), "-realcareer")) {
+                // -realcareer: the player's route through the menus (bgtest::StartCareer: Resume Career on the saved
+                // profile, then Explore), so the run drives the save's own car; the caller backs the save up
+                Log("autotest: -realcareer: pressing through the menus into the saved career");
+                g_step = 1;
+                g_t0 = now;
+            } else if (now - g_t0 > 12000 && bgtest::On()) {   // background run: career free roam, without menu input
                 Log("autotest: starting career free roam (0x5404A0), career traffic setting %d",
                     *reinterpret_cast<BYTE*>(0x83AA1C));
                 StartCareerFreeRoam();

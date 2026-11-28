@@ -256,6 +256,13 @@ void Hold(BYTE dik, DWORD ms) {
     g_queue[g_queued++] = {GetTickCount(), dik, ms};
 }
 
+bool Tap(BYTE dik) {
+    if (g_down || g_next < g_queued) return false;
+    g_queued = g_next = 0;   // idle: reuse the queue
+    g_queue[g_queued++] = {GetTickCount(), dik};
+    return true;
+}
+
 bool Probe() { return g_on && strstr(GetCommandLineA(), "-probe") != nullptr; }
 
 bool Init() {
