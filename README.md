@@ -26,7 +26,7 @@ on the [Releases](../../releases) page.
 | ![Cop cruisers chasing on the highway](screenshots/pursuit-highway.jpg) | ![A pack of pursuit units](screenshots/pursuit-pack.jpg) |
 | ![Most Wanted cop cars around the player](screenshots/cop-cars.jpg) | ![A roadblock ahead](screenshots/roadblock-ahead.jpg) |
 | ![Chase through an underpass](screenshots/chase-underpass.jpg) | ![A cop formation seen from above in photo mode](screenshots/formation-from-above.jpg) |
-| ![Spike strip roadblock in town](screenshots/spike-strip-roadblock.jpg) | ![Rhino SUV roadblock with spikes](screenshots/rhino-roadblock.jpg) |
+| ![Spike strip roadblock in town](screenshots/spike-strip-roadblock.jpg) | ![Cop roadblock with the chase closing in](screenshots/roadblock-closing-in.jpg) |
 
 All taken in game with the mod's photo mode.
 
