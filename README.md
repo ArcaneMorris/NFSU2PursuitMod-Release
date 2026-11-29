@@ -12,7 +12,7 @@ what hasn't been playtested yet. The latest version is on the [Releases](../../r
 
 - Most Wanted's cop cars with their drivers and cabins, heat levels and cop AI, including Rhino SUVs. Heat 6 (Black
   Edition) is optional.
-- Police light bars, sirens and flashing headlights.
+- Police light bars, sirens and flashing headlights. Damaged cop cars smoke from the engine; wrecks smoke heavily.
 - Roadblocks and spike strips, and Most Wanted's support strategies (Rhino rams, heavy roadblocks).
 - Pursuit breakers: ram their supports to drop them on the cops behind you; the loose pieces block cars.
 - Hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
@@ -185,8 +185,8 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
   Peugeot, Hummer, Lincoln). Those cars are called a "sports car", as Most Wanted does for its own such cars.
 - No screen effect when the heat rises.
 - A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house).
-- In the arrest scene your car can clip through a busting cop, as in Most Wanted. Also arrest scene police vehicles
-  that interact with the player or cop are buggy.
+- The arrest scene plays where you were busted. Most Wanted moves it to a set spot on its own map, and Underground 2's
+  map has no such spots. Arrest scene police vehicles that interact with the player or cop are buggy.
 - Pursuit units often hit each other and traffic.
 - Rhino rams end almost at once and are rare, a Most Wanted bug the mod keeps.
 - A roadblock can stay where it is after the pursuit ends until you drive out of view, as in Most Wanted.

@@ -18,6 +18,8 @@
 #include "mw_lightbar.h"
 #include "pursuit.h"
 #include "photomode.h"
+#include <vector>
+#include <algorithm>
 
 void Log(const char* fmt, ...);
 extern Config g_cfg;
@@ -43,6 +45,9 @@ unsigned g_looks[3][11];
 unsigned g_headLooks[2][11];
 DWORD g_origBuild = 0, g_origDraw = 0;
 bool g_ok = false;
+// NF18: the cop cars U2 drew in view this frame and the last (MW CarRenderConn::TestVisibility: mLastVisibleFrame), and
+// those drawn with the light bar on (MW CarRenderInfo::Render: NumCopsCherry++ for a cop with LIGHT_COPRED on).
+std::vector<const void*> g_drawn[2], g_cherry[2];
 
 // The light bar of the ride's own MW car (mw_lightbar.h kCars, by car type name); COPMIDSIZE's for any other cop type.
 const mwlightbar::CarFlares& FlaresOf(BYTE* ri) {
@@ -136,6 +141,21 @@ void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
     reinterpret_cast<void(__fastcall*)(BYTE*, void*, void*, float*, float*, unsigned, int, float)>(g_origDraw)(
         ri, edx, view, pos, rot, flags, pass, scale);
+    __try {   // NF18: drawn in view (U2's bounding-box test, as for the flares below)
+        BYTE* car = *reinterpret_cast<BYTE**>(ri);
+        if (car && IsCopInfo(ri) && std::find(g_drawn[0].begin(), g_drawn[0].end(), car) == g_drawn[0].end()) {
+            float mat[16];
+            reinterpret_cast<void(__cdecl*)(float*, float*)>(kCopyMatrix)(mat, rot);
+            mat[12] = pos[0]; mat[13] = pos[1]; mat[14] = pos[2]; mat[15] = 1.0f;
+            if (reinterpret_cast<int(__thiscall*)(void*, void*, void*, float*)>(kInView)(view, ri + 0x10, ri + 0x20, mat)) {
+                g_drawn[0].push_back(car);
+                BYTE* ride = *reinterpret_cast<BYTE**>(ri + 4);
+                BYTE* state = ride ? *reinterpret_cast<BYTE**>(ride + 0x8E4) : nullptr;
+                const char c = state ? char(state[4]) : 'E';
+                if (pursuit::HasLightBar(car) && c != 0xE && c != 0xF) g_cherry[0].push_back(car);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
     if (pulledN) {
         static int s_logged = 0;
         if (s_logged < 2) { ++s_logged; Log("P15: cop headlights flash (MW coplightflicker): %d headlight flares of car render info %p drawn by the mod", pulledN, ri); }
@@ -212,8 +232,23 @@ void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot
 
 }  // namespace
 
+bool Drawn(const void* car) {
+    for (const auto& v : g_drawn) if (std::find(v.begin(), v.end(), car) != v.end()) return true;
+    return false;
+}
+int CherryCount() { return int(std::max(g_cherry[0].size(), g_cherry[1].size())); }
+void EndFrame() {
+    g_drawn[1].swap(g_drawn[0]); g_drawn[0].clear();
+    g_cherry[1].swap(g_cherry[0]); g_cherry[0].clear();
+}
+
 bool Install(bool (*detour)(DWORD, void*, int, DWORD*)) {
-    if (!g_cfg.lightBar) return false;
+    if (!g_cfg.lightBar) {   // the draw hook alone: NF18's drawn-in-view record (the cop smoke) needs it without the bar
+        g_ok = detour(0x615630, reinterpret_cast<void*>(&DrawHook), 9, &g_origDraw);
+        Log(g_ok ? "lightbar: light bar off ([Pursuit] LightBar = 0); car draw hook in for the cop smoke"
+                 : "lightbar: light bar off; car draw hook failed (no cop smoke)");
+        return g_ok;
+    }
     BYTE* ref = reinterpret_cast<BYTE*>(kTypeTableRef);
     if (*reinterpret_cast<DWORD*>(ref) != kTypeTable || ref[-3] != 0x8D) {
         Log("lightbar: flare renderer differs from U2 v1.2; light bar off");

@@ -42,6 +42,7 @@ struct EmitterData {   // attributes.bin emitterdata
     int animType;     // ParticleAnimationInfo.AnimType (frames = AnimType^2), 0 none
     float relAngle[4], rotationVariance;   // RelativeAngle (0xCD0D867F, degrees), RotationVariance
     bool noKillAtAlpha; int alphaToKillAt; // NoKillAtAlpha (0x27A9A451), AlphaToKillAt (0x9EC0561B)
+    float startDelay = 0, lifeVariance = 0; // StartDelay (EmitterControl ECS_DELAYING), LifeVariance (x Life)
 };
 // emittergroup fxcar_tireblow (FarClip 150): emcar_tireblow_smoke, emcar_tire_debris
 const EmitterData kTireBlow[2] = {
@@ -53,10 +54,29 @@ const EmitterData kTireBlow[2] = {
      {0, 0, 0.4f}, {2.0f, 2.0f, 2.0f}, {0, 0, 1.0f}, {1.0f, 1.0f, 1.0f}, {0, 0, 0}, {0, 0, 0},
      {0, 1, 2, 3}, {0.25f, 0.25f, 0.25f, 0}, {0x7F7F7FFFu, 0x7F7F7FFFu, 0x7F7F7FFFu, 0xBFBFBF00u}, 4,
      {0.0f, 90.0f, 180.0f, 270.0f}, 360.0f, false, 0}};
+// ecar DamageEffect / DeathEffect of every cop car (copmidsize, copghost, copgto(ghost), copsport(ghost/hench), copsuv(l),
+// copmidsizeint), played at the engine position by CarRenderConn::UpdateEffects (see EngineEffect in mwfx.h).
+// emittergroup fxcar_cop_damage1 (FarClip 300): emcar_damage_smoke1 (FX_SMK03_BLEND, continuous: OnCycle 0, StartDelay 0.75)
+const EmitterData kCopDamage[1] = {
+    {"FX_SMK03_BLEND", 3.0f, 25.0f, 0.0f, 0.5f, 0.0f, 0.15f, 0.0f, 359.0f,
+     {0, 0, 0}, {0.5f, 1.0f, 0.25f}, {0, 0, 0}, {0.25f, 0.125f, 0.5f}, {-0.25f, -0.25f, 0.75f}, {0.25f, 0.25f, 0.125f},
+     {0, 1, 2, 3}, {0, 1, 2, 4}, {0xFFFFFF00u, 0x939393A5u, 0x8C8C8C66u, 0x66666600u}, 0,
+     {60.0f, 30.0f, 15.0f, 7.5f}, 0.0f, false, 0, 0.75f, 0.25f}};
+// emittergroup fxcar_cop_death1 (FarClip 300): emcar_death_smoke1 (the damage smoke at 50/s, darker), emfire_smoke
+const EmitterData kCopDeath[2] = {
+    {"FX_SMK03_BLEND", 3.0f, 50.0f, 0.0f, 0.5f, 0.0f, 0.15f, 0.0f, 359.0f,
+     {0, 0, 0}, {0.5f, 1.0f, 0.25f}, {0, 0, 0}, {0.25f, 0.125f, 0.5f}, {-0.25f, -0.25f, 0.75f}, {0.25f, 0.25f, 0.125f},
+     {0, 1, 2, 3}, {0, 1, 2, 4}, {0x3F3F3FFFu, 0x7F7F7FBFu, 0x7F7F7F66u, 0x7F7F7F00u}, 0,
+     {60.0f, 30.0f, 15.0f, 7.5f}, 0.0f, false, 0, 0.75f, 0.25f},
+    {"FX_SMK03_BLEND", 4.0f, 8.0f, 0.0f, 0.0f, 0.0f, 0.4f, 0.0f, 360.0f,
+     {0, 0, 1.0f}, {0, 0, 0}, {0, 0, 0.25f}, {0.4f, 0.4f, 0.5f}, {0.3f, 0.3f, 1.4f}, {0.4f, 0.4f, 0.4f},
+     {0, 1, 2, 3}, {2, 3, 4, 7}, {0x7F7F7F00u, 0x7F7F7F19u, 0x9999997Fu, 0x99999900u}, 0,
+     {0.0f, 32.0f, 24.0f, 20.0f}, 0.0f, false, 0, 0.0f, 0.0f}};
+constexpr float kCopFxFarClip = 300.0f;   // both groups' FarClip (EmitterSystem::IsCloseEnough, frustum cos 0.7)
 
 // base: InitialAngle x 257 (bAngle, 65536 a turn); spin: 1 + mRotOffset / 255
-struct Particle { const EmitterData* e; Vec3 p, v, a; float age, life, spin; unsigned short base; int frame; };
-struct Emitter { const EmitterData* e; Vec3 pos, ax[3], inherit; float time, carry; };
+struct Particle { const EmitterData* e; Vec3 p, v, a; float age, life, spin; unsigned short base; int frame; const void* owner; };
+struct Emitter { const EmitterData* e; Vec3 pos, ax[3], inherit; float time, carry; const void* owner = nullptr; };
 std::vector<Particle> g_particles;
 std::vector<Emitter> g_emitters;
 unsigned g_seed = 0x2545F491u;
@@ -96,7 +116,10 @@ void Spawn(const Emitter& m) {
     float inherit = e.motionInherit - varI + Rand(varI);
     inherit = std::max(0.0f, std::min(1.0f, inherit));
     q.v = q.v + m.inherit * inherit;
-    q.life = std::min(e.life, 60.0f);
+    // plife = Life x (1 - LifeVariance) + bRandom(Life x LifeVariance), at most 60 s (Emitter::SpawnParticles)
+    const float lv = e.lifeVariance * e.life;
+    q.life = std::min(e.life - lv + (lv > 0.0f ? Rand(lv) : 0.0f), 60.0f);
+    q.owner = m.owner;
     q.age = 0;
     // fangle = -range / 2 + bRandom(range) (bAngle); angle16 = int(fangle) & 0xFFFE; mInitialAngle = angle16 / 256 (byte)
     const float range = e.initialAngleRange * 182.04445f;
@@ -121,9 +144,85 @@ void TireBlow(const Vec3& pos, const Vec3& fwd, const Vec3& side, const Vec3& up
         sqrtf(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z) * 3.6f);
 }
 
+namespace {
+// VehicleRenderConn::Effect for one car's engine position (CarRenderConn mEngineEffects): the emitter group of `key`,
+// each emitter's EmitterControl (state 0 ECS_NOT_STARTED, 1 ECS_DELAYING, 2 ECS_ON; the cop groups have no on / off
+// cycles) and particle accumulation. Disabled (Stop) the controls hold; a new key deletes the group with its particles.
+struct Control { int state = 0; float time = 0, carry = 0; };
+struct EngineFx { const void* car = nullptr; int key = 0; bool enabled = false; Control ctl[2]; unsigned seen = 0; };
+std::vector<EngineFx> g_engine;
+unsigned g_frame = 1;
+int g_engineSpawned = 0;
+
+void KillParticles(const void* owner) {
+    g_particles.erase(std::remove_if(g_particles.begin(), g_particles.end(), [owner](const Particle& q) { return q.owner == owner; }),
+                      g_particles.end());
+}
+}  // namespace
+
+void EngineEffect(const void* car, int key, bool visible, const Vec3& pos, const Vec3& fwd, const Vec3& side, const Vec3& up,
+                  const Vec3& vel, float dt, const Vec3& cam, const Vec3& camFwd) {
+    EngineFx* fx = nullptr;
+    for (EngineFx& f : g_engine) if (f.car == car) { fx = &f; break; }
+    if (!fx) { if (!key) return; g_engine.push_back(EngineFx{}); fx = &g_engine.back(); fx->car = car; }
+    fx->seen = g_frame;
+    if (!visible || !key) { fx->enabled = false; return; }   // Effect::Stop: EmitterGroup::Disable
+    if (key != fx->key) {   // Effect::Update with another key: the old group is deleted (UnloadEmitters(true) kills its particles)
+        KillParticles(car);
+        fx->key = key;
+        for (Control& c : fx->ctl) c = Control{};
+        Log("NF18 cop smoke: car %p %s (MW ecar %s)", car, key == 2 ? "fxcar_cop_death1" : "fxcar_cop_damage1",
+            key == 2 ? "DeathEffect, health 0" : "DamageEffect, health <= 0.5");
+    }
+    fx->enabled = true;
+    if (!(dt > 0.0f)) return;
+    const EmitterData* em = key == 2 ? kCopDeath : kCopDamage;
+    const int n = key == 2 ? 2 : 1;
+    // EmitterGroup::Update: IsCloseEnough(group, frustum, 0.7): within FarClip of the camera and inside cos 0.7 of its direction
+    const Vec3 d = pos - cam;
+    const float dist = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+    const bool close = dist < kCopFxFarClip && (dist <= 0.0f || (d.x * camFwd.x + d.y * camFwd.y + d.z * camFwd.z) / dist > 0.7f);
+    for (int i = 0; i < n; ++i) {
+        const EmitterData& e = em[i];
+        Control& c = fx->ctl[i];
+        float roll = 0.0f;
+        bool spawn = false;
+        switch (c.state) {   // EmitterControl::Update (no on cycle: ECS_ON once the start delay is over)
+            case 0:
+                if (e.startDelay != 0.0f) { c.state = 1; c.time = e.startDelay - dt; }
+                else { c.state = 2; c.time = 0; spawn = true; }
+                break;
+            case 1:
+                c.time -= dt;
+                if (c.time <= 0.0f) { roll = c.time; c.time = 0; c.state = 2; spawn = true; }
+                break;
+            default: spawn = true; break;
+        }
+        if (!spawn || !close || !(dt + roll > 0.0f)) continue;
+        // Emitter::SpawnParticles at intensity 1: int((dt + rollover) x NumParticles), the fraction accumulating to one
+        const float f = (dt + roll) * e.numParticles;
+        int count = int(f);
+        if (count == 0) {
+            c.carry += f;
+            if (c.carry > 1.0f) { count = 1; c.carry -= 1.0f; }
+        }
+        Emitter m;
+        m.e = &e; m.pos = pos; m.ax[0] = fwd; m.ax[1] = side; m.ax[2] = up; m.inherit = vel; m.time = 0; m.carry = 0; m.owner = car;
+        for (int k = 0; k < count; ++k) Spawn(m);
+        g_engineSpawned += count;
+    }
+}
+
 int Count() { return int(g_particles.size()); }
 
 void UpdateAndDraw(float dt, const float right[3], const float up[3]) {
+    // a car no longer updated (despawned, recycled, out of the pursuit's lists) loses its effect and its particles, as MW's
+    // CarRenderConn destructor deletes the group
+    for (size_t i = 0; i < g_engine.size();) {
+        if (g_engine[i].seen != g_frame) { KillParticles(g_engine[i].car); g_engine.erase(g_engine.begin() + i); }
+        else ++i;
+    }
+    ++g_frame;
     if (dt > 0.0f) {
         // emitters: NumParticles per second while their OnCycle lasts (Emitter::SpawnParticles' count, see the header)
         for (size_t i = 0; i < g_emitters.size();) {

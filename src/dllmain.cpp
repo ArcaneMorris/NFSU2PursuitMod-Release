@@ -51,6 +51,16 @@ void Log(const char* fmt, ...);
 namespace {
 
 FILE* g_log = nullptr;
+// Log flushing (2026-11-29, v0.6.4): a pursuit writes ~190 lines/s and each used to be flushed to disk on its own. Now the
+// file has a 64 KB buffer flushed at most once a second (LogFlushDue, also polled each frame by pursuit::Draw), at once
+// for a line that mentions an exception, from an unhandled-exception filter (chained to the previous one) and at unload.
+DWORD g_logFlushedAt = 0;
+bool g_logDirty = false;
+LPTOP_LEVEL_EXCEPTION_FILTER g_prevCrashFilter = nullptr;
+LONG WINAPI CrashFlushLog(EXCEPTION_POINTERS* e) {
+    if (g_log) fflush(g_log);
+    return g_prevCrashFilter ? g_prevCrashFilter(e) : EXCEPTION_CONTINUE_SEARCH;
+}
 char g_dir[MAX_PATH];
 char g_mwDir[MAX_PATH] = "";   // Most Wanted's install folder, with a trailing backslash
 DWORD g_origMainLoopTarget = 0;
@@ -409,6 +419,10 @@ void Init(HMODULE self) {
     LoadConfig(g_cfg, ini);
     if (bgtest::Init()) g_cfg.autoTest = true;   // launched with -bgtest: unattended self-test, out of sight
     if (g_cfg.debugLog) g_log = _fsopen(logPath, "w", _SH_DENYNO);  // readable while the game runs
+    if (g_log) {
+        setvbuf(g_log, nullptr, _IOFBF, 1 << 16);
+        g_prevCrashFilter = SetUnhandledExceptionFilter(&CrashFlushLog);
+    }
     Log("NFSU2 Pursuit Mod %s (%s) loading", MOD_VERSION, MOD_COMMIT);   // build.bat: the root VERSION file, git HEAD
 
     bool ok = true;
@@ -554,6 +568,8 @@ void Init(HMODULE self) {
 
 }  // namespace
 
+void LogFlushDue();
+
 void Log(const char* fmt, ...) {
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -566,13 +582,24 @@ void Log(const char* fmt, ...) {
     testsession::Record(line);
     if (!g_log) return;
     fprintf(g_log, "%s\n", line);
+    g_logDirty = true;
+    if (strstr(body, "exception")) { fflush(g_log); g_logDirty = false; g_logFlushedAt = GetTickCount(); return; }
+    LogFlushDue();
+}
+
+void LogFlushDue() {
+    if (!g_log || !g_logDirty || GetTickCount() - g_logFlushedAt < 1000) return;
     fflush(g_log);
+    g_logDirty = false;
+    g_logFlushedAt = GetTickCount();
 }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(module);
         Init(module);
+    } else if (reason == DLL_PROCESS_DETACH && g_log) {
+        fflush(g_log);
     }
     return TRUE;
 }

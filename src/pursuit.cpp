@@ -47,6 +47,7 @@
 #include "speedbreaker.h"
 #include "breakerpieces.h"
 #include "mwfx.h"
+#include "lightbar.h"
 #include "cue.h"
 #include "u2hud.h"
 #include "copdamage.h"
@@ -70,6 +71,7 @@ extern Config g_cfg;
 extern char g_statsPath[MAX_PATH];
 extern char g_dir[MAX_PATH];   // scripts (dllmain.cpp)
 void Log(const char* fmt, ...);
+void LogFlushDue();   // dllmain.cpp: the buffered log, flushed at most once a second
 
 namespace {
 
@@ -1550,6 +1552,27 @@ bool Avoidable(void* car) {
 
 bool Managed(void* car);
 
+// B98 avoidance telemetry (user 2026-11-28: focus on avoidance), the same summary as the MW logger's `MW avoidance in
+// 10 s` (tools/mwlog): per close-chase update the three avoidance terms (walls 0x412310, cars 0x423990, road edge
+// 0x406B70) in km/h; a term is on above 1 km/h; per 10 s: updates, and per term how many were on, mean while on, largest.
+struct AvoidStat { int on; double sum; float max; };
+AvoidStat g_av[3];
+int g_avUpdates = 0;
+double g_avAt = -1;
+void NoteAvoidance(float wall, float cars, float edge) {   // m/s
+    if (g_avAt < 0) g_avAt = g_now;
+    ++g_avUpdates;
+    const float m[3] = {wall * 3.6f, cars * 3.6f, edge * 3.6f};
+    for (int i = 0; i < 3; ++i)
+        if (m[i] > 1.0f) { ++g_av[i].on; g_av[i].sum += m[i]; if (m[i] > g_av[i].max) g_av[i].max = m[i]; }
+    if (g_now - g_avAt < 10.0) return;
+    auto M = [](const AvoidStat& a) { return a.on ? float(a.sum / a.on) : 0.0f; };
+    Log("avoidance in %.0f s (close chase, km/h): updates %d | walls on %d (mean %.0f, max %.0f) | separation on %d (mean %.0f, max %.0f) "
+        "| road on %d (mean %.0f, max %.0f)", g_now - g_avAt, g_avUpdates, g_av[0].on, M(g_av[0]), g_av[0].max, g_av[1].on, M(g_av[1]),
+        g_av[1].max, g_av[2].on, M(g_av[2]), g_av[2].max);
+    memset(g_av, 0, sizeof(g_av)); g_avUpdates = 0; g_avAt = g_now;
+}
+
 // MW 0x423990: the sum of every listed vehicle's push (0x418A50) on the unit. MW's list (AI vt+0x6C, the vehicles near
 // the unit: AvoidableManager neighbours) holds only active cars with a rigid body (B78, Avoidable); U2 stand-in for the
 // neighbour test: every such car in the world and the player's (the push fades as (r/gap)^2 anyway).
@@ -2566,6 +2589,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 const V3 W = WallAvoidance(pos, vel), C = CarAvoidance(c.car, 2.7f, 5.3f), R = RoadEdgeAvoidance(c.nav.get(), pos, vel);
                 LogBigPush(c, "off-road");
                 c.avWall = mwai::Len(W); c.avCars = mwai::Len(C); c.avEdge = mwai::Len(R);
+                NoteAvoidance(c.avWall, c.avCars, c.avEdge);
                 c.edgeL = g_edgeL; c.edgeR = g_edgeR; c.edgeSrc = g_edgeSrc;
                 travel = mwai::BlendAvoidance(travel, R + C + W, 9.722222f, 0.144f);
                 tl = mwai::Len(travel);
@@ -3505,12 +3529,23 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
     g_hiddenZoneTime = g_hzTimer = 0; g_hzWasIn = g_hidden = false;
 }
 
+// NF2 (MW run 11 2026-11-29, REGISTER_NOTES NF2 port spec): MW's VehicleSpawningEnabled(isdespawn = 1) 0x410E20 is false
+// while INIS [0x9885C8] exists and is not a moment (vt+0x64 IsWorldMomement), and AICopManager::UpdatePatrols 0x4314C0
+// (nfsmw AICopManager.cpp:1421-1431) then removes every active cop vehicle (RemoveActiveCopVehicle 0x406450: pursuit /
+// roadblock RemoveVehicle, AIVehicle::UnSpawn 0x415DB0 -> IVehicle::Deactivate, not drawn; MUnspawnCop(6)). INIS is
+// created on MPerpBusted (NISActivity ctor 0x6FD3A0), kBustedHUDTime 3 s after the bust (AIPursuit.cpp:1975-1983).
+// Stand-in for that INIS: the mod's arrest scene (loaded at the bust) once the BUSTED message is over (it holds the scene
+// while the message shows). NF11 moments aren't arrest scenes (arrest::MomentActive), so they never unspawn here.
+bool ArrestNisHolds() { return arrest::Active() && !mwhud::MessageShowing(); }
+
 // MW AIActionStopShort::Update (nfsmw AIActionStopShort.cpp; AIGoalStopShort's first action, AIACTION_SCORE_LOW, always
 // attemptable): gas 0, brake 1, steering 0, handbrake 1, NOS off, until the arrest NIS takes the cars (MW plays it after
-// kBustedHUDTime, 3 s). U2 adaptation: the units are held until the mod's arrest scene plays (arrest::Playing), or 3 s
-// when no scene is loading, then released to U2 as ReleaseAll did at the bust (20 s at most).
+// kBustedHUDTime, 3 s). Once the arrest NIS holds (ArrestNisHolds) the cop manager removes them like every cop (MW's
+// UpdatePatrols: the stop-short units are still pursuit units in AICopManager's list); with no scene loading they are
+// released to U2 after 3 s as ReleaseAll did at the bust (20 s at most). (Before 2026-11-29 they were released to U2
+// traffic when the scene played, which MW never does.)
 void UpdateStopShort() {
-    if (g_stopShort.empty()) return;
+    if (g_stopShort.empty() || ArrestNisHolds()) return;
     const double held = g_now - g_stopShortAt;
     if (arrest::Playing() || (!arrest::Active() && held > 3.0) || held > 20.0) {
         float fastest = 0.0f;
@@ -6716,7 +6751,19 @@ void UpdateCopManager(float dt) {
         for (const auto& r : g_roadblocks) for (void* car : r.cars) track(car);
         g_copOffscreen.swap(next);
     }
-    const bool allowed = g_allowedHere || g_forced;
+    // NF2: during the arrest NIS MW's VehicleSpawningEnabled(1) is false (ArrestNisHolds): every branch below that unspawns
+    // on !allowed removes the units, stop-short units, fleeing units, patrols, wrecks and roadblock cars on this update
+    // (MW: the cop manager's next 0.5 s task run; the mod's cop manager runs every frame)
+    const bool nisHold = ArrestNisHolds();
+    const bool allowed = (g_allowedHere || g_forced) && !nisHold;
+    {
+        static bool s_held = false;
+        if (nisHold && !s_held)
+            Log("NF2 arrest NIS: MW VehicleSpawningEnabled(1) false -> every active cop removed (%d units, %d stop-short, %d fleeing, "
+                "%d patrols, %d wrecks, %d roadblock cars)", int(g_cops.size()), int(g_stopShort.size()), int(g_fleeingCops.size()),
+                int(g_patrols.size()), int(g_wrecks.size()), RoadblockCars());
+        s_held = nisHold;
+    }
     // patrols U2 took out of play (parked, frozen, moved) are no longer patrols
     g_patrols.erase(std::remove_if(g_patrols.begin(), g_patrols.end(), [](void* car) {
         const CarInfo* ci = InfoFor(car);
@@ -6820,6 +6867,7 @@ void UpdateCopManager(float dt) {
         ++i;
     }
     for (size_t i = 0; i < g_cops.size();) {
+        if (arrest::OwnsCar(g_cops[i].car)) { ++i; continue; }   // B40: the scene's ZPM_Cop1 (MW's NIS cop1, not in AICopManager's list)
         bool off = false;
         MwVehicle* v = check(g_cops[i].car, &off);
         bool go = !allowed;
@@ -6837,6 +6885,16 @@ void UpdateCopManager(float dt) {
             continue;
         }
         ++i;
+    }
+    if (nisHold) {   // NF2: the bust's AIGoalStopShort units (MW: still pursuit units, removed by UpdatePatrols with the rest)
+        for (auto& c : g_stopShort) {
+            if (arrest::OwnsCar(c.car)) continue;
+            Log("unspawn: stop-short unit %d (%.0f m, arrest NIS)", c.unit, c.dist);
+            Release(c, InfoFor(c.car) != nullptr);
+            UnspawnCar(c.car);
+            g_mwVehicles.erase(c.car);
+        }
+        g_stopShort.clear();
     }
     for (size_t i = 0; i < g_fleeingCops.size();) {
         bool off = false;
@@ -6968,6 +7026,59 @@ float MwPursuitMeter() {
     return g_mode == Mode::Cooldown ? -1.0f : g_meterLead;
 }
 
+// B98 hit telemetry, the same terms as the MW logger's `MW hit:` / `MW contacts in 10 s` (tools/mwlog: MW counts a pair's
+// contact frames as one hit until the pair has had no contact for 0.5 s). Here a hit is CollisionStep's jolt with the
+// car it pushed the unit away from; both units of a cop-cop hit see it, so pairs are counted once per 0.5 s. Kinds: the
+// suspect, cop (Managed: units, patrols, roadblock cars...), traffic. Action: race / close (PursuitOffRoad) as MW's,
+// ram / headonram / roadblock (MW's logger shows those as "other"). Closing: the relative velocity along the line
+// between the two cars (MW: along the contact normal), from the frame before the jolt.
+const char* CopAction(const Cop& c) {
+    return c.roadblock ? "roadblock" : c.headOnRam ? "headonram" : c.ramming ? "ram" : c.offRoad ? "close" : "race";
+}
+const char* CarAction(const void* car) {
+    for (const auto& o : g_cops) if (o.car == car) return CopAction(o);
+    for (const auto& o : g_rbCops) if (o.second.car == car) return "roadblock";
+    return "other";
+}
+struct HitPair { const void* a; const void* b; double last; };
+HitPair g_hitPairs[64];
+int g_hits[3] = {};   // cop-cop, cop-traffic, cop-suspect
+double g_hitsAt = -1;
+void NoteHit(const Cop& c, const CarInfo& ci, const Vec3& velBefore, const void* other, const Vec3& otherPos, float dv) {
+    if (g_hitsAt < 0) g_hitsAt = g_now;
+    if (other) {
+        const void *a = c.car, *b = other;
+        if (a > b) std::swap(a, b);
+        HitPair* slot = &g_hitPairs[0];
+        bool fresh = true;
+        for (HitPair& q : g_hitPairs) {
+            if (q.a == a && q.b == b) { fresh = g_now - q.last > 0.5; slot = &q; break; }
+            if (q.last < slot->last) slot = &q;
+        }
+        slot->a = a; slot->b = b; slot->last = g_now;
+        if (fresh) {
+            const int kind = other == g_playerCar ? 2 : Managed(const_cast<void*>(other)) ? 0 : 1;
+            ++g_hits[kind];
+            static double winAt = -1; static int inWin = 0;
+            if (g_now - winAt >= 1.0) { winAt = g_now; inWin = 0; }
+            if (inWin++ < 8) {
+                Vec3 ov = kind == 2 ? g_vel : Vec3{};
+                if (kind != 2) if (const CarInfo* oi = InfoFor(const_cast<void*>(other))) ov = oi->vel;
+                const Vec3 n = otherPos - ci.pos;
+                const float nl = Len(n), closing = nl > 1e-3f ? fabsf(Dot(velBefore - ov, n)) / nl : 0.0f;
+                static const char* const kPair[3] = {"cop - cop", "cop - traffic", "cop - suspect"};
+                Log("hit: %s (%s%s%s), closing %.0f km/h, speeds %.0f / %.0f km/h, unit dv %.1f m/s, %.0f m from the suspect", kPair[kind],
+                    CopAction(c), kind == 0 ? " / " : "", kind == 0 ? CarAction(other) : "", closing * 3.6f, Len2D(velBefore) * 3.6f,
+                    Len2D(ov) * 3.6f, dv, Len(ci.pos - g_playerPos));
+            }
+        }
+    }
+    if (g_now - g_hitsAt >= 10.0) {
+        Log("hits in %.0f s: cop-cop %d, cop-traffic %d, cop-suspect %d", g_now - g_hitsAt, g_hits[0], g_hits[1], g_hits[2]);
+        memset(g_hits, 0, sizeof(g_hits)); g_hitsAt = g_now;
+    }
+}
+
 // One car's collision bookkeeping for MW's reactions and damage (units and NF6 roadblock cars): returns 1 when the
 // car was totaled by the suspect, 2 by anything else, 0 otherwise.
 int CollisionStep(Cop& c) {
@@ -7005,6 +7116,7 @@ int CollisionStep(Cop& c) {
         }
     }
     if (other && other == g_playerCar) c.playerHitAt = g_now;
+    if (had && dvl > 1.5f && dvl < 60.0f) NoteHit(c, *ci, ref, other, otherPos, dvl);
     c.bodyVel = v;
     c.bodyAngMom = Vec3{L[0], L[1], L[2]};
     c.haveBodyVel = true;
@@ -10517,11 +10629,64 @@ void DrawHideRing(const Vec3& at) {
     }
 }
 
-// MW particle effects (mwfx.cpp: the tyre burst), advanced by the world time since the last frame (frozen while paused)
+// NF18: CARFXPOS_ENGINE (MW CarRenderInfo::InitEmitterPositions): the front tyres' midpoint (U2 wheels 0 / 1, centre +0x140),
+// raised by 0.2 x the front track (diff.y of FL - FR); the frame = the car's axes (as the tyre burst), inherit = its velocity.
+// (MW takes the tyre positions once in the car's frame; these are the live wheel centres, so suspension travel moves it.)
+bool CopEnginePos(void* car, Vec3* pos, Vec3 ax[3], Vec3* vel) {
+    __try {
+        BYTE* mover = game::ReadAt<BYTE*>(car, game::kCarPhysics);
+        BYTE* rb = game::RigidBody(car);
+        if (!mover || !rb) return false;
+        BYTE* w0 = *reinterpret_cast<BYTE**>(mover + 0x38);
+        BYTE* w1 = *reinterpret_cast<BYTE**>(mover + 0x3C);
+        if (!w0 || !w1) return false;
+        const Vec3 fl = *reinterpret_cast<const Vec3*>(w0 + 0x140), fr = *reinterpret_cast<const Vec3*>(w1 + 0x140);
+        const float* M = reinterpret_cast<const float*>(rb + game::kRbMatrix);
+        ax[0] = Vec3{M[0], M[1], M[2]}; ax[1] = Vec3{M[4], M[5], M[6]}; ax[2] = Vec3{M[8], M[9], M[10]};
+        const Vec3 diff = fl - fr;
+        const float track = fabsf(diff.x * ax[1].x + diff.y * ax[1].y + diff.z * ax[1].z);
+        *pos = (fl + fr) * 0.5f + ax[2] * (track * 0.2f);
+        *vel = *reinterpret_cast<const Vec3*>(rb + game::kRbVelocity);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// NF18, MW CarRenderConn::UpdateEffects' engine effect on every cop car (nfsmw CarRenderConn.cpp:995-1033): ecar DeathEffect
+// (fxcar_cop_death1) at health 0, else DamageEffect (fxcar_cop_damage1) at health <= 0.5, else stopped; health =
+// DamageVehicle::GetHealth = clamp(1 - damage) (a wreck: 1). Stopped unless TestVisibility(renderModifier x 80 m): drawn in
+// view last frame and within that distance (any NIS: always); renderModifier = max(0.25, 1 - cops drawn with the light bar
+// on / 5) (Ecstasy.cpp). (MW measures to the car; this to its engine position.)
+void UpdateCopSmoke(float dt) {
+    Vec3 cam{}, camFwd{};
+    const bool haveCam = CameraPos(&cam, &camFwd);
+    const float reach = 80.0f * std::max(0.25f, 1.0f - float(lightbar::CherryCount()) / 5.0f);
+    const bool nis = arrest::Active();   // TestVisibility: INIS::Get() != nullptr
+    std::vector<void*> done;
+    auto one = [&](void* car, float damage) {
+        if (!car || std::find(done.begin(), done.end(), car) != done.end()) return;
+        done.push_back(car);
+        const float health = std::max(0.0f, std::min(1.0f, 1.0f - damage));
+        const int key = health <= 0.0f ? 2 : health <= 0.5f ? 1 : 0;
+        Vec3 pos{}, ax[3]{}, vel{};
+        if (!CopEnginePos(car, &pos, ax, &vel)) { mwfx::EngineEffect(car, 0, false, pos, ax[0], ax[1], ax[2], vel, dt, cam, camFwd); return; }
+        const bool visible = nis || (haveCam && lightbar::Drawn(car) && Len(pos - cam) <= reach);
+        mwfx::EngineEffect(car, key, visible, pos, ax[0], ax[1], ax[2], vel, dt, cam, camFwd);
+    };
+    for (const auto& w : g_wrecks) one(w.car, 1.0f);
+    for (const auto& c : g_cops) one(c.car, c.damage);
+    for (const auto& c : g_fleeingCops) one(c.car, c.damage);
+    for (const auto& c : g_stopShort) one(c.car, c.damage);
+    for (const auto& kv : g_rbCops) one(kv.first, kv.second.damage);
+    lightbar::EndFrame();
+}
+
+// MW particle effects (mwfx.cpp: the tyre burst, NF18 cop smoke), advanced by the world time since the last frame (frozen
+// while paused)
 void DrawMwParticles() {
     static double last = 0;
     const float dt = (g_paused || last <= 0) ? 0.0f : float(std::min(0.1, std::max(0.0, g_now - last)));
     last = g_now;
+    UpdateCopSmoke(dt);
     if (!mwfx::Count() && dt >= 0) { mwfx::UpdateAndDraw(dt, nullptr, nullptr); return; }
     float view[16], proj[16];
     __try {
@@ -10613,6 +10778,7 @@ void InSceneWorld() {
 }
 
 void Draw() {
+    LogFlushDue();   // idle frames flush a buffered log line within a second
     ReleaseResultsPause();
     if (photomode::Active()) {   // NF17: the world's own drawing only (breakers, effects), then the photo mode line
         if (g_cfg.enabled && !g_inScenePass) DrawBreakerModels();
