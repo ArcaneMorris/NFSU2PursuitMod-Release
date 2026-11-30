@@ -13,6 +13,8 @@ what hasn't been playtested yet. The latest version is on the [Releases](../../r
 - Most Wanted's cop cars with their drivers and cabins, heat levels and cop AI, including Rhino SUVs. Heat 6 (Black
   Edition) is optional.
 - Police light bars, sirens and flashing headlights. Damaged cop cars smoke from the engine; wrecks smoke heavily.
+- The police are Bayview's: BPD shield and lettering on the cop cars, the arrest-scene officers, the ticket and the
+  texts.
 - Roadblocks and spike strips, and Most Wanted's support strategies (Rhino rams, heavy roadblocks).
 - Pursuit breakers: ram their supports to drop them on the cops behind you; the loose pieces block cars.
 - Hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
