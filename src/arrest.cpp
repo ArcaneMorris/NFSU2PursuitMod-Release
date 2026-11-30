@@ -13,6 +13,9 @@
 #include "wroad.h"
 #include "worldray.h"
 #include "overlay.h"
+#include "carpool.h"
+#include "copdamage.h"
+#include "mw_arrestdoors.h"
 
 void Log(const char* fmt, ...);
 // MW EBecomeAICar / EBecomePlayerCar on the player's car (pursuit.cpp)
@@ -59,6 +62,17 @@ alignas(16) BYTE g_copAnim[0x80]{};
 bool g_copAnimReady = false;
 float g_copTime = 0;
 int g_copFrames = 0;
+// B100: MW's NISActivity::PrepareVehicles makes the scene's cop1 a new vehicle copmidsize_nis (MODEL COPMIDSIZEINT, the
+// interior cop car with door markers). U2 adaptation (as B40 binds a real unit): the unit takes that model for the scene
+// (carpool::ReRide, as the mod gives units their models) and its own back afterwards.
+int g_copOrigType = -1;
+bool g_nisRide = false;
+float g_doorTime = -1.0f;   // scene time of the last door event pass
+
+int CarType(void* car) {
+    const BYTE* slot = car ? game::ReadAt<const BYTE*>(car, 0x14) : nullptr;
+    return slot ? *reinterpret_cast<const int*>(slot + 0x10) : -1;
+}
 std::vector<BYTE> g_table;
 
 // The player view's (0x48B1E0(1) = 0x832E50) first camera mover (+0x44 list) and its mode (+8; 0x12 = scene camera), as
@@ -120,6 +134,18 @@ void ReleaseCop() {
     // U2 animation destructor 0x4383A0 releases channels/skeleton buffers before the NIS bank unloads.
     if (g_copAnimReady) reinterpret_cast<void(__thiscall*)(void*)>(0x4383A0)(g_copAnim);
     g_copAnimReady = false;
+    if (CopValid() && g_nisRide) {   // B100: the unit's own model back (MW deletes its NIS car)
+        const bool back = g_copOrigType >= 0 && carpool::ReRide(g_cop, g_copOrigType);
+        if (back) {   // ReRide leaves sim mode 0 and a new body: put the car where it stands (0x5FBD60), as DriveSceneCop
+            const game::Vec3 p = game::CarPos(g_cop);
+            const BYTE* body = game::ReadAt<const BYTE*>(g_cop, game::kCarBody);
+            const game::Vec3 f = body ? game::ReadAt<game::Vec3>(body, 0x70) : game::Vec3{1, 0, 0};
+            const int angle = reinterpret_cast<int(__cdecl*)(float, float)>(game::kHeadingAngle)(f.x, f.y);
+            reinterpret_cast<void(__thiscall*)(void*, const game::Vec3*, int, int, int)>(0x5FBD60)(g_cop, &p, 0, angle, 0);
+        }
+        Log("B100: cop %p back to car type %d (%s)", g_cop, g_copOrigType, back ? "re-ridden" : "re-ride failed, keeps the NIS model");
+    }
+    g_nisRide = false;
     if (CopValid()) {
         reinterpret_cast<void(__thiscall*)(void*, int)>(game::kSetSimMode)(g_cop, g_copMode);
         reinterpret_cast<void(__thiscall*)(void*, int)>(game::kSetDriverType)(g_cop, g_copDriver);
@@ -135,6 +161,17 @@ void ReleaseCop() {
 
 bool BindCop() {
     if (!CopValid()) return false;
+    {   // B100: the scene's cop car is MW's NIS car (copmidsize_nis, COPMIDSIZEINT)
+        const int nis = carpool::CopTypeByName(copdamage::kNisCopCar);
+        g_nisRide = false;
+        if (nis < 0) Log("B100: %s not installed: the scene uses the unit's own car", copdamage::kNisCopCar);
+        else if (CarType(g_cop) == nis) g_nisRide = true;
+        else if (!carpool::ModelReady(nis)) { carpool::RequestModel(nis); Log("B100: %s not loaded yet: the scene uses the unit's own car", copdamage::kNisCopCar); }
+        else g_nisRide = carpool::ReRide(g_cop, nis);
+        copdamage::NisDoorsReset();
+        g_doorTime = -1.0f;
+        if (g_nisRide) Log("B100: cop %p takes the NIS car %s for the scene (own type %d)", g_cop, copdamage::kNisCopCar, g_copOrigType);
+    }
     // MW 0x44E750 binds <scene>ZPM_Cop1_t/q directly to a vehicle. U2 adaptation:
     // use its 0x43ACF0 animation setup outside the race-slot table (the actor is a traffic car).
     // convert_nis.py already removes the scene prefix from all ZPM_* channel names.
@@ -154,9 +191,24 @@ bool BindCop() {
     return t && q;
 }
 
+// B100: the scene's ENISCopCarDoors events (mw_arrestdoors.h) as its clock passes them, then MW's door update
+// (CAnimPlayer::UpdateTime -> UpdateCopDoorPositions(time step)).
+void SceneDoors(float time) {
+    if (!g_nisRide) return;
+    const float from = g_doorTime;
+    for (const auto& e : mwarrestdoors::kEvents)
+        if (!_stricmp(e.scene, g_name) && e.time > from && e.time <= time) {
+            copdamage::NisDoorStart(e.door, e.start, e.seconds, e.end);
+            Log("B100: %s t %.2f door %d %.2f -> %.2f over %.2f s", g_name, time, e.door, e.start, e.end, e.seconds);
+        }
+    copdamage::NisDoorsUpdate(from < 0.0f ? 0.0f : std::max(0.0f, time - from));
+    g_doorTime = time;
+}
+
 void DriveSceneCop(BYTE* sc) {
     if (!sc || !CopValid() || !g_copAnimReady) return;
     const float time = *reinterpret_cast<float*>(sc + 0x2C);
+    SceneDoors(time);
     // U2 0x439240: advance and evaluate the car animation; 0x4309D0 composes local * rotation * translation.
     reinterpret_cast<int(__thiscall*)(void*, float)>(0x434B00)(g_copAnim, std::max(0.0f, time - g_copTime));
     reinterpret_cast<int(__thiscall*)(void*, char)>(0x431400)(g_copAnim, 1);
@@ -433,6 +485,12 @@ bool Start(int heat, void* cop, const char* selectedScene) {
     if (NativeBusy()) { g_reason = "NATIVE U2 SCENE PLAYER / LOADER BUSY"; Log("arrest: refused overlap with native U2 scene"); return false; }
     const int pick = int(float(rand()) / (float(RAND_MAX) + 1.0f) * 0.99f * 8.0f);   // MW: bRandom(0.99) * 8.0
     const char* name = (heat < 2 ? kHeat01 : kHeat2Up)[pick];
+    // hidden test (U2 test adaptation, -bgtest only): -arrestscene NAME plays that scene instead of MW's random pick
+    if (const char* a = strstr(GetCommandLineA(), "-arrestscene "))
+        if (strstr(GetCommandLineA(), "-bgtest") && !selectedScene)
+            for (int i = 1; i < SceneCount(); ++i)
+                if (!_strnicmp(a + 13, SceneName(i), strlen(SceneName(i))) && (a[13 + strlen(SceneName(i))] == ' ' || !a[13 + strlen(SceneName(i))]))
+                    { name = SceneName(i); Log("arrest: hidden test scene %s (-arrestscene)", name); }
     if (selectedScene) {
         bool found = false;
         for (int i = 1; i < SceneCount(); ++i) if (!_stricmp(selectedScene, SceneName(i))) { name = SceneName(i); found = true; break; }
@@ -465,6 +523,9 @@ bool Start(int heat, void* cop, const char* selectedScene) {
         // Keep its ordinary simulator until the track is ready. Mode5 without a first pose
         // drove the actor below the road during the asynchronous loading wait.
         g_copFrames = 0;
+        g_copOrigType = CarType(cop);
+        g_nisRide = false;
+        carpool::RequestModel(carpool::CopTypeByName(copdamage::kNisCopCar));   // B100 (normally streamed with the pursuit)
         Log("B40: retained cop %p slot %d driver %d mode %d", cop, g_copIndex, g_copDriver, g_copMode);
     }
     g_state = State::Loading;

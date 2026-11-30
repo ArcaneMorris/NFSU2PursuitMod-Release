@@ -29,6 +29,7 @@
 #include <string>
 #include <vector>
 #include <map>
+#include <set>
 #include <functional>
 #include <algorithm>
 #include <ctype.h>
@@ -616,6 +617,51 @@ const char* const kBundles[] = {"GLOBAL\\HUDTEXRACE.BIN", "GLOBAL\\InGameA.bun",
 
 void ApplyLabels(size_t first, size_t end);
 
+// NF20 branding (U2 adaptation, a deliberate departure from MW): optional files in the game's scripts\NFSU2Branding,
+// made by tools/art_override.py. <TEXTURE>.tex stands in for MW's screen texture of that name (FourCC, width, height,
+// size, pixels); strings.txt "from=to" lines are replaced in MW's language strings. Without them: MW's own.
+const char* const kBrandDir = "scripts\\NFSU2Branding\\";
+
+int BrandTexture(const std::string& name) {
+    std::vector<BYTE> d = ReadAll(kBrandDir + name + ".tex");
+    if (d.size() < 16) return 0;
+    const uint32_t fourcc = Rd32(d.data()), w = Rd32(d.data() + 4), h = Rd32(d.data() + 8), size = Rd32(d.data() + 12);
+    if (!w || !h || w > 4096 || h > 4096 || size > d.size() - 16 ||
+        (fourcc != MAKEFOURCC('D', 'X', 'T', '1') && fourcc != MAKEFOURCC('D', 'X', 'T', '3'))) {
+        Log("NF20 branding: %s.tex not usable", name.c_str());
+        return 0;
+    }
+    const int id = overlay::CreateTexture(int(w), int(h), fourcc == MAKEFOURCC('D', 'X', 'T', '1') ? overlay::TEX_DXT1
+                                          : overlay::TEX_DXT3, d.data() + 16, size);
+    Log("NF20 branding: texture %s %ux%u -> %d", name.c_str(), w, h, id);
+    return id;
+}
+
+void BrandStrings(std::map<uint32_t, std::string>& strings) {
+    const std::vector<BYTE> d = ReadAll(std::string(kBrandDir) + "strings.txt");
+    if (d.empty()) return;
+    int changed = 0;
+    std::set<uint32_t> hit;
+    const std::string text(d.begin(), d.end());
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(at, end - at);
+        at = end + 1;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const size_t eq = line.find('=');
+        if (line.empty() || line[0] == ';' || eq == std::string::npos || eq == 0) continue;
+        const std::string from = line.substr(0, eq), to = line.substr(eq + 1);
+        for (auto& s : strings)
+            for (size_t p = s.second.find(from); p != std::string::npos; p = s.second.find(from, p + to.size())) {
+                s.second.replace(p, from.size(), to);
+                hit.insert(s.first);
+                ++changed;
+            }
+    }
+    Log("NF20 branding: %d replacements in %d strings", changed, int(hit.size()));
+}
+
 int Load(const char* mwDir, const char* package) {
     auto known = g_packages.find(package);
     if (known != g_packages.end()) return known->second;
@@ -645,6 +691,13 @@ int Load(const char* mwDir, const char* package) {
     uint32_t fontHash = HashUpper("FONT_MW_BODY");
     want[fontHash] = 0;
     for (auto& w : want) { auto c = g_texCache.find(w.first); if (c != g_texCache.end()) w.second = c->second; }
+    for (size_t i = first; i < g_objs.size(); ++i) {   // NF20: our art instead of MW's, when the file is there
+        const std::string& r = g_objs[i].resName;
+        if (r.empty()) continue;
+        const std::string n = r.substr(0, r.rfind('.'));
+        int& t = want[HashUpper(n)];
+        if (!t) t = BrandTexture(n);
+    }
     bool needed = std::any_of(want.begin(), want.end(), [](const std::pair<const uint32_t, int>& p) { return p.second == 0; });
     for (const char* f : kBundles) {
         if (!needed && g_fontTex) break;
@@ -766,6 +819,7 @@ bool LoadStrings(const char* mwDir, const char* language) {
         }
     });
     Log("mw hud: %d strings from %s.bin", int(g_strings.size()), language);
+    BrandStrings(g_strings);
     ApplyLabels(0, g_objs.size());
     return !g_strings.empty();
 }

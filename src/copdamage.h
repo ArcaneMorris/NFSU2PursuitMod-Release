@@ -23,4 +23,12 @@ void Reset(void* car);
 void Update();
 DWORD Zones(void* car);   // DamageZone::Info value (3 bits per zone), 0 if none
 
+// B100: MW's arrest-scene cop car doors (nfsmw Animation/AnimPlayer.cpp, World/CarRender.cpp). The COPMIDSIZEINT car
+// type draws its four DAMAGE_*_DOOR parts at a blend of the body's closed / open door markers (mw_arrestdoors.h).
+constexpr const char* kNisCopCar = "COPMIDSIZEINT";
+void NisDoorsReset();                                                  // CarRenderInfo ctor: NISCopCarDoorOpenAmount = 0
+void NisDoorStart(int door, float start, float seconds, float end);    // StartCopDoorAnim
+void NisDoorsUpdate(float dt);                                         // UpdateCopDoorPositions
+float NisDoorAmount(int door);
+
 }  // namespace copdamage

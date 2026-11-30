@@ -2,6 +2,7 @@
 
 #include <windows.h>
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #include <algorithm>
@@ -258,6 +259,32 @@ void __cdecl CopTextureUsage(DWORD* usage, int* ride, void* frontend, int flags)
     for (DWORD hash : {0x03C906EFu, 0xE38806E3u, 0x0A155545u, 0xBF19330Cu}) {
         if (count == 0x45) { Log("B43 requests: %s texture list full", name); break; }
         count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, hash);
+    }
+    // B101: MW's lamp replacement names (nfsmw World/CarInfo.cpp ~1783: base "<model>_KIT00_HEADLIGHT" / "_KIT00_BRAKELIGHT",
+    // ReplaceHeadlightHash = _OFF / _ON / _DAMAGE0, glass _GLASS_OFF / _GLASS_ON / _GLASS_DAMAGE0, same for the brake
+    // lights) into U2's slots of the same struct (0x631E20: headlight 0xAC..0xAE, its glass 0xAF..0xB1, brake 0xB2..0xB4,
+    // its glass 0xB5..0xB7, centre brake 0xB8..0xBA, its glass 0xBB..0xBD), which U2's light state update 0x60C940 reads.
+    // U2 builds base "HEADLIGHT" + one suffix for every state. MW's model name: the pvehicle's MODEL (copsuvpatrol: COPSUV,
+    // TECHNICAL_REFERENCE "COPSUVPATROL uses MODEL=COPSUV"); MW's centre brake light uses the brake names (UpdateLightStateTextures). MW requests states 0 and 1.
+    {
+        const char* model = strcmp(name, "COPSUVPATROL") ? name : "COPSUV";
+        auto hash = [](const char* s, DWORD h) { for (; *s; ++s) h = h * 33 + BYTE(*s); return h; };
+        char buf[64];
+        sprintf_s(buf, "%s_KIT00_HEADLIGHT", model);
+        const DWORD head = hash(buf, 0xFFFFFFFF);
+        sprintf_s(buf, "%s_KIT00_BRAKELIGHT", model);
+        const DWORD brake = hash(buf, 0xFFFFFFFF);
+        const char* sfx[6] = {"_OFF", "_ON", "_DAMAGE0", "_GLASS_OFF", "_GLASS_ON", "_GLASS_DAMAGE0"};
+        for (int i = 0; i < 6; ++i) {
+            usage[0xAC + i] = hash(sfx[i], head);
+            usage[0xB2 + i] = usage[0xB8 + i] = hash(sfx[i], brake);
+        }
+        for (int i : {0, 1, 3, 4}) {
+            for (DWORD h : {usage[0xAC + i], usage[0xB2 + i]}) {
+                if (count == 0x45) { Log("B101: %s texture list full", name); break; }
+                count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, h);
+            }
+        }
     }
     usage[0x8A] = DWORD(count);
     if (strstr(GetCommandLineA(), "-wheelaudit"))

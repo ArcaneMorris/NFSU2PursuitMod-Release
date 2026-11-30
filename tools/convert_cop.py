@@ -36,6 +36,46 @@ U2_LIGHTMATS = {  # light materials every U2 traffic car uses (present in U2's m
 }
 assert all(U2_LIGHTMATS[n] == bhash(n) for n in ('WINDSHIELD', 'WINDOWMASK', 'CLEARPLASTIC'))
 MW_GLASS = {bhash(n): n for n in ('WINDSHIELD', 'WINDOWMASK', 'CLEARPLASTIC')}
+# B101 guard: U2's light material library (GLOBAL\GLOBALB.BUN, one chunk 0x135200 per material: +0xC name hash, +0x14
+# name), read by main(); MW light materials it holds are kept by classify()'s default. --u2lib=<path> for another install.
+U2_LIBRARY_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'Need for Speed - Underground 2',
+                               'GLOBAL', 'GLOBALB.BUN')
+U2_LIBRARY = {}
+FALLBACKS = []
+# Group flag values U2's own cars use (all non-cop CARS\*\GEOMETRY.BIN, 2026-11-30).
+U2_FLAGS = {0x4080, 0x4180, 0x14080, 0x14180, 0x1C180, 0xC080, 0xC180, 0x1DD80, 0xDD80}
+# Checked exceptions that stay PLAINNOTHING (each needs its reason; the guard lists everything else):
+KEEP_PLAIN = {}
+PLAIN_FALLBACK = ALLOW_PLAIN = False
+
+
+def read_u2_library(path):
+    if not os.path.isfile(path):
+        sys.exit('U2 light material library not found: %s (pass --u2lib=<GLOBALB.BUN>)' % path)
+    d, o, lib = open(path, 'rb').read(), 0, {}
+    while o + 8 <= len(d):
+        cid, size = struct.unpack_from('<II', d, o)
+        if cid == 0x135200 and size >= 0x34:
+            h = struct.unpack_from('<I', d, o + 8 + 0xC)[0]
+            name = d[o + 8 + 0x14:o + 8 + 0x34].split(b'\0')[0].decode('latin1')
+            if bhash(name) == h:
+                lib[h] = name
+        o += 8 + size
+    if not lib:
+        sys.exit('no light materials read from %s' % path)
+    return lib
+
+
+# B101: MW's lamp light materials (GLOBALB library, same names in U2's)
+MW_LAMP = {bhash(n): n for n in ('HEADLIGHTREFLECTOR', 'BRAKELIGHT', 'HEADLIGHTGLASS')}
+U2_LIGHTMATS.update({n: h for h, n in MW_LAMP.items()})
+# B101 head lamps (live59: U2's HEADLIGHTREFLECTOR is a mirror bowl): the head lamp materials name the mod's cop-only
+# copies with MW's values (gen_lightmats.py COPIES, registered by copdamage.cpp's loader hook). BRAKELIGHT keeps U2's
+# (tail lamps user-confirmed live59).
+from gen_lightmats import COPIES as COP_COPIES, COP_COPY_PREFIX  # noqa: E402  (one list for both tools)
+for _n in COP_COPIES:
+    MW_LAMP[bhash(_n)] = COP_COPY_PREFIX + _n
+    U2_LIGHTMATS[COP_COPY_PREFIX + _n] = bhash(COP_COPY_PREFIX + _n)
 TRAFFIC_GLASS = False   # --trafficglass: every window on U2's TRAFFICWINDOWS (the build before 2026-11-25)
 # MW texture hash -> U2 texture hash (U2 has no copy of these MW-global textures)
 TEXTURE_REMAP = {
@@ -61,13 +101,24 @@ TEXTURE_REMAP = {
 # MW's glass through the name WINDOW_REAR instead of WINDOW_FRONT. MW's CarRenderInfo shows WINDOW_REAR as WINDOW_FRONT
 # (replacement entry REPLACETEX_WINDOW_REAR) and its damage never swaps that entry, while WINDOW_FRONT turns into
 # WINDOW_DAMAGE0 when the front window breaks: under WINDOW_FRONT the lenses would crack with the windscreen.
-LENS_NAMES = ('HEADLIGHT_LEFT', 'HEADLIGHT_RIGHT', 'BRAKELIGHT_LEFT', 'BRAKELIGHT_RIGHT', 'HEADLIGHT_GLASS_LEFT',
-              'HEADLIGHT_GLASS_RIGHT', 'WINDOW_REAR')
+# B101 (2026-11-30): the lenses keep MW's names (MW's CarRenderInfo replaces them with the car's own
+# <CAR>_KIT00_HEADLIGHT_ON / _BRAKELIGHT_OFF / _ON; the mod ports that, copdamage.cpp CopLightStates): drawn as glass they
+# showed a see-through hole. --glasslenses = the old build (lenses as WINDOW_REAR).
+LAMP_NAMES = ('HEADLIGHT_LEFT', 'HEADLIGHT_RIGHT', 'BRAKELIGHT_LEFT', 'BRAKELIGHT_RIGHT', 'HEADLIGHT_GLASS_LEFT',
+              'HEADLIGHT_GLASS_RIGHT')
+LENS_NAMES = LAMP_NAMES + ('WINDOW_REAR',)
 LENS_ALIAS = {}
 
 
-def classify(matname, mw_lightmat=0):
+def classify(matname, mw_lightmat=0, mw_flags=0x4180):
     n = matname.upper()
+    # B101 lamps (playtest live58: lamps flat black): MW's lamp meshes (*_KIT00_BULB, GTO / sport *_KIT00_GLASS) use the
+    # light materials HEADLIGHTREFLECTOR / BRAKELIGHT / HEADLIGHTGLASS, all three in U2's GLOBALB library under the same
+    # names. PLAINNOTHING drew them black over the lamp textures. Keep MW's light material and group flags.
+    if mw_lightmat in MW_LAMP and not PLAIN_FALLBACK:
+        return MW_LAMP[mw_lightmat], mw_flags
+    if 'LIGHT' in n and mw_lightmat == bhash('CLEARPLASTIC') and not PLAIN_FALLBACK:   # MW's broken lamp (DAMAGE1_*_BRAKELIGHT *_CLEAR_PLASTIC)
+        return 'CLEARPLASTIC', mw_flags
     # B93 glass (2026-11-25): MW gives every cop window mesh WINDSHIELD (WINDOW_FRONT / _REAR / _REAR_DEFROST),
     # WINDOWMASK (WINDOW_*_MASK, the black border) or CLEARPLASTIC (door glass WINDOW_TOP), group flags 0x4180.
     # TRAFFICWINDOWS (U2's traffic glass, which has no cabin behind it) drew the panes dark, hiding the B93 cabin
@@ -107,6 +158,22 @@ def classify(matname, mw_lightmat=0):
         return 'INTERIOR', 0x4080
     if n.startswith('DRIVER'):
         return 'DRIVER', 0x4080
+    # B101 future-proofing (user 2026-11-30, after B1 / B50 / B93 / B101 all drew black): everything else keeps MW's own
+    # light material and flags when U2's GLOBALB library has it (same hash = same name); PLAINNOTHING only where MW uses it
+    # or where U2 lacks MW's (FALLBACKS: main() then refuses to write the model). --plainfallback = the old default.
+    # MW's group flags are kept only when U2's own cars use that value (U2_FLAGS).
+    if mw_lightmat in U2_LIBRARY and mw_flags in U2_FLAGS:
+        U2_LIGHTMATS.setdefault(U2_LIBRARY[mw_lightmat], mw_lightmat)
+        return U2_LIBRARY[mw_lightmat], mw_flags
+    # U2 adaptation (B101 guard): DOORLINE is DIABLOHP 0x4180 on MW's copmidsize but 0xA24180 on the other cops, a
+    # value no U2 car uses: MW's own copmidsize flags.
+    if n == 'DOORLINE' and mw_lightmat in U2_LIBRARY:
+        U2_LIGHTMATS.setdefault(U2_LIBRARY[mw_lightmat], mw_lightmat)
+        return U2_LIBRARY[mw_lightmat], 0x4180
+    if n in KEEP_PLAIN:
+        return 'PLAINNOTHING', 0x4180
+    if mw_lightmat and mw_lightmat != U2_LIGHTMATS['PLAINNOTHING'] and not PLAIN_FALLBACK:
+        FALLBACKS.append((matname, mw_lightmat, mw_flags))
     return 'PLAINNOTHING', 0x4180
 
 
@@ -159,7 +226,7 @@ class Merged:
             self.indices += [base + i for i in part]
             tex = solid.textures[mm.diffuse]
             tex = LENS_ALIAS.get(tex) or TEXTURE_REMAP.get(tex, tex)
-            lmname, flags = classify(getattr(mm, 'name', ''), solid.lightmats[mm.lightmat])
+            lmname, flags = classify(getattr(mm, 'name', ''), solid.lightmats[mm.lightmat], getattr(mm, 'flags', 0x4180))
             self.groups.append((mm.bmin, mm.bmax, self._index(self.textures, tex),
                                 self._index(self.lightmats, U2_LIGHTMATS[lmname]), start, n, flags))
 
@@ -397,12 +464,25 @@ def main():
     # B28/NF1: MW's damage parts as separate solids (default); --merged = the old single merged body.
     damage_parts = '--merged' not in sys.argv
     if damage_parts:
-        LENS_ALIAS.update({bhash(n): bhash('WINDOW_REAR') for n in LENS_NAMES})
+        if '--glasslenses' in sys.argv:
+            LENS_ALIAS.update({bhash(n): bhash('WINDOW_REAR') for n in LENS_NAMES})
+        else:   # B101: lamp lenses keep MW's names; WINDOW_REAR as before
+            LENS_ALIAS[bhash('WINDOW_REAR')] = bhash('WINDOW_REAR')
+            for n in LAMP_NAMES:
+                TEXTURE_REMAP.pop(bhash(n), None)
     global TRAFFIC_GLASS
     TRAFFIC_GLASS = '--trafficglass' in sys.argv
     if '--u2driver' in sys.argv:
         TEXTURE_REMAP[0xBF19330C] = bhash('DRIVER')
-    sys.argv = [x for x in sys.argv if x not in ('--mw-tires', '--u2-tires', '--merged', '--trafficglass', '--u2driver')]
+    global PLAIN_FALLBACK, ALLOW_PLAIN
+    PLAIN_FALLBACK = '--plainfallback' in sys.argv
+    ALLOW_PLAIN = PLAIN_FALLBACK or '--allow-plainnothing' in sys.argv
+    lib = next((x.split('=', 1)[1] for x in sys.argv if x.startswith('--u2lib=')), U2_LIBRARY_PATH)
+    if not PLAIN_FALLBACK:
+        U2_LIBRARY.update(read_u2_library(lib))
+    sys.argv = [x for x in sys.argv if x not in ('--mw-tires', '--u2-tires', '--merged', '--trafficglass', '--u2driver',
+                                                 '--glasslenses', '--plainfallback', '--allow-plainnothing')
+                and not x.startswith('--u2lib=')]
     mw_dir, mw_name, u2_dir, out_dir = sys.argv[1:5]
     # The car is named after the output folder; the U2 template car keeps its own names (e.g. a COPMIDSIZE car
     # type built on 4DR_SEDAN02's layout, loaded next to the real 4DR_SEDAN02).
@@ -427,6 +507,12 @@ def main():
         fit = (a, u2_front - a * mw_front)
         print('wheelbase fit: x * %.3f %+.3f' % fit)
     mw = read_mw(os.path.join(mw_dir, 'GEOMETRY.BIN'))
+    # B100: COPMIDSIZEINT (MW's arrest-scene cop car) names its intact body KIT00_BODY, not KIT00_DAMAGE0_BODY; it plays the
+    # same part, so it takes that name here (its door parts are hinge-local: src/copdamage.cpp places them on its markers).
+    if not any(re.match(r'%s_KIT00_DAMAGE0_BODY_[A-E]$' % mw_name, s.name) for s in mw):
+        for s in mw:
+            if re.match(r'%s_KIT00_BODY_[A-E]$' % mw_name, s.name):
+                s.name = s.name.replace('_KIT00_BODY_', '_KIT00_DAMAGE0_BODY_')
     mw_markers = {re.match(r'.*_([A-E])$', s.name).group(1): s.markers for s in mw
                   if re.match(r'%s_KIT00_DAMAGE0_BODY_[A-E]$' % mw_name, s.name) and getattr(s, 'markers', None)}
     hdr, tsol, tail = read_template(os.path.join(u2_dir, 'GEOMETRY.BIN'))
@@ -554,6 +640,13 @@ def main():
     for (t, g) in built:
         assert len(g.verts) // 36 < 65536, t['name']
 
+    if FALLBACKS:   # B101 guard: never write a model with a silent PLAINNOTHING substitution
+        print('PLAINNOTHING GUARD: MW light materials missing from U2\'s library (mesh material, MW hash):')
+        for name, h, f in sorted(set(FALLBACKS)):
+            print('  %s light material %08X%s, flags 0x%X%s' % (name, h, '' if h in U2_LIBRARY else ' (not in U2)', f,
+                                                             '' if f in U2_FLAGS else ' (not a U2 value)'))
+        if not ALLOW_PLAIN:
+            sys.exit('not written: map these in classify() (or pass --allow-plainnothing after checking them)')
     os.makedirs(out_dir, exist_ok=True)
     open(os.path.join(out_dir, 'GEOMETRY.BIN'), 'wb').write(out)
     # Textures go into U2's shared CARS/TEXTURES.BIN (build_textures.py); the slot's own pack stays empty.

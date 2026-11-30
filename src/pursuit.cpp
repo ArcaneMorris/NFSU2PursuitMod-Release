@@ -3153,7 +3153,9 @@ float ApplyCollisionReaction(Cop& c, const CarInfo& ci, const Vec3& dvCop, const
     if (!(r3 > 0.0f)) return 1.0f;
     const float m = *reinterpret_cast<const float*>(rb + 0x164), mp = *reinterpret_cast<const float*>(prb + 0x164);
     if (!(m > 0.0f && mp > 0.0f)) return 1.0f;
-    const float k = r3 * (m + mp) / (r3 * m + mp);
+    // NF14: during the Speedbreaker U2's contact ran with the player's collision mass (MW: twice its mass)
+    const float mpc = mp * speedbreaker::CollisionMassScale();
+    const float k = r3 * (m + mpc) / (r3 * m + mpc);
     auto add = [](BYTE* body, float mass, const Vec3& dv, const Vec3& dL, float scale) {
         float* mom = reinterpret_cast<float*>(body + kRbMomentum);
         float* vel = reinterpret_cast<float*>(body + kRbVelocity);
@@ -3193,7 +3195,7 @@ float ApplyCollisionReaction(Cop& c, const CarInfo& ci, const Vec3& dvCop, const
     const float closing = Dot(vCopPrev - g_playerPrevBodyVel, n);
     float jn = 0.0f;
     if (r0 > 0.0f && closing > 0.0f) {
-        jn = r0 * closing * (r3 * m * mp / (r3 * m + mp));
+        jn = r0 * closing * (r3 * m * mpc / (r3 * m + mpc));
         auto push = [](BYTE* body, float mass, const Vec3& dv) {
             float* mom = reinterpret_cast<float*>(body + kRbMomentum);
             float* vel = reinterpret_cast<float*>(body + kRbVelocity);
@@ -3201,7 +3203,7 @@ float ApplyCollisionReaction(Cop& c, const CarInfo& ci, const Vec3& dvCop, const
             for (int i = 0; i < 3; ++i) { vel[i] += a[i]; mom[i] += mass * a[i]; }
         };
         push(rb, m, n * (-jn / (r3 * m)));
-        push(prb, mp, n * (jn / mp));
+        push(prb, mp, n * (jn / mpc));
     }
     if (c.car == g_pitCar) { g_pitZone = zone; g_pitR3 = r3; g_pitK = k; ++g_pitReactions; }
     static const char* kZone[] = {"rear side", "front side", "front", "rear"};
@@ -7773,6 +7775,9 @@ void UpdatePursuit(float dt) {
     {
         const mw::HeatLevel& h = H();
         for (int i = 0; i < h.numCopTypes; ++i) carpool::RequestModel(carpool::CopTypeByName(h.cops[i].vehicle));
+        // B100 (U2 adaptation): MW loads its arrest car (COPMIDSIZEINT) for the scene; here it streams with the pursuit
+        // so it is in when a bust starts the scene (arrest.cpp)
+        carpool::RequestModel(carpool::CopTypeByName(copdamage::kNisCopCar));
         if (!g_rbPending) {
             if (ActiveCopVehicles() < kMaxCopsInWorld) {
                 int pick = PickNextUnit();
@@ -9806,7 +9811,8 @@ void UpdateBreakers(float dt) {
     std::vector<BreakerHitter> hitters;
     // L32: MW's EBecomeAICar turns the player's object collisions off for the moment (IRBVehicle::EnableObjectCollisions
     // (false): RBVehicle::CanCollideWith false against every other rigid body, smackables included)
-    if (!arrest::MomentAiDriving()) hitters.push_back({g_playerCar, g_playerPos, g_vel, g_heading, massOf(g_playerCar), true});
+    if (!arrest::MomentAiDriving()) hitters.push_back({g_playerCar, g_playerPos, g_vel, g_heading,
+                                                           massOf(g_playerCar) * speedbreaker::CollisionMassScale(), true});   // NF14: MW's collision mass
     auto addCop = [&](void* car) {
         if (!car) return;
         if (const CarInfo* ci = InfoFor(car)) hitters.push_back({car, ci->pos, ci->vel, ci->heading, massOf(car), false});
@@ -10472,7 +10478,7 @@ void DrawMostWantedHud() {
         if (bgtest::On() && strstr(GetCommandLineA(), "-shots")) {   // NF15 evidence: the screens with what is behind them
             static DWORD shotAt = 0;
             static int shots = 0;
-            if (shots < 12 && GetTickCount() - shotAt > 1500) {
+            if (shots < 40 && GetTickCount() - shotAt > 1500) {   // (a bust's ticket comes after the escapes' pages)
                 shotAt = GetTickCount();
                 char path[48];
                 sprintf_s(path, "scripts\\shot_results_%02d.bmp", shots++);
@@ -10878,6 +10884,36 @@ unsigned long __fastcall EngageAvailableHook(void* self, void*) {
         return 0;
     }
     return reinterpret_cast<unsigned long(__fastcall*)(void*, void*)>(g_origEngageAvailable)(self, nullptr);
+}
+
+// NF19 (user 2026-11-30; U2 adaptation): while a chase blocks entry (EngageBlocked), U2's minimap leaves the race
+// events out. U2's minimap update 0x4CA840 asks 0x4CA6D0 (element) whether to draw each icon (its one call, 0x4CAD16);
+// the element's icon (+0x1C) has its kind at +4, and kinds 0x0C..0x12 are the race event markers (0x4AC1E0 of 0x5002E0's
+// race kinds). In cooldown they show again (a race can be entered then).
+unsigned long g_origMinimapIconShown = 0;
+unsigned long* MinimapIconOriginal() { return &g_origMinimapIconShown; }
+bool __fastcall MinimapIconHook(unsigned char* element) {
+    __try {
+        const BYTE* icon = *reinterpret_cast<BYTE**>(element + 0x1C);
+        const unsigned kind = icon ? *reinterpret_cast<const unsigned*>(icon + 4) : 0;
+        {   // diagnostic: each icon kind the minimap asks about, once
+            static unsigned long seen = 0;
+            if (kind < 32 && !(seen & (1ul << kind))) { seen |= 1ul << kind; Log("NF19: minimap asks about icon kind %u", kind); }
+        }
+        if (kind >= 0x0C && kind <= 0x12) {
+            static int hidden = 0, shown = 0;
+            static DWORD loggedAt = 0;
+            const bool hide = EngageBlocked();
+            ++(hide ? hidden : shown);
+            if (GetTickCount() - loggedAt > 5000) {
+                loggedAt = GetTickCount();
+                Log("NF19: race icons on the minimap, last 5 s: %d draws shown, %d hidden (chase %d)", shown, hidden, int(hide));
+                hidden = shown = 0;
+            }
+            if (hide) return false;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    return reinterpret_cast<bool(__fastcall*)(void*)>(g_origMinimapIconShown)(element);
 }
 
 void ServicePendingShopEntry() {

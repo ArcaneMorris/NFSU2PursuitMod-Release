@@ -12,6 +12,10 @@ namespace speedbreaker {
 void Tick(bool allowed, bool nis);
 float Charge();          // 0..1 (MW LocalPlayer +0x84, the HUD meter's value)
 bool Active();           // MW InGameBreaker
+float CollisionMassScale();   // the player's mass factor in body-body collisions: MW's 2 while Active, else 1
+// U2's body pair solver 0x5AF0E0 (its one call, 0x5B2784): MW's Speedbreaker collision mass
+void __fastcall PairSolveHook(unsigned char* pair);
+unsigned long* PairSolveOriginal();
 float SimSpeed();        // the speed written to U2 (1 = normal)
 void Reset(bool full);   // MW ResetGameBreaker: charge full or empty, Speedbreaker off
 void Restore();          // normal speed back in U2 (mod off / unload)

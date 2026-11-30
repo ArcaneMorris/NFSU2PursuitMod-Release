@@ -9,6 +9,7 @@
 - The load cache (GlobalMemoryFile.bin) is regenerated so its cached pack header matches.
 Every cop goes into one pack, built from the backup's original CARS/TEXTURES.BIN.
 usage: python build_cop_textures.py <MW root> <U2 root> <backup dir> <out dir> <template car> <cop car> [<cop car> ...]
+       [--art <dir>]   (NF20: e.g. ..\art\textures, our artwork over named textures)
 (a cop car may be SLOT=MWCAR: the slot's skins from another MW car's model, e.g. COPSUVPATROL=COPSUV)
 """
 import os
@@ -110,6 +111,12 @@ def place_after(textures, base):
 
 
 def main():
+    art = {}
+    if '--art' in sys.argv:   # NF20: our artwork over MW cop textures (art_override.py); without it the pack is MW's
+        import art_override
+        k = sys.argv.index('--art')
+        art = art_override.load(sys.argv[k + 1])
+        del sys.argv[k:k + 2]
     mw, u2, backup, out, template = sys.argv[1:6]
     cars = [c.upper() for c in sys.argv[6:]]
     base_pack = os.path.join(backup, 'CARS', 'TEXTURES.BIN')
@@ -151,6 +158,11 @@ def main():
                     added.add(t.hash)
         missing = [n for h, n in wanted.items() if h not in added]
         assert not missing, (bundle, missing)
+    if art:
+        missing = [v[0] for h, v in art.items() if h not in added and art_override.in_pack(v[0])]
+        assert not missing, ('art for textures not in the pack', missing)
+        extra = [art_override.apply(t, art[t.hash]) if t.hash in art else t for t in extra]
+        print('art: %s' % ', '.join(sorted({v[0] for h, v in art.items() if h in added})))
     extra = place_after(extra + replace, u2tex)
     replace = extra[len(extra) - len(replace):]
     extra = extra[:len(extra) - len(replace)]

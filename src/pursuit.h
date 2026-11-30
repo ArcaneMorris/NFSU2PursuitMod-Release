@@ -14,6 +14,8 @@ bool __cdecl ShopEnterHook();
 // NF12: an active chase (not cooldown) in career free roam, when shop / garage entry is blocked: U2's engage prompt
 // widget is hidden through its HUD mask bit (photomode::HudMaskHook)
 bool EngageBlocked();
+bool __fastcall MinimapIconHook(unsigned char* element);   // NF19: no race icons on the minimap in a chase
+unsigned long* MinimapIconOriginal();
 unsigned long __fastcall EngageAvailableHook(void* self, void*);
 unsigned long* EngageAvailableOriginal();
 unsigned long* ShopEnterOriginal();

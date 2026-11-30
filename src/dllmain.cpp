@@ -481,6 +481,11 @@ void Init(HMODULE self) {
         Detour(0x5278F0, reinterpret_cast<void*>(&pursuit::EngageAvailableHook), 9, pursuit::EngageAvailableOriginal()))
         Log("NF12: engage-trigger check hooked (engage key ignored during a chase)");
     else Log("NF12: engage-trigger hook unavailable (signature mismatch or detour failed)");
+    // NF19: the minimap's per-icon "draw it?" call (0x4CAD16 -> 0x4CA6D0, element in ecx)
+    if (Matches(0x4CAD16, "e8b5f9ffff") &&
+        PatchCall(0x4CAD16, reinterpret_cast<void*>(&pursuit::MinimapIconHook), pursuit::MinimapIconOriginal()))
+        Log("NF19: minimap icon call hooked (race icons hidden during a chase)");
+    else Log("NF19: minimap icon hook unavailable (signature mismatch)");
     // L32: U2's per-frame pose of a scene-bound car (0x439240 -> 0x4309D0), skipped for the player while MW's AI
     // drives it in a breaker moment (arrest.cpp)
     if (Matches(0x4392C5, "e80677ffff") && PatchCall(0x4392C5, reinterpret_cast<void*>(&arrest::SceneCarDriveHook), arrest::SceneCarDriveOriginal()))
@@ -545,6 +550,8 @@ void Init(HMODULE self) {
         Log("crash camera gates hooked: NF14 no traffic-crash camera during Speedbreaker");
     if (Detour(0x59FB70, reinterpret_cast<void*>(&pursuit::BodyContactHook), 6, pursuit::BodyContactOriginal()))
         Log("body contact event hooked: B60 MW reaction zone from the contact point and impulse");
+    if (PatchCall(0x5B2784, reinterpret_cast<void*>(&speedbreaker::PairSolveHook), speedbreaker::PairSolveOriginal()))
+        Log("body pair solver hooked: NF14 Speedbreaker collision mass");
     if (Detour(0x59DEF0, reinterpret_cast<void*>(&speedbreaker::PhysSteerHook), 6, speedbreaker::PhysSteerOriginal()) &&
         Detour(0x5ABDF0, reinterpret_cast<void*>(&speedbreaker::PhysWheelsHook), 6, speedbreaker::PhysWheelsOriginal()))
         Log("PhysMov steering and wheel pass hooked: NF14 Speedbreaker handling on the player's simulator");

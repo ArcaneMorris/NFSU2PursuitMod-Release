@@ -236,6 +236,118 @@ bool PlayerBodyIs(const BYTE* body) {
 
 }  // namespace
 
+// ---- collision mass. MW's EPursuitBreaker ctor 0x641670 gives the player IRBVehicle::SetCollisionMass(body mass x
+// [0x901AEC] = Tweak_GameBreakerCollisionMass 2) while the Speedbreaker is on; RBVehicle::ModifyCollision(RigidBody)
+// (PC 0x69AE30) then uses that mass, and the inertia scaled the same, for every collision with another body (not the
+// world), without changing the car's driving. U2 adaptation: U2's collision has no per-contact copy of the mass, so
+// the player's rigid body (mass +0x164, inverse +0x168, inverse inertia +0x170 / +0x1B0, momenta +0x70 / +0x80) is
+// scaled for U2's pair solver only (0x5AF0E0; this: sides +0xC / +0x10, side type +0x11 with 0 = car, its Car at
+// +0x130, inverse mass = vt+0x5C) and restored after it; both momentum scalings leave the velocity as it was.
+// U2 shrinks the impulse a light car takes (its car side, vt 0x7A2470, vt+0x50 0x5A0B00: linear and angular x
+// mass / 1.85 t [0x7A1884] below that mass), which the doubled mass would lift: the player's momentum change is put
+// back on U2's factor for its own mass, so MW's doubling comes on top of U2's rule (logs/2026-11-30-bg-sb-mass).
+namespace {
+constexpr float kCollisionMass = 2.0f;
+constexpr DWORD kU2CarSideVtable = 0x7A2470;
+// 0x5A0B00's factor on a car's impulse
+float U2LightCarFactor(float invMass) {
+    const float floorInv = 1.0f / *reinterpret_cast<const float*>(0x7A1884);   // 1.85
+    return invMass > floorInv ? floorInv / invMass : 1.0f;
+}
+unsigned long g_origPairSolve = 0;
+struct ScaledBody { BYTE* rb; float mass, invMass, tensor[32], momentum[3], angular[3], factor; };
+
+void ScaleMomenta(BYTE* rb, float f) {
+    float* p = reinterpret_cast<float*>(rb + game::kRbMomentum);
+    float* l = reinterpret_cast<float*>(rb + game::kRbAngMomentum);
+    for (int k = 0; k < 3; ++k) { p[k] *= f; l[k] *= f; }
+}
+
+float MomentumChange(const BYTE* rb, const float* before) {
+    const float* p = reinterpret_cast<const float*>(rb + game::kRbMomentum);
+    const float d[3] = {p[0] - before[0], p[1] - before[1], p[2] - before[2]};
+    return sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+}
+}  // namespace
+
+float CollisionMassScale() { return g_in ? kCollisionMass : 1.0f; }
+unsigned long* PairSolveOriginal() { return &g_origPairSolve; }
+
+void __fastcall PairSolveHook(unsigned char* pair) {
+    ScaledBody s{};
+    BYTE* rb = nullptr;       // the player's body, when the player is in this pair
+    BYTE* otherRb = nullptr;  // the other side's body, when it is a car (log)
+    float before[3] = {}, otherBefore[3] = {}, otherInv = 0.0f;
+    int otherType = -1;
+    __try {
+        void* car = game::PlayerCar();
+        BYTE* side[2] = {*reinterpret_cast<BYTE**>(pair + 0xC), *reinterpret_cast<BYTE**>(pair + 0x10)};
+        for (int i = 0; car && i < 2; ++i) {
+            if (side[i][0x11] != 0 || *reinterpret_cast<void**>(side[i] + 0x130) != car) continue;
+            BYTE* o = side[1 - i];
+            typedef float(__thiscall * InvMassFn)(void*);
+            otherInv = (*reinterpret_cast<InvMassFn**>(o))[0x5C / 4](o);
+            otherType = o[0x11];
+            rb = game::RigidBody(car);
+            if (otherType == 0) otherRb = game::RigidBody(*reinterpret_cast<void**>(o + 0x130));
+            if (rb) memcpy(before, rb + game::kRbMomentum, sizeof before);
+            if (otherRb) memcpy(otherBefore, otherRb + game::kRbMomentum, sizeof otherBefore);
+            if (rb && g_in && otherInv > 0.0f) {   // an immovable other side = MW's world: no collision mass
+                s.mass = *reinterpret_cast<float*>(rb + 0x164);
+                s.invMass = *reinterpret_cast<float*>(rb + game::kRbInvMass);
+                memcpy(s.tensor, rb + 0x170, 64);
+                memcpy(s.tensor + 16, rb + 0x1B0, 64);
+                memcpy(s.momentum, rb + game::kRbMomentum, sizeof s.momentum);
+                memcpy(s.angular, rb + game::kRbAngMomentum, sizeof s.angular);
+                s.factor = *reinterpret_cast<const DWORD*>(side[i]) == kU2CarSideVtable
+                               ? U2LightCarFactor(s.invMass) / U2LightCarFactor(s.invMass / kCollisionMass) : 1.0f;
+                s.rb = rb;
+                *reinterpret_cast<float*>(rb + 0x164) = s.mass * kCollisionMass;
+                *reinterpret_cast<float*>(rb + game::kRbInvMass) = s.invMass / kCollisionMass;
+                for (int k = 0; k < 16; ++k) {
+                    reinterpret_cast<float*>(rb + 0x170)[k] = s.tensor[k] / kCollisionMass;
+                    reinterpret_cast<float*>(rb + 0x1B0)[k] = s.tensor[16 + k] / kCollisionMass;
+                }
+                ScaleMomenta(rb, kCollisionMass);
+            }
+            break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { if (!s.rb) rb = nullptr; }
+    reinterpret_cast<void(__fastcall*)(unsigned char*)>(g_origPairSolve)(pair);
+    if (!rb) return;
+    __try {
+        if (s.rb) {
+            *reinterpret_cast<float*>(s.rb + 0x164) = s.mass;
+            *reinterpret_cast<float*>(s.rb + game::kRbInvMass) = s.invMass;
+            memcpy(s.rb + 0x170, s.tensor, 64);
+            memcpy(s.rb + 0x1B0, s.tensor + 16, 64);
+            ScaleMomenta(s.rb, 1.0f / kCollisionMass);
+            float* p = reinterpret_cast<float*>(s.rb + game::kRbMomentum);
+            float* l = reinterpret_cast<float*>(s.rb + game::kRbAngMomentum);
+            for (int k = 0; k < 3; ++k) {
+                p[k] = s.momentum[k] + (p[k] - s.momentum[k]) * s.factor;
+                l[k] = s.angular[k] + (l[k] - s.angular[k]) * s.factor;
+            }
+        }
+        // evidence: the momentum each car took from this solve (U2 alone: player / other = the player's factor over
+        // the other's, 0.67 against a car of 1.85 t or more; with MW's mass half that)
+        const float dp = MomentumChange(rb, before);
+        const float dpo = otherRb ? MomentumChange(otherRb, otherBefore) : 0.0f;
+        static int logs[2] = {};
+        int& n = logs[s.rb ? 1 : 0];
+        if (otherRb && n < 30 && dp > 0.3f) {
+            ++n;
+            const float* p = reinterpret_cast<const float*>(rb + game::kRbMomentum);
+            const float* v = reinterpret_cast<const float*>(rb + game::kRbVelocity);
+            Log("NF14 collision: player mass x%.0f (mass %.3f, inverse %.3f, momentum %.2f, speed %.2f), other type %d inverse %.3f, "
+                "momentum change player %.3f other %.3f (ratio %.2f, U2 factor %.2f)", s.rb ? kCollisionMass : 1.0f,
+                *reinterpret_cast<const float*>(rb + 0x164), *reinterpret_cast<const float*>(rb + game::kRbInvMass),
+                sqrtf(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]), sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), otherType, otherInv,
+                dp, dpo, dpo > 0.01f ? dp / dpo : -1.0f, s.rb ? s.factor : 1.0f);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 bool Init(const char* mwDir, float volume) {
     g_cueVolume = fmaxf(0.0f, fminf(1.0f, volume));
     uint32_t sStart = 0, sEnd = 0, offset = 0;
@@ -541,7 +653,9 @@ void Tick(bool allowed, bool nis) {
         testState = 1; testAt = now + (at ? DWORD(atoi(at + 6)) * 1000 : 20000);
         if (shots) overlay::RequestShot("scripts\\shot_sb_full.bmp");
     }
-    else if (testState == 1 && now >= testAt) { press = true; testState = 2; testAt = now + 8000; Log("NF14 test: toggle (on)"); }
+    else if (testState == 1 && now >= testAt && mph >= 35.0f) {   // (a speed CanDoGameBreaker accepts)
+        press = true; testState = 2; testAt = now + (strstr(GetCommandLineA(), "-sblong") ? 600000 : 8000); Log("NF14 test: toggle (on)");
+    }
     else if (testState == 2 && now >= testAt - 2000 && !testReal) {   // 2 s in: measure the clocks for 1 s
         testReal = now; testSim = game::SimSeconds();
         if (shots) overlay::RequestShot("scripts\\shot_sb_on.bmp");
@@ -573,7 +687,9 @@ void Tick(bool allowed, bool nis) {
 
     // LocalPlayer::DoGameBreaker(dT, dT_real): drain by real time, recharge by simulation time above 100 mph
     const float simDt = realDt * g_speed;
-    if (!CanDo(nis, mph)) Set(false, nis ? "cinematic" : "under 30 mph");
+    const bool testHold = testState == 2 && strstr(GetCommandLineA(), "-sblong");   // test: on at any speed, never empties
+    if (!CanDo(nis, mph) && !testHold) Set(false, nis ? "cinematic" : "under 30 mph");
+    else if (g_in && testHold) g_charge = 1.0f;
     else if (g_in) g_charge = fmaxf(g_charge - realDt * 0.1f, 0.0f);
     else if (mph > 100.0f) g_charge = fminf(g_charge + simDt / 25.0f, 1.0f);
     if (g_charge <= 0.0f) Set(false, "empty");

@@ -20,7 +20,10 @@ from vlt import hash32  # noqa: E402
 from gen_copphysics import boost  # noqa: E402
 
 CARS = ['copmidsize', 'copghost', 'copgto', 'copgtoghost', 'copsporthench', 'copsportghost', 'copsuvpatrol',
-        'copsport', 'copsuv', 'copsuvl']
+        'copsport', 'copsuv', 'copsuvl', 'copmidsize_nis']
+# B100: copmidsize_nis is the arrest scene's cop1 (NISActivity::PrepareVehicles, MODEL COPMIDSIZEINT); its row and U2 car
+# type take the model's name. Models a pvehicle can name besides the CARS themselves:
+MODELS = CARS + ['copmidsizeint']
 
 
 def collections(v):
@@ -48,8 +51,11 @@ def body_box(car_dir, name):
     if not os.path.exists(path):
         return [0.0] * 6
     g = convert_cop.Merged()
-    for s in read_mw(path):
-        m = re.match(r'%s_KIT00_(DAMAGE0_.+|DRIVER)_A$' % name, s.name)
+    solids = read_mw(path)
+    # B100: COPMIDSIZEINT names its body KIT00_BODY (no KIT00_DAMAGE0_BODY); as convert_cop.py, it counts as that part
+    body = 'BODY' if not any(re.match(r'%s_KIT00_DAMAGE0_BODY_A$' % name, s.name) for s in solids) else 'DAMAGE0_BODY'
+    for s in solids:
+        m = re.match(r'%s_KIT00_(DAMAGE0_.+|DRIVER|%s)_A$' % (name, body), s.name)
         if m and not m.group(1).endswith('_E'):
             g.add(s)
     return list(g.bmin) + list(g.bmax)
@@ -116,7 +122,7 @@ def main():
         mref = pv.get('MODEL')
         if isinstance(mref, str) and len(mref) >= 24:
             mkey = struct.unpack('<I', bytes.fromhex(mref)[8:12])[0]
-            model = next((m for m in CARS if hash32(m.upper()) == mkey), car)
+            model = next((m for m in MODELS if hash32(m.upper()) == mkey), car)
         ecar = get('ecar', model) or get('ecar', car) or {}
         wheels = []
         for w in (ecar.get('TireOffsets') or [])[:4]:
@@ -156,7 +162,7 @@ def main():
         torque = floats(engine['TORQUE'], 9)
         gears = (floats(trans['GEAR_RATIO'], 8) + [0.0] * 8)[:8]
         tensor = (floats(pv.get('TENSOR_SCALE', '0000803f0000803f0000803f'), 3) + [1.0] * 3)[:3]
-        rows.append((car.upper(), float(pv['MASS']), tensor, torque, float(engine['IDLE']), float(engine['RED_LINE']),
+        rows.append(((model if car.endswith('_nis') else car).upper(), float(pv['MASS']), tensor, torque, float(engine['IDLE']), float(engine['RED_LINE']),
                      float(engine['MAX_RPM']), float(trans['FINAL_GEAR']), float(trans['TORQUE_SPLIT']), gears,
                      float(ai.get('AccelerationMultiplier', 1.0)), en, trn, boosts, iname, grip, tname,
                      tgrip, susp, axles, cname, wheels, box, dmg, zones, dname, react, pit,

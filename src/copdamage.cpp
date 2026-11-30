@@ -27,6 +27,7 @@
 //  - ApplyDamage rebuilds only the damage slots: U2's UpdateCarParts cannot run twice on a live CarRenderInfo (ApplyDamage).
 #include "copdamage.h"
 
+#include <algorithm>
 #include <map>
 #include <array>
 #include <vector>
@@ -38,6 +39,8 @@
 #include "mw_damageseq.h"
 #include "mw_carfragments.h"
 #include "mw_lightmats.h"
+#include "mw_arrestdoors.h"
+#include <math.h>
 #include "breakerpieces.h"
 #include "overlay.h"
 
@@ -583,10 +586,56 @@ __declspec(naked) void CarRenderHook() {
     }
 }
 
+// B101: MW's CarRenderInfo::UpdateLightStateTextures (nfsmw World/CarRender.cpp ~2110), which MW's renderer runs for every
+// car. U2 runs its own version (0x60C940, the same function in U2's table order: headlight 26 / 27, brake 28..30, headlight
+// glass 31 / 32, brake glass 33..35, the OLD_ copies 36..45) only in the player's renderer (call 0x621079); the cops go
+// through the traffic renderer, which never calls it. Port: for a cop, 0x60C940 (headlights always on, brake lights from
+// the car's brake light flag +0x944 or ForceBrakelightsOn 0x8A1BF4), then MW's two differences: a broken brake light
+// (IsLightBroken, VehicleFX LIGHT_LBRAKE 8 / RBRAKE 16 / CBRAKE 32) is off, the centre one has its own state (U2: always
+// state 0), and the headlight glass shows WINDOW_FRONT's current name (entry 13), not the glass texture. Names from
+// carpool's CopTextureUsage (MW's).
+constexpr int RT_HEAD_GLASS_L = 31, RT_HEAD_GLASS_R = 32, RT_OLD = 10;
+void __fastcall CopLightStates(BYTE* ri) {
+    __try {
+        const BYTE* ride = *reinterpret_cast<BYTE* const*>(ri + kRiRide);
+        if (!ride || !carpool::IsCopType(*reinterpret_cast<const int*>(ride))) return;
+        reinterpret_cast<void(__fastcall*)(BYTE*)>(0x60C940)(ri);
+        BYTE* car = *reinterpret_cast<BYTE**>(ri + kRiCar);
+        const bool on = car && car[0x944];
+        const DWORD broken = car ? BrokenLights(car) : 0;
+        int state[3] = {!(broken & 8) && on, !(broken & 16) && on, !(broken & 32) && on};   // left, right, centre
+        if (*reinterpret_cast<const int*>(0x8A1BF4)) state[0] = state[1] = 1;               // ForceBrakelightsOn: not the centre
+        const DWORD* usage = reinterpret_cast<const DWORD*>(ri + 0x40);                    // 0x631E20's struct at ri +0x40
+        const int light[3] = {0xB2, 0xB2, 0xB8}, glass[3] = {0xB5, 0xB5, 0xBB};
+        for (int i = 0; i < 3; ++i) {
+            for (int e : {28 + i, 28 + i + RT_OLD}) SetNewNameHash(ri, e, usage[light[i] + state[i]]);
+            for (int e : {33 + i, 33 + i + RT_OLD}) SetNewNameHash(ri, e, usage[glass[i] + state[i]]);
+        }
+        const DWORD windscreen = reinterpret_cast<const DWORD*>(ri + kRiMasterTable)[REPLACETEX_WINDOW_FRONT * 4 + 1];
+        for (int e : {RT_HEAD_GLASS_L, RT_HEAD_GLASS_R, RT_HEAD_GLASS_L + RT_OLD, RT_HEAD_GLASS_R + RT_OLD})
+            SetNewNameHash(ri, e, windscreen);
+        static std::vector<int> logged, loggedOn;   // evidence: each type's first draw, and its first with the brake lights on
+        const int type = *reinterpret_cast<const int*>(ride);
+        std::vector<int>& list = on ? loggedOn : logged;
+        if (std::find(list.begin(), list.end(), type) == list.end()) {
+            list.push_back(type);
+            const DWORD* t = reinterpret_cast<const DWORD*>(ri + kRiMasterTable);
+            auto find = reinterpret_cast<void*(__cdecl*)(DWORD, int, int)>(0x4901D0);   // FindTextureInfo
+            Log("B101: %s lamps: head %08X->%08X (loaded %p, entry tex %08X), brake %08X->%08X (loaded %p, entry tex %08X) "
+                "(brake flag %d), head glass ->%08X", carpool::CopTypeName(type), t[26 * 4], t[26 * 4 + 1],
+                find(t[26 * 4 + 1], 0, 0), t[26 * 4 + 2], t[28 * 4], t[28 * 4 + 1], find(t[28 * 4 + 1], 0, 0), t[28 * 4 + 2],
+                int(on), t[31 * 4 + 1]);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
 __declspec(naked) void TrafficRenderHook() {
     __asm {
         mov g_curRi, ecx
         mov byte ptr g_fragPending, 1
+        push ecx
+        call CopLightStates
+        pop ecx
         jmp g_trafficTramp
     }
 }
@@ -681,6 +730,94 @@ float* SwingMatrix(const State& s, BYTE* ri, BYTE* model, float* m) {
                 out[i * 4 + k] = L[i][0] * m[k] + L[i][1] * m[4 + k] + L[i][2] * m[8 + k] + (i == 3 ? m[12 + k] : 0.0f);
             out[i * 4 + 3] = m[i * 4 + 3];
         }
+        return out;
+    }
+    return m;
+}
+
+// ---- B100: the arrest-scene cop car's doors (nfsmw World/CarRender.cpp, Animation/AnimPlayer.cpp) ----------------------
+// MW: IsNISCopCar(type) = CARTYPE_COPMIDSIZEINT. Its CarRenderInfo reads FRONT_LEFT_DOOR / FRONT_RIGHT_DOOR /
+// REAR_RIGHT_DOOR / REAR_LEFT_DOOR and the _OPEN twins from the body model (doors 0..3), and its renderer draws
+// CARSLOTID_DAMAGE_LEFT_DOOR (0) / RIGHT_DOOR (1) / RIGHT_REAR_DOOR (2) / LEFT_REAR_DOOR (3) with
+// finalmat = blend * world: the closed marker at amount 0, the open one at 1, else closed.Slerp(open, amount) with the
+// translations mixed linearly. The door parts are modelled about their hinge (their geometry is hinge-local), so the
+// markers place them. U2 adaptation: the parts sit in the free U2 slots LoadDamageParts gives them; the blend goes on
+// the matrix of their draw (DrawPartHook). Markers from MW's data (mw_arrestdoors.h).
+float g_nisDoorAmount[4] = {};                                   // NISCopCarDoorOpenAmount
+float g_doorAnimTime[4] = {}, g_doorAnimLength[4] = {}, g_doorAnimStart[4] = {}, g_doorAnimDelta[4] = {};
+std::map<BYTE*, std::array<int, 4>> g_nisDoorPos;               // NIS car render info -> model table position per door
+int g_nisDoorDraws = 0;                                          // door draws with a marker matrix (evidence)
+constexpr int kNisDoorSlot[4] = {S_LEFT_DOOR, S_RIGHT_DOOR, S_RIGHT_REAR_DOOR, S_LEFT_REAR_DOOR};
+
+void MatToQuat(const float* m, float q[4]) {   // m: the 3x3 of a 4x4 (any consistent convention; QuatToMat inverts it)
+    const float tr = m[0] + m[5] + m[10];
+    if (tr > 0.0f) {
+        const float s = sqrtf(tr + 1.0f) * 2.0f;
+        q[3] = 0.25f * s; q[0] = (m[6] - m[9]) / s; q[1] = (m[8] - m[2]) / s; q[2] = (m[1] - m[4]) / s;
+    } else if (m[0] > m[5] && m[0] > m[10]) {
+        const float s = sqrtf(1.0f + m[0] - m[5] - m[10]) * 2.0f;
+        q[3] = (m[6] - m[9]) / s; q[0] = 0.25f * s; q[1] = (m[4] + m[1]) / s; q[2] = (m[8] + m[2]) / s;
+    } else if (m[5] > m[10]) {
+        const float s = sqrtf(1.0f + m[5] - m[0] - m[10]) * 2.0f;
+        q[3] = (m[8] - m[2]) / s; q[0] = (m[4] + m[1]) / s; q[1] = 0.25f * s; q[2] = (m[9] + m[6]) / s;
+    } else {
+        const float s = sqrtf(1.0f + m[10] - m[0] - m[5]) * 2.0f;
+        q[3] = (m[1] - m[4]) / s; q[0] = (m[8] + m[2]) / s; q[1] = (m[9] + m[6]) / s; q[2] = 0.25f * s;
+    }
+}
+
+void QuatToMat(const float q[4], float* m) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y + z * w);     m[2] = 2 * (x * z - y * w);
+    m[4] = 2 * (x * y - z * w);     m[5] = 1 - 2 * (x * x + z * z); m[6] = 2 * (y * z + x * w);
+    m[8] = 2 * (x * z + y * w);     m[9] = 2 * (y * z - x * w);     m[10] = 1 - 2 * (x * x + y * y);
+}
+
+void DoorBlend(int door, float* b) {   // CarRender.cpp: closed / open / slerp, translation mixed
+    const float a = g_nisDoorAmount[door];
+    const float* c = mwarrestdoors::kClosed[door];
+    const float* o = mwarrestdoors::kOpen[door];
+    if (a == 0.0f) { memcpy(b, c, 64); return; }
+    if (a == 1.0f) { memcpy(b, o, 64); return; }
+    float qc[4], qo[4], q[4];
+    MatToQuat(c, qc);
+    MatToQuat(o, qo);
+    float dot = qc[0] * qo[0] + qc[1] * qo[1] + qc[2] * qo[2] + qc[3] * qo[3];
+    if (dot < 0.0f) { for (float& v : qo) v = -v; dot = -dot; }
+    float k0 = 1.0f - a, k1 = a;
+    if (dot < 0.9995f) {
+        const float th = acosf(dot), s = sinf(th);
+        k0 = sinf((1.0f - a) * th) / s; k1 = sinf(a * th) / s;
+    }
+    float n = 0.0f;
+    for (int i = 0; i < 4; ++i) { q[i] = k0 * qc[i] + k1 * qo[i]; n += q[i] * q[i]; }
+    n = sqrtf(n);
+    for (float& v : q) v /= n;
+    memset(b, 0, 64);
+    QuatToMat(q, b);
+    for (int k = 0; k < 3; ++k) b[12 + k] = o[12 + k] * a + c[12 + k] * (1.0f - a);
+    b[15] = 1.0f;
+}
+
+// The door matrix for a model of the NIS car drawn now, or m.
+float* NisDoorMatrix(BYTE* ri, BYTE* model, float* m) {
+    auto it = g_nisDoorPos.find(ri);
+    if (it == g_nisDoorPos.end()) return m;
+    for (int door = 0; door < 4; ++door) {
+        const int pos = it->second[door];
+        if (pos < 0) continue;
+        BYTE** models = reinterpret_cast<BYTE**>(ri + kRiModels) + (kU2Slots[pos / 2] * 2 + pos % 2) * 4;
+        bool mine = false;
+        for (int lod = 0; lod < 4; ++lod) mine |= models[lod] == model;
+        if (!mine) continue;
+        float* out = reinterpret_cast<float*(__cdecl*)(int)>(kFrameAlloc)(0x40);
+        if (!out) return m;
+        float b[16];
+        DoorBlend(door, b);
+        for (int i = 0; i < 4; ++i)        // out = b x m (row vectors: the part frame, then the car's)
+            for (int k = 0; k < 4; ++k)
+                out[i * 4 + k] = b[i * 4] * m[k] + b[i * 4 + 1] * m[4 + k] + b[i * 4 + 2] * m[8 + k] + b[i * 4 + 3] * m[12 + k];
+        ++g_nisDoorDraws;
         return out;
     }
     return m;
@@ -813,6 +950,9 @@ void __fastcall DrawPartHook(void* self, void* edx, BYTE* model, float* m, void*
     if (g_curState && !first) {
         __try { use = SwingMatrix(*g_curState, g_curRi, model, m); } __except (EXCEPTION_EXECUTE_HANDLER) { use = m; }
     }
+    if (g_curRi && !g_nisDoorPos.empty()) {   // B100: the arrest car's doors on their markers
+        __try { use = NisDoorMatrix(g_curRi, model, use); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    }
     reinterpret_cast<void(__thiscall*)(void*, BYTE*, float*, void*, unsigned, int)>(g_drawOrig)(self, model, use, light, flags, z);
     if (first) {
         __try { if (g_curRi) CarDrawn(g_curRi, m); } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -824,6 +964,7 @@ void __fastcall DrawPartHook(void* self, void* edx, BYTE* model, float* m, void*
             const BYTE* ride = *reinterpret_cast<BYTE* const*>(g_curRi + kRiRide);
             if (ride && carpool::IsCopType(*reinterpret_cast<const int*>(ride))) row1 = Row1Model(g_curRi, model);   // only cops carry damage parts
             if (row1 && g_curState) use1 = SwingMatrix(*g_curState, g_curRi, row1, m);
+            if (row1 && !g_nisDoorPos.empty()) use1 = NisDoorMatrix(g_curRi, row1, use1);   // B100
         } __except (EXCEPTION_EXECUTE_HANDLER) { row1 = nullptr; }
         if (row1) {
             reinterpret_cast<void(__thiscall*)(void*, BYTE*, float*, void*, unsigned, int)>(g_drawOrig)(self, row1, use1, light, flags, z);
@@ -853,10 +994,14 @@ void LoadDamageParts(BYTE* ri, bool rebuild) {
             if (it != g_state.end()) hidden = it->second.hidden;
         }
         char probe[64];
+        g_nisDoorPos.erase(ri);   // (render infos are reused: only the NIS car's keeps an entry)
         sprintf_s(probe, "%s_DMG0_%d_A", name, S_FRONT_BUMPER);
         if (!reinterpret_cast<void*(__cdecl*)(DWORD, int)>(kFindSolid)(NameHash(probe), 0)) return;   // old merged asset
+        const bool nisCar = !_stricmp(name, kNisCopCar);
+        std::array<int, 4> doorPos = {-1, -1, -1, -1};
         // MW's constructor: SetCarGlassDamageState(false, REPLACETEX_WINDOW_REAR, WINDOW_FRONT, ...) (CarRender.cpp): WINDOW_REAR
-        // draws as WINDOW_FRONT and no damage swaps it (convert_cop.py's lamp lenses use that name: U2 adaptation)
+        // draws as WINDOW_FRONT and no damage swaps it (COPSPORTHENCH / COPSPORTGHOST glass; B101: the lamp lenses keep MW's
+        // names now, CopLightStates)
         SetNewNameHash(ri, REPLACETEX_WINDOW_REAR, GlassBase(ri)[0]);   // B81: as the windscreen draws undamaged (U2's tint)
         if (part[S_BODY] || rebuild) LoadPart(ri, kU2BodySlot, 0, name, part[S_BODY], S_BODY);
         int pos = 0;
@@ -868,7 +1013,12 @@ void LoadDamageParts(BYTE* ri, bool rebuild) {
             // ~3199); here the slot keeps no model
             LoadPart(ri, kU2Slots[pos / 2], pos % 2, name, hidden[mwSlot] ? -1 : part[mwSlot], mwSlot);
             if (swingPos && (mwSlot == S_HOOD || mwSlot == S_TRUNK)) swingPos[mwSlot == S_TRUNK] = pos;
+            for (int d = 0; d < 4; ++d) if (nisCar && mwSlot == kNisDoorSlot[d]) doorPos[d] = pos;
             ++pos;
+        }
+        if (nisCar) {
+            g_nisDoorPos[ri] = doorPos;
+            Log("B100: %s parts loaded, door positions %d %d %d %d (render info %p)", name, doorPos[0], doorPos[1], doorPos[2], doorPos[3], ri);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
@@ -914,17 +1064,49 @@ void __fastcall UpdateCarPartsHook(BYTE* ri) {
 constexpr DWORD kLightMaterialLoader = 0x48E070;
 DWORD g_lightMaterialTrampoline = 0;
 
+// B101 head lamps (live59): U2's HEADLIGHTREFLECTOR / HEADLIGHTGLASS share MW's names, not their values, and U2's own cars
+// use them. U2 adaptation: the cops' lamps name copies (MW_<name>, convert_cop.py) that this hook registers with MW's
+// values. The loader 0x48E070 scales record +0x80 / +0x90, runs the setup 0x5BB590 / 0x5BB5B0 and links the record in
+// place (record +4 into the list at 0x8358C0), so each copy is a static chunk that stays loaded (GLOBALB never unloads).
+struct alignas(16) CopyChunk { DWORD id, size; BYTE rec[0xA0]; };
+CopyChunk g_copyChunks[sizeof(mwlightmats::kCopMaterials) / sizeof(mwlightmats::kCopMaterials[0])];
+bool g_copyLoaded[sizeof(g_copyChunks) / sizeof(g_copyChunks[0])];
+
 int __cdecl LightMaterialLoaderHook(DWORD* chunk) {
+    int copyIndex = -1;
+    if (chunk[0] == 0x135200 && chunk[1] == 0xA0) {
+        const BYTE* rec = reinterpret_cast<const BYTE*>(chunk + 2);
+        const DWORD hash = *reinterpret_cast<const DWORD*>(rec + 0x0C);
+        for (int i = 0; i < int(sizeof(g_copyChunks) / sizeof(g_copyChunks[0])); ++i) {
+            const auto& m = mwlightmats::kCopMaterials[i];
+            if (m.sourceHash != hash || g_copyLoaded[i] || *reinterpret_cast<const int*>(rec + 0x10) != 3) continue;
+            CopyChunk& c = g_copyChunks[i];   // U2's record as loaded from the file (before the loader changes it)
+            c.id = 0x135200; c.size = 0xA0;
+            memcpy(c.rec, rec, sizeof(c.rec));
+            *reinterpret_cast<DWORD*>(c.rec + 0x0C) = m.copyHash;
+            memset(c.rec + 0x14, 0, 0x1C);   // name[28]; eLightMaterialData from +0x30 (nfsmw eLight.hpp)
+            strcpy_s(reinterpret_cast<char*>(c.rec + 0x14), 0x1C, m.copy);
+            memcpy(c.rec + 0x30, m.values, sizeof(m.values));
+            copyIndex = i;
+        }
+    }
     if (chunk[0] == 0x135200 && chunk[1] >= 0xA0) {
         BYTE* rec = reinterpret_cast<BYTE*>(chunk + 2);
         const DWORD hash = *reinterpret_cast<const DWORD*>(rec + 0x0C);
         for (const auto& m : mwlightmats::kLightMaterials) {
             if (m.hash != hash || *reinterpret_cast<const int*>(rec + 0x10) != 3) continue;
-            memcpy(rec + 0x34, m.values, sizeof(m.values));
+            memcpy(rec + 0x30, m.values, sizeof(m.values));   // B101 fix: from +0x30 (was +0x34, DiffuseMinScale missed)
             Log("B93: light material %s takes MW's values (cop driver)", m.name);
         }
     }
-    return reinterpret_cast<int(__cdecl*)(DWORD*)>(g_lightMaterialTrampoline)(chunk);
+    const int result = reinterpret_cast<int(__cdecl*)(DWORD*)>(g_lightMaterialTrampoline)(chunk);
+    if (copyIndex >= 0) {
+        reinterpret_cast<int(__cdecl*)(DWORD*)>(g_lightMaterialTrampoline)(reinterpret_cast<DWORD*>(&g_copyChunks[copyIndex]));
+        g_copyLoaded[copyIndex] = true;
+        Log("B101: light material %s registered (MW's %s values, cop lamps)", mwlightmats::kCopMaterials[copyIndex].copy,
+            mwlightmats::kCopMaterials[copyIndex].source);
+    }
+    return result;
 }
 
 }  // namespace
@@ -1053,6 +1235,49 @@ DWORD Zones(void* car) {
     auto it = g_state.find(car);
     return it == g_state.end() ? 0 : it->second.zones;
 }
+
+// B100: nfsmw Animation/AnimPlayer.cpp StartCopDoorAnim / UpdateCopDoorPositions, verbatim; CarRender's constructor
+// zeroes the amounts for a new NIS car.
+void NisDoorsReset() {
+    for (int d = 0; d < 4; ++d) g_nisDoorAmount[d] = g_doorAnimTime[d] = g_doorAnimLength[d] = g_doorAnimStart[d] = g_doorAnimDelta[d] = 0.0f;
+}
+
+void NisDoorStart(int door, float start, float seconds, float end) {
+    if (door < 0 || 3 < door) return;
+    g_doorAnimTime[door] = 0.0f;
+    if (seconds > 0.0f) {
+        g_doorAnimLength[door] = seconds;
+        g_doorAnimStart[door] = start;
+        g_doorAnimDelta[door] = end - start;
+    } else {
+        g_doorAnimLength[door] = 0.0f;
+    }
+    g_nisDoorAmount[door] = start;
+}
+
+void NisDoorsUpdate(float dt) {
+    for (int door = 0; door < 4; ++door) {
+        if (g_doorAnimLength[door] == 0.0f) continue;
+        g_doorAnimTime[door] += dt;
+        if (g_doorAnimTime[door] <= 0.0f) {
+            g_nisDoorAmount[door] = g_doorAnimStart[door];
+        } else if (g_doorAnimTime[door] < g_doorAnimLength[door]) {
+            g_nisDoorAmount[door] = g_doorAnimStart[door] + g_doorAnimTime[door] / g_doorAnimLength[door] * g_doorAnimDelta[door];
+        } else {
+            g_doorAnimLength[door] = 0.0f;
+            g_nisDoorAmount[door] = g_doorAnimStart[door] + g_doorAnimDelta[door];
+        }
+    }
+    static DWORD logAt = 0;
+    if (g_nisDoorDraws && GetTickCount() - logAt > 1000) {
+        logAt = GetTickCount();
+        Log("B100: NIS car doors %.2f %.2f %.2f %.2f, %d door part draws on the markers in the last second",
+            g_nisDoorAmount[0], g_nisDoorAmount[1], g_nisDoorAmount[2], g_nisDoorAmount[3], g_nisDoorDraws);
+        g_nisDoorDraws = 0;
+    }
+}
+
+float NisDoorAmount(int door) { return door >= 0 && door < 4 ? g_nisDoorAmount[door] : 0.0f; }
 
 void Update() {
     if (g_fragShotAt && g_fragShots < 2 && GetTickCount() - g_fragShotAt >= (g_fragShots ? 1500u : 300u)) {
