@@ -25,6 +25,7 @@ what hasn't been playtested yet. The latest version is on the [Releases](../../r
 - Most Wanted's screen effects: the flash when a chase starts or the heat rises, and the Speedbreaker's look.
 - Most Wanted's Speedbreaker and radar detector.
 - Photo mode: the world stops, the HUD hides and a free camera flies around your car.
+- Optional upscaled UI pack (separate download): Underground 2's HUD, menus, minimap and world map, AI-upscaled.
 
 ## Screenshots
 
@@ -48,6 +49,10 @@ All taken in game with the mod's photo mode.
 1. Download the zip from [Releases](../../releases).
 2. Back up the files listed in its `installation.txt`.
 3. Copy the zip's `Need for Speed - Underground 2` folder into your game folder.
+4. Optional: for sharper HUD, menu and map art, also download `NFSU2PursuitMod-v<version>-UpscaledUI.zip` from the
+   same release and copy its `Need for Speed - Underground 2` folder into your game folder too. It adds 784 of
+   Underground 2's own textures, AI-upscaled (same art and colours, only crisper; about 35 MB more memory in game).
+   Turn it off with `UpscaledUI = 0` or by deleting `scripts\NFSU2UI`.
 
 The full guide, with uninstall steps, is also in [INSTALL.txt](INSTALL.txt). The zip includes the
 [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader) as `dinput8.dll`. If you already have
@@ -155,6 +160,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 |---|---|---|
 | `MostWantedHUD` | 1 | Most Wanted's heat meter and pursuit board |
 | `MW_HUD` | 1 | 1 = Most Wanted's pursuit HUD layout, 0 = the mod's own layout (Carbon-like, U2 colours) |
+| `UpscaledUI` | 1 | sharper HUD, menu and map art (AI-upscaled copies in `scripts\NFSU2UI`); 0 = Underground 2's own |
 | `Minimap` | 1 | Police on Underground 2's minimap (bottom left) |
 | `MinimapScale` | 0.0002366 | Minimap zoom: map pixels per metre, per pixel of screen height |
 

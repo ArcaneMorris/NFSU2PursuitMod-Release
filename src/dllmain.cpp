@@ -41,6 +41,7 @@
 #include "photomode.h"
 #include "overlay.h"
 #include "visualtreatment.h"
+#include "uitextures.h"
 
 namespace autotest { void Tick(); void PlayerDumpTick(); }
 
@@ -579,6 +580,12 @@ void Init(HMODULE self) {
         PatchCall(0x44BE7B, reinterpret_cast<void*>(&visualtreatment::CameraShakeHook), visualtreatment::CameraShakeOriginal()) &&
         PatchCall(0x453B55, reinterpret_cast<void*>(&visualtreatment::CameraShakeHook), visualtreatment::CameraShakeOriginal()))
         Log("camera shake calls hooked: no shake while the Speedbreaker slows the sim (original 0x%06X)", *visualtreatment::CameraShakeOriginal());
+    // NF22: AI-upscaled HUD / menu / map textures, swapped in after U2 creates each D3D texture (0x5CE170)
+    if (g_cfg.upscaledUI && Matches(0x5CE170, "83EC24535556")) {
+        uitextures::Init(g_dir);
+        if (Detour(0x5CE170, reinterpret_cast<void*>(&uitextures::CreateHook), 6, uitextures::CreateOriginal()))
+            Log("NF22 UI textures: texture creation hooked (0x5CE170)");
+    }
     if (g_cfg.logModels && Detour(0x493600, reinterpret_cast<void*>(&models::InitHook), 5, models::InitOriginal()))
         Log("eModel::Init hooked: model names go to models.log every 20 s");
     Log("ready. F9 toggles the mod, F8 starts a pursuit, F7 shows the debug overlay");
