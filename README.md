@@ -49,8 +49,8 @@ All taken in game with the mod's photo mode.
 1. Download the zip from [Releases](../../releases).
 2. Back up the files listed in its `installation.txt`.
 3. Copy the zip's `Need for Speed - Underground 2` folder into your game folder.
-4. Optional: for sharper HUD, menu and map art, also download `NFSU2PursuitMod-v<version>-UpscaledUI.zip` from the
-   same release and copy its `Need for Speed - Underground 2` folder into your game folder too. It adds 784 of
+4. Optional: for sharper HUD, menu and map art, also download `NFSU2PursuitMod-UpscaledUI.zip` from the
+   release and copy its `Need for Speed - Underground 2` folder into your game folder too. It adds 784 of
    Underground 2's own textures, AI-upscaled (same art and colours, only crisper; about 35 MB more memory in game).
    Turn it off with `UpscaledUI = 0` or by deleting `scripts\NFSU2UI`.
 

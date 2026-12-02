@@ -3,7 +3,7 @@ elements of the UI and HUD"; upscaler picked by the user: Real-ESRGAN).
 
     python tools/ui_upscale.py list  [file ...]          textures per pack (hash, name, size, format)
     python tools/ui_upscale.py build [--only HASH,...]   upscale every texture of PACKS into OUT_DIR
-    python tools/ui_upscale.py zip                       dist/NFSU2PursuitMod-v<VERSION>-UpscaledUI.zip (the optional
+    python tools/ui_upscale.py zip                       dist/NFSU2PursuitMod-UpscaledUI.zip (the optional
                                                          download beside the release, user 2026-12-02)
 
 Reads U2's own texture packs (TPK v5, tpk.py) from the game folder, decodes each texture's top level (DXT1/3/5,
@@ -260,11 +260,10 @@ def cmd_build(only):
 
 
 PACK_README = r"""NFSU2 PURSUIT MOD - UPSCALED UI (optional)
-Version: {version}
 
 Sharper Underground 2 HUD, menu and map art: {n} of the game's own textures upscaled with an AI upscaler
 (Real-ESRGAN, x4; large menu pictures x2). Same art, same colours, only crisper. Needs the NFSU2 Pursuit Mod
-zip from the same release (v{version}) installed first.
+v0.6.6 (2 December 2026 build) or any later version.
 
 INSTALL: copy this zip's "Need for Speed - Underground 2" folder into your game folder (it adds scripts\NFSU2UI).
 TURN OFF: [HUD] UpscaledUI = 0 in scripts\NFSU2Pursuit.ini, or delete the scripts\NFSU2UI folder.
@@ -277,7 +276,7 @@ def cmd_zip():
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     version = open(os.path.join(repo, 'VERSION')).read().strip()
     files = sorted(f for f in os.listdir(OUT_DIR) if f.lower().endswith('.dds'))
-    out = os.path.join(repo, 'dist', 'NFSU2PursuitMod-v%s-UpscaledUI.zip' % version)
+    out = os.path.join(repo, 'dist', 'NFSU2PursuitMod-UpscaledUI.zip')  # no version: U2's own textures, any mod build with NF22 (user 2026-12-02)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('README-UpscaledUI.txt', PACK_README.format(version=version, n=len(files)).replace(chr(10), chr(13) + chr(10)))

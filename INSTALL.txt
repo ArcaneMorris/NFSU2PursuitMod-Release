@@ -28,7 +28,7 @@ INSTALL
 3. Start the game. The first start creates scripts\NFSU2Pursuit.ini (all settings, with comments).
 4. Play Career free roam: break the law near a police car to start a pursuit. Shops and garages are closed while
    you're chased; in cooldown, entering one ends the pursuit.
-Optional, sharper HUD, menus and maps: the release also has NFSU2PursuitMod-v<version>-UpscaledUI.zip. Copy its
+Optional, sharper HUD, menus and maps: the release also has NFSU2PursuitMod-UpscaledUI.zip. Copy its
 "Need for Speed - Underground 2" folder into your game folder too (it adds scripts\NFSU2UI: 784 of the game's own
 textures, AI-upscaled; same art and colours, only crisper; about 35 MB more memory in game). Turn it off with
 [HUD] UpscaledUI = 0, or delete that folder.
