@@ -31,7 +31,8 @@ F_BOX, F_VSWORLD, F_VSOBJ, F_VSGROUND = 0x40, 0x2, 0x4, 0x8
 # MW script of each part model that is a smackable of its own (the part -> smackable link isn't in MW's data; by name)
 PART_SCRIPT = {'XO_DONUTSHOPPOST_MD_00': 'donutshoproofsupport_seq', 'GAZEBOSUPPORT_1B_00': 'gazeboroofsupport_seq',
                'XO_BEACHSCAFFOLD_1B_00': 'woodenscaffold_seq', 'XO_SAILBOATCMAST_1B_00': 'sailboatmast_seq',
-               'XB_ROLLINGDONUT_1B_BK_00': 'donut_seq', 'XO_RADIOTOWERHIGHER_1B_LB_00': 'radiotower_seq'}
+               'XB_ROLLINGDONUT_1B_BK_00': 'donut_seq', 'XO_RADIOTOWERHIGHER_1B_LB_00': 'radiotower_seq',
+               'XB_CT_TIRESHOPPOST_1B_00': 'donutshoproofsupport_seq', 'XO_ROLLINGTIRE_1B_BK_00': 'donut_seq'}
 
 
 def chunks(d, o, end):
@@ -268,8 +269,19 @@ def physics(ctx, smack, node, boxes):
                 noworld=bool(spec.get('NO_WORLD_COLLISIONS')))
 
 
-def box_rows(boxes):
-    return [(to_model(b['pivot']), (b['half'][2], b['half'][0], b['half'][1]), quat_axes(b['q'])) for b in boxes]
+def box_flags(b):
+    """MW BoundFlags of a collision box for RigidBody::AddCollisionPrimitive (kBounds_PrimVsWorld 0x2 / PrimVsObjects 0x4 /
+    PrimVsGround 0x8, Disabled 0x1). A box with none of the three adds no primitive in MW, and a body left without any
+    gets CreateGeometries' default box with flags 7 (all): that case keeps all three."""
+    f = b['flags'] & 0xF
+    if b['flags'] & 0x10:   # kBounds_MeshVsGround: MW grounds the box's mesh (point cloud); U2 adaptation: the box itself
+        f |= 0x8
+    return f if f & 0xE else (f | 0xE)
+
+
+def box_rows(boxes, with_flags=False):
+    rows = [(to_model(b['pivot']), (b['half'][2], b['half'][0], b['half'][1]), quat_axes(b['q'])) for b in boxes]
+    return [r + (box_flags(b),) for r, b in zip(rows, boxes)] if with_flags else rows
 
 
 def bodies_of(ctx, solid_name, script, fallback, solids_by_hash, solids_by_name):
@@ -301,7 +313,7 @@ def bodies_of(ctx, solid_name, script, fallback, solids_by_hash, solids_by_name)
             else:
                 node = coll[bi]
                 boxes = boxes_of(coll, bi)
-            out.append((s.name, s, box_rows(boxes), physics(ctx, smack, node, boxes)))
+            out.append((s.name, s, box_rows(boxes, True), physics(ctx, smack, node, boxes)))
         return out
     s = solids_by_name[solid_name]
     if coll:
@@ -310,7 +322,7 @@ def bodies_of(ctx, solid_name, script, fallback, solids_by_hash, solids_by_name)
     else:
         node = mesh_node(s)
         boxes = [node]
-    return [(s.name, s, box_rows(boxes), physics(ctx, fallback, node, boxes))]
+    return [(s.name, s, box_rows(boxes, True), physics(ctx, fallback, node, boxes))]
 
 
 def mesh_node(s):

@@ -5,6 +5,7 @@ namespace pursuit {
 
 // P9: a native MW speech line started (sequence name, its transcript or null): radio text.
 void NativeLine(const char* sequence, const char* text);
+void Force911();   // B26: nativespeech Force911State (0x70AD40)
 // Called once per main-loop iteration on the game thread.
 void OnFrame();
 // Reads persisted heat / total bounty; call once after the config is loaded.
@@ -84,6 +85,8 @@ bool HasLightBar(void* car);   // B64: units and roadblock cars
 void ForceStart();
 bool TestPutPlayerOnRoad(float minDist, float maxDist);
 bool TestPursuitActive();
+float VtHeat();      // P16 / NF3: MW IPerpetrator::GetHeat (heat level + fraction)
+bool VtPursued();    // MW IsBeingPursued
 bool TestCopInView(float maxDist, const char** name);
 bool TestWreckNearest(float maxDist);
 void* TestZonePick(float maxDist, float minDot);   // B28/NF1 -dmgzonetest: nearest unit in view

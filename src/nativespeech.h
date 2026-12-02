@@ -63,6 +63,12 @@ struct World {
     unsigned carColour = 0;      // record +0: Type_car_color (Red 1 .. Beige 0x1000), 0 = none (GetPlayerCarColor)
     unsigned carCustom = 0;      // record +4: VINYLS 1 / PAINT 2 / RACING_NUMS 4 / DECALS 8 (no PC reader)
     bool kph = false;            // FEDatabase gameplay settings SpeedoUnits == 1 ([0x91CF90] +0x10 -> +0x3B)
+    // B26 911 call (0x71D080's tail): the player's velocity (world frame, m/s) for mSmoothedFWRoad (+0x124);
+    // copsEnabled = ICopMgr::AreCopsEnabled (cops allowed here); req911 = the mod's hit count reached NumCiviHitsFor911
+    // (MW: +0x14C traffic hits >= NumCiviHitsFor911 or +0x150 cost to state >= CTSFor911, counted out of a pursuit)
+    float playerVel[3] = {0, 0, 0};
+    bool copsEnabled = false;
+    bool req911 = false;
 };
 
 // A unit's contact with the suspect (the collision callback 0x71B990's unit-suspect case). Vectors in the world frame;
@@ -94,6 +100,11 @@ void UnitContact(const Contact& c); // 0x71B990: a unit hit by / hitting the sus
 void PlayerCrash(float speedBefore, float speedAfter, double now, int other, float collisionSpeed);
 void RoadblockPropHit(bool spikeBelt, float collisionSpeed, double now);   // the suspect hit a prop of the pursuit's roadblock
 void TireBlown(double now);   // SoundAI::MessageTireBlown (0x7132A0): one of the suspect's tyres blew
+// B26: SoundAI::Force911State (0x70AD40), run when the 911 report has been said: the perp's 911 timer
+// (Set911CallTime(Lifetime911)) and the cops unlocked are the pursuit side's.
+void SetForce911Callback(void (*cb)());
+// B26 debug preview (DB10 isolated audio): dispatch's 911 report alone; its completion runs no MoreDetails / Force911State.
+bool Preview911();
 bool MusicInit(float topSpeedMps);  // B59: the music mood's Init (0x70ACA0); false without this controller
 // MW SoundAI as AIVehiclePursuit::UpdateSiren reads it (nativespeech.cpp ForSiren)
 struct SirenView { int focus = 999; float duration = -1.0f; bool highIntensity = false; int playingId = -1; };

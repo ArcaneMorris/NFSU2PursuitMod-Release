@@ -52,8 +52,10 @@ public:
     const std::vector<Event>& Events() const { return events_; }
     // params[0] is the native event id; params[1..] are the original request words.
     // Unsupported callback conditions reject explicitly. No guessed callback values or fallback clips.
+    // skipParams (U2 adaptation, B26): bit n set = groups whose sample selectors read params[n] are left out of the
+    // sentence (the Disp911Report place name, which needs a MW location U2 doesn't have).
     bool Resolve(const char* name, const std::vector<uint32_t>& params, Random& rng,
-                 std::vector<Clip>& clips, std::string& error);
+                 std::vector<Clip>& clips, std::string& error, uint32_t skipParams=0);
     void ResetHistory();
 private:
     std::vector<Bank> banks_;

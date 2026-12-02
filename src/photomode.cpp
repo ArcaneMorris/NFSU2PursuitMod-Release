@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <vector>
 
 void Log(const char* fmt, ...);
 extern Config g_cfg;
@@ -449,6 +450,7 @@ void InstallKeyFilter() {
     di->Release();
 }
 
+void HideEngageWidget(bool hide);   // NF12, below
 unsigned __int64 __fastcall HudMaskHook(void* player) {
     unsigned __int64 m = reinterpret_cast<unsigned __int64(__fastcall*)(void*)>(g_origMask)(player);
     g_realMask = m;
@@ -477,8 +479,45 @@ unsigned __int64 __fastcall HudMaskHook(void* player) {
         Log("NF12: U2 engage prompt %s (mask high bit 0x2 was %d)", hideEngage ? "hidden for the chase" : "back", int((m >> 32) & 2 ? 1 : 0));
     }
     if (hideEngage) m &= ~(static_cast<unsigned __int64>(2) << 32);
+    HideEngageWidget(hideEngage);
     return g_mover ? 0 : m;
 }
+// NF12 (live63, user: the top-left engage icon still showed in a chase): clearing the mask bit alone left the widget's
+// objects visible. U2's engage widget (HUD = Player +0x9A4, widget = HUD +0x58, ctor 0x4F83D0) lists every FEng object it
+// found (0x537A60) in its own ring list (head = the widget, node +0 next, +8 object); while entry is blocked they get the
+// FEng hidden bit (object +0x1C bit 0, dirty 0x400000, as U2's 0x50CA00 and NF3's HUD hide), prior bits restored after.
+namespace {
+struct SavedVis { BYTE* obj; DWORD visible; };
+std::vector<SavedVis> g_engageSaved;
+BYTE* g_engageWidget = nullptr;
+}
+void HideEngageWidget(bool hide) {
+    __try {
+        BYTE* player = Read<BYTE*>(game::kPlayersByNumber);
+        BYTE* hud = player ? *reinterpret_cast<BYTE**>(player + 0x9A4) : nullptr;
+        BYTE* w = hud ? *reinterpret_cast<BYTE**>(hud + 0x58) : nullptr;
+        if (w != g_engageWidget) { g_engageSaved.clear(); g_engageWidget = w; }   // a new world: old objects are gone
+        if (!w) return;
+        if (hide) {
+            if (g_engageSaved.empty()) {
+                int n = 0;
+                for (BYTE* node = *reinterpret_cast<BYTE**>(w); node && node != w && n < 64; node = *reinterpret_cast<BYTE**>(node), ++n)
+                    if (BYTE* o = *reinterpret_cast<BYTE**>(node + 8))
+                        g_engageSaved.push_back({o, *reinterpret_cast<DWORD*>(o + 0x1C) & 1});
+                Log("NF12: engage widget %p: %u FEng objects hidden for the chase", w, unsigned(g_engageSaved.size()));
+            }
+            for (const SavedVis& v : g_engageSaved) *reinterpret_cast<DWORD*>(v.obj + 0x1C) |= 0x400001;
+        } else if (!g_engageSaved.empty()) {
+            for (const SavedVis& v : g_engageSaved) {
+                DWORD& f = *reinterpret_cast<DWORD*>(v.obj + 0x1C);
+                f = (f & ~1u) | v.visible | 0x400000;
+            }
+            Log("NF12: engage widget objects restored (%u)", unsigned(g_engageSaved.size()));
+            g_engageSaved.clear();
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_engageSaved.clear(); }
+}
+
 DWORD* HudMaskOriginal() { return &g_origMask; }
 void HudMaskHooked() { g_maskHooked = true; }
 

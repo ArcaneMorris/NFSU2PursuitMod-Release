@@ -53,12 +53,23 @@ MODELS = (('XO_ROSEWATERTOWERB_1B_DW_00', 'watertowersupport_seq'),
           ('XB_ROLLINGDONUT_1B_BK_00', 'donut_seq'),
           ('XO_DONUTSHOPROOF_MD_00', 'donutshoproof_seq'),
           ('XB_SEAFOODPLACEPATIOA_1B_00', 'seafoodpatio_seq'),
-          ('XO_COLLASPEFLOOR_1B_00', 'heavyconcrete_seq'))
+          ('XO_COLLASPEFLOOR_1B_00', 'heavyconcrete_seq'),
+          ('XB_CT_TIRESHOPAWNING_1B_00', 'donutshoproof_seq'))
+
+# 2026-12-01 found, not ported (data not decoded; HANDOVER NF11): the amphitheatre light truss (XO_TC_LIGHTSUPPORT*,
+# smackables amphitheater / amphitheater_base) and the strip-mall "Rio" sign (XS_RIO*): their radiotowersupport_seq
+# explosion markers sit in the part models' bounds in a frame not resolved here, and the Rio bottoms' base layout isn't
+# a post layout.
+ROOT_SCRIPT, PART_SMACKABLE = {}, {}
 
 # Separate parts MW places around a breaker's model (scenery instances, mw_instances.py): (part solid, count, support).
 # The layout is the first MW placement of the model that has all its parts within 16 m; each part is baked into the
 # model's mesh in the model's frame (MW instance rows = axes, world = v x R + position) and every support part gives one
 # collision circle (the part's base vertices). User 2026-11-01: gazebo had one support, sailboat none.
+# 2026-12-01 (user: the huge wheel): MW's tire shop = the donut shop's scripts on other models. STREAML2RA smackable
+# placements (chunk 0x34027: smackable key, position) put woodroofsupport (donutshoproofsupport_seq) on the 4 x
+# XB_CT_TIRESHOPPOST_1B_00 under XB_CT_TIRESHOPAWNING_1B_00 (woodroof, donutshoproof_seq), with XO_ROLLINGTIRE_1B_BK_00
+# (bigrollingtorus, donut_seq) on the awning (MW placement 503 2588 174).
 # Live11 (user): the rolling donut belongs on the donut shop roof (MW places XB_ROLLINGDONUT_1B_BK_00 3.1 m above the
 # roof's origin); the concrete slab is part of the scaffolds: heavyconcrete_seq's slab (smackable heavyconcreteobject)
 # stands on 5 x XO_BEACHSCAFFOLD_1B_00 (smackable woodenscaffolding) in MW's placements at 4798 694 / 4215 504 / 920 521.
@@ -67,6 +78,7 @@ PARTS = {'XO_OBJ_GAZEBO_1B_00': [('GAZEBOSUPPORT_1B_00', 7, True)],
          'XO_DONUTSHOPROOF_MD_00': [('XO_DONUTSHOPPOST_MD_00', 4, True), ('XB_ROLLINGDONUT_1B_BK_00', 1, False)],
          'XB_SEAFOODPLACEPATIOA_1B_00': [('XB_SEAFOODPLACESUPPORT_1B_00', 3, True)],
          'XO_COLLASPEFLOOR_1B_00': [('XO_BEACHSCAFFOLD_1B_00', 5, True)],
+         'XB_CT_TIRESHOPAWNING_1B_00': [('XB_CT_TIRESHOPPOST_1B_00', 4, True), ('XO_ROLLINGTIRE_1B_BK_00', 1, False)],
          'XO_RADIOTOWERLOWER_1B_LB_00': [('XO_RADIOTOWERHIGHER_1B_LB_00', 1, False, 40.0)]}
 
 # NF6 stage 2/3: MW's roadblock props (AICopManager::CreateRoadBlock, PC 0x43DD30: IPlaceableScenery::CreateInstance
@@ -199,7 +211,8 @@ def main(bun, out):
          '                      const unsigned* bgra; const signed char* tex; float frame[12]; int boxes; const float* box;',
          '                      float mass, inertia[3], cog[3], radius, half[3], detach, gravity, groundFriction[2], groundElasticity[3],',
          '                      groundMomentScale[3], drag[3], dragAngular[3], objFriction[2], objElasticity[3], objMomentScale[3],',
-         '                      sleepVelocity; bool noGround, immobile; float wallFriction[2], wallElasticity[3]; bool noWorld; };',
+         '                      sleepVelocity; bool noGround, immobile; float wallFriction[2], wallElasticity[3]; bool noWorld;',
+         '                      const unsigned char* boxFlags = nullptr; };   // per box MW BoundFlags (0x2 world, 0x4 objects, 0x8 ground, 0x1 disabled); null: all',
          '']
     w.append('inline const BreakerTexture kBreakerTextures[%d] = {' % len(texlist))
     for h in texlist:
@@ -216,11 +229,16 @@ def main(bun, out):
 
     def emit_pieces(name, seq, layout, fb=None):
         """kBreakerPieces rows of one model (root pieces, then each part's), mesh arrays emitted once per solid."""
-        fb = fb or ctx.seq_smackable(seq) or (seq, {})
-        groups = [(mw_pieces.bodies_of(ctx, name, seq, fb, by_hash, solids), [1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0])]
+        rseq = seq
+        if name in ROOT_SCRIPT:
+            rseq, rsm = ROOT_SCRIPT[name]
+            fb = fb or ctx.smack.get(hash32(rsm))
+        fb = fb or ctx.seq_smackable(rseq) or (rseq, {})
+        groups = [(mw_pieces.bodies_of(ctx, name, rseq, fb, by_hash, solids), [1, 0, 0, 0, 1, 0, 0, 0, 1], [0, 0, 0])]
         for pn, _, rl, off in layout:
             script = mw_pieces.PART_SCRIPT.get(pn)
-            groups.append((mw_pieces.bodies_of(ctx, pn, script, ctx.seq_smackable(script) or fb, by_hash, solids), rl, off))
+            psm = ctx.smack.get(hash32(PART_SMACKABLE[pn])) if pn in PART_SMACKABLE else None
+            groups.append((mw_pieces.bodies_of(ctx, pn, script, psm or ctx.seq_smackable(script) or fb, by_hash, solids), rl, off))
         first = len(piece_rows)
         fl = lambda x: ('%.6g' % x) + ('' if any(c in '%.6g' % x for c in '.e') else '.0') + 'f'
         f3 = lambda v: '{%s}' % ', '.join(fl(x) for x in v)
@@ -241,14 +259,15 @@ def main(bun, out):
                     w.append('};')
                 bid = 'kPieceBoxes%d' % len(piece_rows)
                 w.append('inline const float %s[] = {' % bid)
-                w.extend('    ' + ', '.join('%.3ff' % x for x in list(c) + list(h) + list(ax)) + ',' for c, h, ax in boxes)
+                w.extend('    ' + ', '.join('%.3ff' % x for x in list(c) + list(h) + list(ax)) + ',' for c, h, ax, _ in boxes)
                 w.append('};')
-                piece_rows.append('    {"%s", "%s", %d, %s, %sUv, %sBgra, %sTex, %s, %d, %s, %.1ff, %s, %s, %.3ff, %s, %.1ff, %.2ff, %s, %s, %s, %s, %s, %s, %s, %s, %.2ff, %s, %s, %s, %s, %s},' % (
+                w.append('inline const unsigned char %sFlags[] = {%s};' % (bid, ', '.join('0x%X' % f for _, _, _, f in boxes)))
+                piece_rows.append('    {"%s", "%s", %d, %s, %sUv, %sBgra, %sTex, %s, %d, %s, %.1ff, %s, %s, %.3ff, %s, %.1ff, %.2ff, %s, %s, %s, %s, %s, %s, %s, %s, %.2ff, %s, %s, %s, %s, %s, %s},' % (
                     so.name, ph['smackable'], len(tr), pid, pid, pid, pid, f3(list(rl) + list(off)), len(boxes), bid,
                     ph['mass'], f3(ph['inertia']), f3(ph['cog']), ph['radius'], f3(ph['half']), ph['detach'], ph['gravity'], f3(ph['gfric']),
                     f3(ph['gel']), f3(ph['gms']), f3(ph['drag']), f3(ph['adrag']), f3(ph['ofric']), f3(ph['oel']), f3(ph['oms']),
                     ph['sleep'], 'true' if ph['noground'] else 'false', 'true' if ph['immobile'] else 'false',
-                    f3(ph['wfric']), f3(ph['wel']), 'true' if ph['noworld'] else 'false'))
+                    f3(ph['wfric']), f3(ph['wel']), 'true' if ph['noworld'] else 'false', bid + 'Flags'))
                 print('   piece %-34s %-24s %7.0f kg, %d boxes' % (so.name, ph['smackable'], ph['mass'], len(boxes)))
         return first, len(piece_rows) - first
 
@@ -380,10 +399,34 @@ def main(bun, out):
                 fv = struct.unpack_from('<10f', c, m.start())
                 by_script.setdefault(seq[-1].decode(), []).append((wv[1], fv[2], fv[3], fv[4], wv[5], wv[6], wv[7], wv[8], wv[9]))
     ex_rows = []
+
+    def marker_spots(coll, posh):
+        """model-frame centres (pivot unwrapped, see below) of the collection's nodes named posh"""
+        out = []
+        offs = [[b['pivot'][k] - b['pos'][k] for b in coll if 'pos' in b] for k in range(3)]
+        med = [sorted(o2)[len(o2) // 2] if o2 else 0.0 for o2 in offs]
+        for node in (b for b in coll if b['name'] == posh):
+            pv = [min((node['pivot'][k] + w2 * 65.536 for w2 in (-1, 0, 1)), key=lambda x, k=k: abs(x - node['pos'][k] - med[k]))
+                  for k in range(3)]
+            out.append(mw_pieces.to_model(pv))
+        return out
+
     for name, seq in MODELS:
         coll = mw_pieces.collection_for(ctx.colls, name, ctx.mixed) or []
         for (posh, spd, rad, start, eff, dmg, plr, exv, exs) in by_script.get(seq, []):
             node = next((b for b in coll if b['name'] == posh), None)
+            if node is None and name in ROOT_SCRIPT:
+                # 2026-12-01: a model whose root isn't the record's smackable (amphitheatre truss, Rio sign): the script's
+                # marker is in its support parts' bounds; each part holding it gives one explosion at the part's
+                # placement (U2 adaptation: the mod fires every support part's script at once with the breaker)
+                for pn, _, rl, off in part_layout(bun, name):
+                    for pm in marker_spots(mw_pieces.collection_for(ctx.colls, pn, ctx.mixed) or [], posh):
+                        pm = [sum(pm[k] * rl[3 * k + a] for k in range(3)) + off[a] for a in range(3)]
+                        ex_rows.append('    {"%s", {%.3ff, %.3ff, %.3ff}, %.2ff, %.2ff, %.2ff, %s, %s, %s, %s},   // %s marker %08X (%s)' % (
+                            name, *pm, spd, rad, start, 'true' if eff else 'false', 'true' if plr else 'false',
+                            'true' if exv else 'false', 'true' if exs else 'false', seq, posh, pn))
+                        print('explosion', name, seq, pn, [round(x, 2) for x in pm], spd, rad, start)
+                continue
             if node is None:
                 print('explosion', name, seq, 'marker %08x not in the bounds: skipped' % posh)
                 continue

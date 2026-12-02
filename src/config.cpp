@@ -113,6 +113,7 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.radarFlipX = B("HUD", "RadarFlipX", c.radarFlipX);
     c.minimapTraffic = B("HUD", "MinimapTraffic", c.minimapTraffic);
     c.mwHud = B("HUD", "MostWantedHUD", c.mwHud);
+    c.mwHudLayout = B("HUD", "MW_HUD", c.mwHudLayout);
     c.minimap = B("HUD", "Minimap", c.minimap);
     c.minimapScale = F("HUD", "MinimapScale", c.minimapScale);
     c.autoTest = B("Test", "AutoTest", c.autoTest);
@@ -188,6 +189,7 @@ const char kDefaultIni[] =
     "MWTrafficManager = 1         ; MW's traffic manager in free roam (density, spawn spots, cop car sharing); 0 = U2's respawner\n"
     "\n[HUD]\n"
     "MostWantedHUD = 1            ; Most Wanted's own heat meter and pursuit board (read from MW's files)\n"
+    "MW_HUD = 1                   ; 1 = Most Wanted's pursuit HUD layout, 0 = the mod's own layout (Carbon-like, U2 colours)\n"
     "Minimap = 1                  ; draw police on U2's own minimap (bottom left)\n"
     "MinimapScale = 0.0002366     ; map pixels per metre, per pixel of screen height\n"
     "\n[Debug]\n"

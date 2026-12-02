@@ -5,6 +5,9 @@
 //    towards the next heat level (first half, then second half).
 //  * Hud_PursuitBoard (constructor 0x59FC80, update 0x57AEE0): pursuit timer, bounty, cop counters, the
 //    busted/evade bar (one value, >0 busted, <0 evade, -1 cooldown), the cooldown bar and the backup timer.
+//  * Hud_CostToState (B104; nfsmw FeCostToState.cpp, PC ctor before 0x59D1F0, update 0x5668F0, ICostToState vt
+//    0x8A1F58: +4 SetCostToState 0x566980, +8 SetInPursuit 0x59D1D0): CTS_GROUP with the title 64247241 and the value
+//    3FF5F33C, shown for 0x78 HUD updates whenever the pursuit's cost to state rises.
 // Script names: APPEAR, LEAVE, HIDE, INIT, ALERT, SHOW, PULSE, WARNING; two are unnamed (the bar group
 // hand-over between pursuit and cooldown, which MW completes through FEng events; done directly here).
 #include "simtick.h"
@@ -55,6 +58,8 @@ double g_rLast = 0;     // +0x68: time of the last ping (0 = none)
 double g_infrShotAt = -1;   // -shots: when to save a frame of the infractions list
 double g_hudShotAt = -1;    // -hudtest -shots: when to save the frame with all four test lines
 double g_clock = 0;     // stands in for MW's ticker 0x925AE8 (x 0.00025 = seconds)
+double g_ctsShotAt = -1;   // -bgtest -shots: a frame with the Cost to State notification up
+char g_ctsShotPath[48] = {};
 // infractions (Hud_Infractions, 0x5A1380 / 0x569A50 / 0x569AC0)
 Obj *iHeader, *iIcons, *iTotal, *iLines[4];
 // the shield's backing group 3345911D (MW 3,-189): its APPEAR / LEAVE come from GENERIC_ICONS' script events
@@ -76,6 +81,19 @@ bool g_sbFaded = false;                 // FadeAll(false) sent (Speedbreaker on)
 float g_sbFadeT = 0;                    // seconds since the last fade message (the mod's own meter follows MW's 600 ms)
 float g_sbShown = -1.0f;   // MW +0x38: the value last set (the setter 0x5685C0 marks the widget dirty only on a change)
 bool g_messageOn = false;
+std::string g_msgText;      // NF21: the generic message's text, for the custom HUD
+bool g_msgCop = false;      // NF21: it is MW's unit-destroyed message
+double g_msgAt = -100;      // NF21: g_clock when it was requested
+// B104 Hud_CostToState (MW object +0x30 ICostToState: +0x38 mCostToStateOn, +0x3C mCostToState, +0x40 mInPursuit,
+// +0x44 mNumFramesLeftToShow, +0x48 the value string 3FF5F33C, +0x4C the title 64247241)
+Obj *ctsGroup, *ctsData, *ctsTitle;
+bool g_ctsOn = false, g_ctsInPursuit = false;
+int g_cts = 0, g_ctsFrames = 0;
+int g_ctsLastPursuit = -1;     // LocalPlayer +0x88: the pursuit record's +8 last seen
+double g_ctsChangeAt = -100;   // NF21: g_clock of the last APPEAR / LEAVE
+// NF21: the infraction lines added (MW's names) with their time, for the custom HUD
+struct InfrLog { std::string text; double at; };
+std::vector<InfrLog> g_infrLog;
 Obj* BarAt(int i) { Obj* b[6] = {barA0, barA4, pulseA8, barAC, barB0, barCool}; return i >= 0 && i < 6 ? b[i] : nullptr; }
 // bust camera and results page
 int g_bustPkg = -1, g_resPkg = -1, g_ticketPkg = -1, g_rewardPkg = -1;
@@ -189,6 +207,55 @@ void UpdateMessage() {
     Ensure(mText, HIDE);
     Ensure(mIcon, HIDE);
     g_messageOn = false;
+}
+
+// B104 ICostToState::SetCostToState (0x566980): ignored outside a pursuit; a higher cost is kept and shown for 0x78
+// updates; 0 clears it; a lower non-zero cost changes nothing.
+void SetCostToState(int cts) {
+    if (!g_ctsInPursuit) return;
+    if (cts > g_cts) { g_cts = cts; g_ctsFrames = 0x78; return; }
+    if (cts == 0) g_cts = 0;
+}
+
+// B104: MW's LocalPlayer HUD update 0x6F13F0 feeds the widget (0x6F205D..0x6F20CA), then FEngHud::Update runs
+// CostToState::Update (0x5668F0): while frames are left, one is used, the title gets language hash 3DD874C5, the value
+// is printed with "%$d" (0x89C2D0) and CTS_GROUP plays APPEAR once; when they run out it plays LEAVE once. Both run in
+// MW's HUD task at 60 updates a second (simtick.h), so the 0x78 updates are 2 s.
+// U2 adaptations: "not bailed" = the mod's pursuit or cooldown (the mod has no bailed state); the pursuit record's id
+// (+8 of interface 0x4028F0) = the mod's pursuit serial. MW creates the widget only with hud feature 0x1000
+// (FEPkg_Hud.cpp:982: the player's ScoreOn option, default true, in a career race context); U2 career free roam is the
+// mod's only context, so it is always on.
+void UpdateCostToState(const State& s) {
+    static SimTick s_ctsTick;
+    if (!s_ctsTick.Step(60.0)) return;
+    g_ctsInPursuit = s.ctsPursuit;   // vt+8 SetInPursuit (0x59D1D0)
+    if (s.ctsPursuit) {
+        if (s.ctsPursuitId != g_ctsLastPursuit) { SetCostToState(0); g_ctsLastPursuit = s.ctsPursuitId; }
+        SetCostToState(s.costToState);
+    }
+    if (!ctsData) return;
+    if (g_ctsFrames >= 1) {
+        --g_ctsFrames;
+        mwfe::Printf(ctsTitle, "%s", mwfe::Str(0x3DD874C5, "COST TO STATE:"));
+        char buf[32];
+        FormatThousands(buf, sizeof(buf), g_cts);
+        mwfe::Printf(ctsData, "%s", buf);
+        if (!g_ctsOn) {
+            g_ctsOn = true;
+            g_ctsChangeAt = g_clock;
+            mwfe::SetScript(ctsGroup, APPEAR);
+            Log("B104 cost to state: '%s' %d (CTS_GROUP APPEAR)", mwfe::Str(0x3DD874C5, "COST TO STATE:"), g_cts);
+            static int shots = 0;
+            if (shots < 6 && strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-shots")) {
+                sprintf_s(g_ctsShotPath, "scripts\\shot_cts_%02d.bmp", shots++);
+                g_ctsShotAt = g_clock + 0.6;
+            }
+        }
+    } else if (g_ctsOn) {
+        g_ctsOn = false;
+        g_ctsChangeAt = g_clock;
+        mwfe::SetScript(ctsGroup, LEAVE);
+    }
 }
 
 // Hud_RadarDetector::Update (0x566170), its one-view branch (the other, 0x982B3C == 2 with option +0x39, is for MW's
@@ -353,8 +420,12 @@ bool Init(const char* mwDir) {
         g_sbBarLeft = x - g_sbBarW0 * 0.5f;
     }
     mRoot = Find(0xE0BA07EC); mText = Find(0x32A7A521); mIcon = Find(0x6DD754EC); mGlow = Find(0xCAEC9D04);
+    // B104 CostToState ctor: RegisterGroup(CTS_GROUP), CTS_GROUP plays HIDE, the two strings found
+    ctsGroup = Find(mwfe::Hash("CTS_GROUP")); ctsData = Find(0x3FF5F33C); ctsTitle = Find(0x64247241);
+    mwfe::SetScript(ctsGroup, HIDE);
     mwfe::LoadStrings(mwDir, "English");
     mwfe::LoadTexture(mwDir, "MINIMAP_ICON_COPCAR");   // MW's minimap cop arrow
+    mwfe::LoadTextureUpscaled(mwDir, "Persuit_Icon", 8);   // NF21: MW's Speedbreaker watch, upscaled for the custom HUD
     mwfe::LoadTexture(mwDir, "MINIMAP_ICON_ROADBLOCK");   // NF6: MW's roadblock icon (0x51F940, type 0x20)
     mwfe::LoadTexture(mwDir, "MINIMAP_ICON_PURSUIT_BREAKER");   // NF11: MW's breaker icon (GIcon type 12, InGameB.bun)
     mwfe::LoadTexture(mwDir, "MINIMAP_ICON_HIDING_SPOT");   // NF13: MW's hiding spot icon (GIcon type 11, InGameB.bun)
@@ -372,6 +443,7 @@ bool Init(const char* mwDir) {
     for (Obj* o : {iHeader, iShieldFx, iIcons, iTotal, iLines[0], iLines[1], iLines[2], iLines[3], mRoot, mText, mIcon}) if (!o) ++missing;
     for (Obj* o : {rGroup, rWaveL, rWaveR, rArrow, rIcon, rBack, rAlt}) if (!o) ++missing;
     for (Obj* o : {sbMulti, sbIcon, sbGroup, sbCentre, sbBar}) if (!o) ++missing;
+    for (Obj* o : {ctsGroup, ctsData, ctsTitle}) if (!o) ++missing;
     for (Obj* o : {hRoot, hMasks, hLabel, hIcon, hHalf1, hHalf2, bTop, bBar, bCounts, bBounty, bCool, bBackup, tTime, tBackup,
                    tEngaged, tDestroyed, tDamaged, tBounty, barA0, barA4, pulseA8, barAC, barB0, barCool, backupGrp, hideGrp})
         if (!o) ++missing;
@@ -656,6 +728,7 @@ void Draw(const State& s, float dt) {
     UpdateBoard(s);
     UpdateInfractions();
     UpdateMessage();
+    UpdateCostToState(s);
     UpdateSpeedbreakerFade(s.speedbreaker >= 0.0f && s.speedbreakerOn, dt);
     if (s.speedbreaker >= 0.0f) UpdateSpeedbreaker(s.speedbreaker);
     // the heat meter hugs the minimap at the left edge (MW and U2 put it in the same place); the board is centred,
@@ -664,13 +737,27 @@ void Draw(const State& s, float dt) {
     // on U2's minimap and sized to sit just outside U2's own ring (NF4, user 2026-10-27: as in MW, outside the map's outer
     // ring; measured at 1080p U2's ring band spans 1.01..1.15 x MinimapRadius, the arcs were drawn on it at 1.03..1.10 and
     // covered the blips pinned at the rim: x1.16 puts them at 1.19..1.27)
-    Obj* heat[] = {hMasks, hRoot};
-    float scale = s.minimapR > 0 ? s.minimapR * 1.34f / (75.5f * overlay::Height() / 480.0f) : 1.0f;
-    mwfe::DrawPlaced(heat, 2, -221.0f, 139.0f, s.minimapX, s.minimapY, scale);
-    Obj* roots[] = {bBar, bCool, bCounts, bTop};
-    int anchors[] = {0, 0, 0, 1};
-    float down[] = {0, 0, 0, 72.0f};   // the timer/bounty panel goes below U2's Bank box, which holds MW's spot
-    mwfe::Draw(roots, anchors, down, 4);
+    // NF21 ([HUD] MW_HUD = 0): MW's heat meter, board, Cost to State, infractions and message have run above (their
+    // state feeds the custom HUD) but are not drawn; the custom HUD (customhud.cpp) draws them instead. The radar
+    // detector and the Speedbreaker meters stay MW's.
+    if (!s.custom) {
+        Obj* heat[] = {hMasks, hRoot};
+        float scale = s.minimapR > 0 ? s.minimapR * 1.34f / (75.5f * overlay::Height() / 480.0f) : 1.0f;
+        mwfe::DrawPlaced(heat, 2, -221.0f, 139.0f, s.minimapX, s.minimapY, scale);
+        Obj* roots[] = {bBar, bCool, bCounts, bTop};
+        int anchors[] = {0, 0, 0, 1};
+        float down[] = {0, 0, 0, 72.0f};   // the timer/bounty panel goes below U2's Bank box, which holds MW's spot
+        mwfe::Draw(roots, anchors, down, 4);
+        // B104: MW's Cost to State box in MW's right-hand group (5D0101F1 / 5C7A5C8A: MW 221,38 on the 640x480 screen,
+        // right anchor). U2 adaptation: 30 units higher than MW's place, because the mod's Speedbreaker bar (NF14, above
+        // U2's N2O arc, where MW has no gauge) covered its value there (hidden test 2026-12-01)
+        if (ctsGroup && !mwfe::IsScript(ctsGroup, HIDE) && !mwfe::IsScript(ctsGroup, INIT)) {
+            Obj* cts[] = {ctsGroup};
+            int ca[] = {1};
+            float cd[] = {-30.0f};
+            mwfe::Draw(cts, ca, cd, 1);
+        }
+    }
     // infractions at the top left (header only while the list is up), the message in the middle. U2 adaptation (user
     // 2026-11-02, drawn on a 1080p screenshot; then: the shield must not overlap U2's panel): MW's spot is taken by U2's
     // top-left info panel (SMS / radar icons), so MW's whole block (shield with its backing and count, INFRACTIONS header,
@@ -682,7 +769,7 @@ void Draw(const State& s, float dt) {
     Obj* left[] = {listUp ? iHeader : nullptr, iShieldFx, iIcons, iTotal, iLines[0], iLines[1], iLines[2], iLines[3]};
     int la[] = {-1, -1, -1, -1, -1, -1, -1, -1};
     float ld[] = {123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f};
-    mwfe::Draw(left, la, ld, 8);
+    if (!s.custom) mwfe::Draw(left, la, ld, 8);
     if (s.copRadar) {   // top centre, where MW has it (the board takes the place during a pursuit)
         Obj* radar[] = {rBack, rGroup};
         int ra[] = {0, 0};
@@ -692,7 +779,7 @@ void Draw(const State& s, float dt) {
     // NF14: the mod's meter stands in for MW's arc in the gauge group, so it fades with MW's FADE_OUT / FADE_IN (600 ms,
     // the length of BCBFCC87 / 5B0D9106)
     const float sbAlpha = g_sbFaded ? fmaxf(0.0f, 1.0f - g_sbFadeT / 0.6f) : fminf(1.0f, g_sbFadeT / 0.6f);
-    if (s.speedbreaker >= 0.0f && sbAlpha > 0.0f) {
+    if (s.speedbreaker >= 0.0f && sbAlpha > 0.0f && !s.custom) {   // NF21: the custom HUD draws its own meter
         // NF14: MW has it round its tach (bottom right). U2 adaptation (user 2026-11-02, drawn on a 1080p screenshot after the
         // 2026-11-01 band round the speedometer): a straight bar just above U2's N2O arc, MW's stopwatch icon at its right
         // end; MW's arc art spans 175 degrees and can't take that shape, so the bar is drawn in MW's multi-image colour
@@ -719,7 +806,11 @@ void Draw(const State& s, float dt) {
     Obj* mid[] = {mRoot};
     int ma[] = {0};
     float md[] = {0};
-    mwfe::Draw(mid, ma, md, 1);
+    // NF21 (user 2026-12-01): a destroyed unit keeps MW's animated message in the custom HUD, only its text in U2's
+    // font and the custom HUD's colours (lime name, orange bounty line); other messages are the custom HUD's own
+    mwfe::SetGameFont(mText, s.custom ? overlay::RGBA(202, 244, 138) : 0, s.custom ? overlay::RGBA(207, 128, 48) : 0);
+    if (!s.custom || g_msgCop) mwfe::Draw(mid, ma, md, 1);
+    if (g_ctsShotAt > 0 && g_clock >= g_ctsShotAt) { g_ctsShotAt = -1; overlay::RequestShot(g_ctsShotPath); }
     // -bgtest -shots: a frame 1 s after an infraction is added, the list up (up to 4, scripts\shot_infr_NN.bmp)
     if (g_infrShotAt > 0 && g_clock >= g_infrShotAt) {
         static int shots = 0;
@@ -765,6 +856,8 @@ void AddInfraction(int mwInfraction, const char* fallback, int total) {
         break;
     }
     mwfe::SetScript(iIcons, APPEAR);
+    g_infrLog.push_back({text, g_clock});
+    if (g_infrLog.size() > 8) g_infrLog.erase(g_infrLog.begin());
     g_infrShotAt = g_clock + 1.0;
     mwfe::Printf(iTotal, "%d", total);
 }
@@ -778,6 +871,9 @@ void Message(const char* text, uint32_t script) {
     }
     mwfe::SetScript(mText, script ? script : 0xA19BB14C);
     mwfe::Printf(mText, "%s", text);
+    g_msgText = text ? text : "";
+    g_msgAt = g_clock;
+    g_msgCop = false;
     Ensure(mIcon, HIDE);
     g_messageOn = true;
 }
@@ -799,6 +895,14 @@ void CopDestroyed(const char* vehicle, int bounty) {
     Ensure(mRoot, INIT);
     mwfe::SetScript(mText, 0x8AB83EDB);
     mwfe::Printf(mText, "%s", fmt.c_str());
+    g_msgText = fmt;
+    g_msgAt = g_clock;
+    g_msgCop = true;
+    static int copShots = 0;   // -bgtest -shots: the message mid-animation (NF21 font check)
+    if (copShots < 3 && strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-shots")) {
+        sprintf_s(g_ctsShotPath, "scripts\\shot_copmsg_%02d.bmp", copShots++);
+        g_ctsShotAt = g_clock + 0.8;
+    }
     mwfe::SetTexture(mIcon, "COPS_TAKENOUT_ICON");
     mwfe::SetScript(mIcon, 0x0013FF94);
     g_messageOn = true;
@@ -821,6 +925,21 @@ void EndBusted() {
 }
 
 bool MessageShowing() { return g_messageOn; }
+const char* MessageText() { return g_msgText.c_str(); }
+bool MessageIsCopDestroyed() { return g_msgCop; }
+float MessageAge() { return float(g_clock - g_msgAt); }
+bool CostToStateShown(int& value, float& sinceChange) {
+    value = g_cts;
+    sinceChange = float(g_clock - g_ctsChangeAt);
+    return g_ctsOn;
+}
+float HudAlpha() { return g_sbFaded ? fmaxf(0.0f, 1.0f - g_sbFadeT / 0.6f) : fminf(1.0f, g_sbFadeT / 0.6f); }
+std::vector<InfractionLine> RecentInfractions(float maxAge) {
+    std::vector<InfractionLine> out;
+    for (const InfrLog& l : g_infrLog)
+        if (g_clock - l.at <= maxAge) out.push_back({l.text, float(g_clock - l.at)});
+    return out;
+}
 
 void ShowResults(const Results& r) {
     if (!g_ready || g_resPkg < 0) return;

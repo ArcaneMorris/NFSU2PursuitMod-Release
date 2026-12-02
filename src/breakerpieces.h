@@ -28,6 +28,9 @@ void Spawn(int breaker, const mw::BreakerModel& md, const Vec3& spot, float head
 // OnErase), lowest model point `loZ` on `spot`'s z.
 constexpr int kPropGroup = 100000;
 void SpawnPieces(int group, int first, int count, float loZ, const Vec3& spot, float headingDeg, const char* label);
+// B105: true when car c's box (moved by its velocity x dt) touches one of md's pieces in the intact pose Spawn gives them:
+// MW detaches a support out of the car's own rigid-body contact with it (see breakerpieces.cpp).
+bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt);
 void Clear(int breaker);
 // B28/NF1: one MW smackable car fragment (ESpawnFragment handler 0x63B320): body rows R / position x (the car model frame in
 // the world), velocity v, spin w. ignoreCar: the car it came off (U2 adaptation: the piece code's car is one 4.6 x 1.9 x 1.4 m

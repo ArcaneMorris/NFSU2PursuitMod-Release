@@ -40,6 +40,7 @@
 #include "pursuitcam.h"
 #include "photomode.h"
 #include "overlay.h"
+#include "visualtreatment.h"
 
 namespace autotest { void Tick(); void PlayerDumpTick(); }
 
@@ -312,12 +313,14 @@ void __cdecl FrameHook() {
         if (haveMW && g_cfg.mwHud && g_cfg.mwCopRadar) radaraudio::Init(g_mwDir, g_cfg.musicVolume);
         if (haveMW && g_cfg.mwHud) rewardaudio::Init(g_mwDir, g_cfg.musicVolume);
         if (haveMW && g_cfg.speedbreaker) speedbreaker::Init(g_mwDir, g_cfg.musicVolume);
+        if (haveMW) visualtreatment::Init(g_mwDir);   // P16 / NF3 / NF14 screen treatment
         if (haveMW && g_cfg.mwHud) mwhud::Init(g_mwDir);
         if (haveMW) pursuit::SetMwDir(g_mwDir);
         if (haveMW) rbprops::Init(g_mwDir, g_cfg.musicVolume);   // NF6 tyre sounds
         if (haveMW) collisionaudio::Init(g_mwDir);                // NF16 MW collision audio (smackables)
         if (haveMW && g_cfg.chatter && !chatter::Init(g_mwDir, g_cfg.chatterVolume)) g_cfg.chatter = false;
         if (g_cfg.chatter) nativespeech::Init(g_mwDir, pursuit::NativeLine);   // P9: MW speech director (roadblock flow)
+        nativespeech::SetForce911Callback(pursuit::Force911);                 // B26
         if (g_cfg.chatter && bgtest::On()) chatter::DrainWhenMuted(true);   // hidden window: lines still run out (silently)
         char routes[MAX_PATH];
         sprintf_s(routes, "%s..\\TRACKS\\ROUTESL4RA\\RoutesFreeRoam.bin", g_dir);
@@ -349,6 +352,9 @@ void __cdecl FrameHook() {
         MusicPauseTest(mixNow);
         const bool paused = game::Read<int>(game::kGamePaused) != 0 && !pursuitcam::Active();   // (the camera's hold: Uves)
         mwmix::Update(g_cfg.enabled && inWorld, speedbreaker::Active(), mixDt > 0.1f ? 0.1f : mixDt, paused);
+        // P16 / NF3 / NF14: MW's IVisualTreatment (INIS stand-in = the arrest scene; rendered from pursuit::HudPassHook)
+        visualtreatment::Tick(g_cfg.enabled && inWorld && !photomode::Active(), arrest::Active(), pursuit::VtHeat(),
+                              pursuit::VtPursued(), speedbreaker::Active(), mixDt > 0.1f ? 0.1f : mixDt, paused);
         collisionaudio::Update(g_cfg.enabled && inWorld, game::Read<int>(game::kGamePaused) != 0, mixDt > 0.1f ? 0.1f : mixDt);   // NF16
     } __except (EXCEPTION_EXECUTE_HANDLER) { mwmix::Restore(); }
     static DWORD modelsDumped = 0;
@@ -568,6 +574,11 @@ void Init(HMODULE self) {
     if (*reinterpret_cast<const BYTE*>(0x5CBADC) == 0xE8 &&
         PatchCall(0x5CBADC, reinterpret_cast<void*>(&pursuit::HudPassHook), pursuit::HudPassOriginal()))
         Log("frame tail call hooked: NF11 breakers drawn before U2's HUD (original 0x%06X)", *pursuit::HudPassOriginal());
+    // NF14: MW ApplyCameraShake (0x64C420) returns while the sim runs slowed; U2's 0x572A50 is called at 0x44BE7B / 0x453B55
+    if (*reinterpret_cast<const BYTE*>(0x44BE7B) == 0xE8 && *reinterpret_cast<const BYTE*>(0x453B55) == 0xE8 &&
+        PatchCall(0x44BE7B, reinterpret_cast<void*>(&visualtreatment::CameraShakeHook), visualtreatment::CameraShakeOriginal()) &&
+        PatchCall(0x453B55, reinterpret_cast<void*>(&visualtreatment::CameraShakeHook), visualtreatment::CameraShakeOriginal()))
+        Log("camera shake calls hooked: no shake while the Speedbreaker slows the sim (original 0x%06X)", *visualtreatment::CameraShakeOriginal());
     if (g_cfg.logModels && Detour(0x493600, reinterpret_cast<void*>(&models::InitHook), 5, models::InitOriginal()))
         Log("eModel::Init hooked: model names go to models.log every 20 s");
     Log("ready. F9 toggles the mod, F8 starts a pursuit, F7 shows the debug overlay");

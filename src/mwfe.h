@@ -23,10 +23,14 @@ bool HasScript(Obj* o, uint32_t script);
 bool ScriptDone(Obj* o);   // the current script has played out (looping ones never do)
 // Swaps an image's texture for another one already loaded (by name, without extension).
 void SetTexture(Obj* o, const char* name);
+// NF21: a text object drawn in U2's font (MW's animation kept) with colours for its first line and the rest; 0 = MW's.
+void SetGameFont(Obj* o, unsigned long line1, unsigned long rest);
 // An already loaded MW texture by name (without extension), for drawing it directly; 0 if not loaded.
 int TextureId(const char* name);
 // Loads a texture no screen names (e.g. MINIMAP_ICON_COPCAR) from MW's packs; returns its id or 0.
 int LoadTexture(const char* mwDir, const char* name);
+// NF21: loads a texture enlarged `factor` times (bicubic, crisp alpha edge), found later as "<name>_UPSCALED".
+int LoadTextureUpscaled(const char* mwDir, const char* name, int factor);
 // MW's localised strings (LANGUAGES\<language>.bin), by name hash; '^' in them is a line break.
 bool LoadStrings(const char* mwDir, const char* language);
 const char* Str(uint32_t hash, const char* fallback = "");

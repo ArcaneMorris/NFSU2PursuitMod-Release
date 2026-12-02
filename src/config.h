@@ -75,6 +75,7 @@ struct Config {
     bool radarFlipX = false;
     bool minimapTraffic = false;   // debug: civilian traffic dots on the minimap (MW has none)
     bool mwHud = true;             // Most Wanted's own pursuit HUD (screen, textures and font read from MW)
+    bool mwHudLayout = true;       // NF21 [HUD] MW_HUD: 1 = MW's pursuit HUD layout, 0 = the mod's custom HUD (user's design)
     bool minimap = true;             // draw units on U2's minimap
     float minimapScale = 0.0002366f; // pixels per metre per pixel of screen height
     // [Test]

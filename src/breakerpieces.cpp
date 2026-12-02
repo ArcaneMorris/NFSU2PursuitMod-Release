@@ -200,6 +200,7 @@ struct Body {
     int state = 0;            // MW Volatile::state: 0 awake, 1 asleep
     int contacts = 0;
     float groundZ = -1e9f; Vec3 groundAt{1e9f, 0, 0};
+    float spotZ = -1e9f;      // the ground under the breaker spot it spawned at (U2 ground fallback, see Ground)
     double seen = 0;          // last time on screen (KILL_OFF_SCREEN)
     void* ignoreCar = nullptr;   // B28/NF1: a car fragment's own car (see SpawnBody)
     Vec3 Inertia() const { return V(p->inertia); }
@@ -218,12 +219,23 @@ double g_time = 0;
 
 // world boxes of a body: centre, axes (rows), half sizes; delta = the centre's move since OnBeginFrame (B96: MW
 // Primitive::SetCollision's dP = position - mPrevPosition, Geometry::mDelta)
-struct WBox { Vec3 c, ax[3]; float h[3]; Vec3 delta{}; };
+// flags: MW BoundFlags of the box (RigidBody::AddCollisionPrimitive: kBounds_PrimVsWorld 0x2 -> walls, PrimVsObjects 0x4
+// -> OnObjectOverlap, PrimVsGround 0x8 -> ground, Disabled 0x1 -> primitive flag 8, skipped)
+constexpr unsigned char kBoxWorld = 0x2, kBoxObjects = 0x4, kBoxGround = 0x8, kBoxDisabled = 0x1;
+struct WBox { Vec3 c, ax[3]; float h[3]; Vec3 delta{}; unsigned char flags = kBoxWorld | kBoxObjects | kBoxGround; };
+bool Uses(const WBox& w, unsigned char kind) { return (w.flags & kind) && !(w.flags & kBoxDisabled); }
+// ground / walls: U2 adaptation - a body none of whose boxes has the flag collides with MW's ground / world through its
+// collision mesh (kBounds_MeshVsGround point clouds, not ported), so all its boxes stand in for that mesh
+bool UsesFor(const std::vector<WBox>& all, const WBox& w, unsigned char kind) {
+    for (const WBox& o : all) if (Uses(o, kind)) return Uses(w, kind);
+    return !(w.flags & kBoxDisabled);
+}
 void Boxes(const Body& b, std::vector<WBox>& out) {
     out.clear();
     for (int i = 0; i < b.p->boxes; ++i) {
         const float* f = b.p->box + 15 * i;
         WBox w;
+        if (b.p->boxFlags) w.flags = b.p->boxFlags[i];
         w.c = Row(V(f), b.R) + b.x;
         for (int k = 0; k < 3; ++k) { w.h[k] = f[3 + k]; w.ax[k] = Row(V(f + 6 + 3 * k), b.R); }
         if (b.prepared) w.delta = w.c - (Row(V(f), b.pR) + b.px);
@@ -434,6 +446,10 @@ void Ground(Body& b, std::vector<WBox>& boxes) {
     if (Len2D(c - b.groundAt) > 0.5f || b.groundZ < -1e8f) {
         Vec3 hit;
         if (worldray::Hit({c.x, c.y, c.z + 2.0f}, {c.x, c.y, c.z - 40.0f}, worldray::CAT_ALL, &hit)) b.groundZ = hit.z;
+        // U2 adaptation (radio tower leg, live65): no U2 polygon under the centre (the ray starts below the surface once
+        // a piece has sunk into it, or none is loaded there) -> the ground of the breaker spot it came from, so it can't
+        // fall through the world (MW's WCollider always has its world)
+        else if (b.groundZ < -1e8f && b.spotZ > -1e8f) b.groundZ = b.spotZ;
         b.groundAt = c;
     }
     if (b.groundZ < -1e8f) return;
@@ -442,6 +458,7 @@ void Ground(Body& b, std::vector<WBox>& boxes) {
     Pt pts[64]; int np = 0;
     float deepest = 0;
     for (const WBox& w : boxes) {
+        if (!UsesFor(boxes, w, kBoxGround)) continue;   // ResolveGroundCollision (RigidBody.cpp:813): PrimVsGround primitives
         Vec3 cs[8];
         Corners(w, cs);
         for (const Vec3& p : cs)
@@ -480,6 +497,7 @@ void Walls(Body& b, std::vector<WBox>& boxes) {
     float deepest = 0;
     Vec3 hitP{}, hitN{};
     for (const WBox& w : boxes) {
+        if (!UsesFor(boxes, w, kBoxWorld)) continue;   // DoBarrierCollision (RigidBody.cpp:1444): PrimVsWorld primitives
         Vec3 cs[8];
         Corners(w, cs);
         for (const Vec3& p : cs) {
@@ -634,6 +652,17 @@ void Resolve(Body& a, Body* b, const Car* c, const Vec3& n, const Vec3& pt0, flo
 
 int g_pairHits = 0, g_carPairs = 0, g_carHits = 0;   // B96: this second's box hits; car box pairs tested / hit (1 s log)
 
+// The car's collision box (U2 adaptation: one 4.6 x 1.9 x 1.4 m box on the car body's axes); delta = its mDelta
+WBox CarBox(const Car& c, const Vec3& delta) {
+    float R[9];
+    CarMoment(c, R);
+    WBox cb;
+    cb.c = c.pos; cb.h[0] = 2.3f; cb.h[1] = 0.95f; cb.h[2] = 0.7f;
+    cb.ax[0] = V(R); cb.ax[1] = V(R + 3); cb.ax[2] = V(R + 6);
+    cb.delta = delta;
+    return cb;
+}
+
 // RigidBody::OnObjectOverlap: each of a's boxes (set from its pose now: SetCollision) against each of b's (or the car's
 // box), FindIntersection(&geomA, &geomB, &geomA) and ResolveObjectCollision per intersecting pair
 void Objects(Body& a, Body* b, const Car* c, const WBox* carBox, std::vector<WBox>& ba, std::vector<WBox>& bb,
@@ -642,9 +671,11 @@ void Objects(Body& a, Body* b, const Car* c, const WBox* carBox, std::vector<WBo
     for (int i = 0; i < na; ++i) {
         Boxes(a, ba);
         const WBox geomA = ba[i];
+        if (!Uses(geomA, kBoxObjects)) continue;   // OnObjectOverlap: only primitives with flag 2 (PrimVsObjects), not 8
         for (int j = 0; j < nb; ++j) {
             WBox geomB;
             if (b) { Boxes(*b, bb); geomB = bb[j]; } else geomB = *carBox;
+            if (!Uses(geomB, kBoxObjects)) continue;
             Hit hit;
             if (!b) ++g_carPairs;
             if (!BoxBox(geomA, geomB, &hit)) continue;
@@ -692,6 +723,7 @@ void SpawnPieces(int group, int first, int count, float loZ, const Vec3& spot, f
         RowsToQuat(b.R, b.q);
         QuatToRows(b.q, b.R);
         b.x = Row(Vec3{p.frame[9], p.frame[10], p.frame[11] - loZ}, rz) + spot;
+        b.spotZ = spot.z;
         b.seen = g_time;
         static uint32_t nextId = 0x100;
         b.id = ++nextId;
@@ -699,6 +731,37 @@ void SpawnPieces(int group, int first, int count, float loZ, const Vec3& spot, f
     }
     if (group >= kPropGroup) Log("NF6 pieces: group %d (%s) -> %d MW pieces", group, label, count);
     else Log("NF11 pieces: breaker %d (%s) -> %d MW pieces", breaker + 1, label, count);
+}
+
+// B105: does the car's box touch one of the model's pieces where they stand intact (the poses SpawnPieces gives them)?
+// MW: the support part is a rigid body, so its detach comes out of the car's own collision with it (RigidBody::
+// OnObjectOverlap, nfsmw RigidBody.cpp:1274 -> Geometry::FindIntersection PC 0x4879B0 -> ResolveObjectCollision PC
+// 0x488F70); the same overlap resolves the contact, so the knocked-out support takes the car's impulse before
+// EBecomeAICar (0x640120) turns the player's object collisions off for the moment. U2 adaptation: the intact model is
+// no rigid body here, so its pieces' boxes in the intact pose stand in for the support's collision primitives.
+bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt) {
+    if (md.pieces <= 0) return false;
+    const float a = headingDeg * (3.14159265f / 180.0f), ca = cosf(a), sa = sinf(a);
+    const float rz[9] = {ca, sa, 0, -sa, ca, 0, 0, 0, 1};
+    const WBox cb = CarBox(c, c.vel * dt);
+    std::vector<WBox> boxes;
+    for (int i = 0; i < md.pieces; ++i) {
+        const mw::BreakerPiece& p = mw::kBreakerPieces[md.pieceFirst + i];
+        Body b;
+        b.p = &p;
+        for (int r = 0; r < 3; ++r) {
+            const Vec3 row = Row(V(p.frame + 3 * r), rz);
+            b.R[3 * r] = row.x; b.R[3 * r + 1] = row.y; b.R[3 * r + 2] = row.z;
+        }
+        RowsToQuat(b.R, b.q);
+        QuatToRows(b.q, b.R);
+        b.x = Row(Vec3{p.frame[9], p.frame[10], p.frame[11] - md.lo[2]}, rz) + spot;
+        if (Len(c.pos - b.CgWorld()) > p.radius + 4.0f) continue;
+        Boxes(b, boxes);
+        Hit hit;
+        for (const WBox& w : boxes) if (Uses(w, kBoxObjects) && BoxBox(w, cb, &hit)) return true;
+    }
+    return false;
 }
 
 unsigned SpawnBody(int group, const mw::BreakerPiece& p, const float R[9], const Vec3& x, const Vec3& v, const Vec3& w, void* ignoreCar) {
@@ -937,14 +1000,9 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
             for (const Car& c : cars) {
                 if (c.car == a.ignoreCar) continue;
                 if (Len(c.pos - ca) > a.p->radius + 4.0f) continue;
-                float R[9];
-                CarMoment(c, R);
-                WBox cb;
-                cb.c = c.pos; cb.h[0] = 2.3f; cb.h[1] = 0.95f; cb.h[2] = 0.7f;
-                cb.ax[0] = V(R); cb.ax[1] = V(R + 3); cb.ax[2] = V(R + 6);
                 // mDelta: U2 moves the car once a frame, so its move since the last step is the frame's (vel x dt) in the
                 // first step and none in the others (U2 adaptation: the car's per-frame position, not MW's per-step)
-                cb.delta = s == 0 ? c.vel * dt : Vec3{};
+                const WBox cb = CarBox(c, s == 0 ? c.vel * dt : Vec3{});
                 Objects(a, nullptr, &c, &cb, ba, bb, addCarVel);
             }
         }
@@ -970,11 +1028,15 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
     if (g_time - lastLog >= 1.0 && !g_bodies.empty()) {
         lastLog = g_time;
         int awake = 0; float vmax = 0, hmax = 0;
+        const Body* top = nullptr;
         for (const Body& b : g_bodies) {
             awake += b.state == 0;
             vmax = std::max(vmax, Len(b.v));
-            if (b.groundZ > -1e8f) hmax = std::max(hmax, b.CgWorld().z - b.groundZ);
+            if (b.groundZ > -1e8f && b.CgWorld().z - b.groundZ > hmax) { hmax = b.CgWorld().z - b.groundZ; top = &b; }
         }
+        if (top && hmax > 5.0f)   // B105 follow-up check: what holds a high piece up
+            Log("NF11 pieces: highest %s (%s), state %d, v %.1f %.1f %.1f, ground %.1f, contacts %d", top->p->solid, top->p->smackable,
+                top->state, top->v.x, top->v.y, top->v.z, top->groundZ, top->contacts);
         Log("NF11 pieces: %d bodies, %d awake, fastest %.1f m/s, highest centre %.1f m above ground, wall contacts %d, box hits %d"
             " (car: %d pairs, %d hits, %d reacted)", int(g_bodies.size()), awake, vmax, hmax, g_wallHits, g_pairHits, g_carPairs,
             g_carHits, g_carReacts);

@@ -439,6 +439,12 @@ MW_DAMAGE_SLOT = {
 }
 # Slots outside VehiclePartDamageBehaviour::mSlotZoneMapList (VehiclePartDamage.cpp): MW never swaps them.
 MW_UNZONED = {'SPOILER'}
+# B103: MW's NIS cop car (IsNISCopCar: CARTYPE_COPMIDSIZEINT, nfsmw CarRender.cpp) draws CARSLOTID_DRIVER (43) only with
+# NISCopCarDriverVisible (MW 0x9B0920, .bss = 0; read at 0x74EC64 in the car part draw, `and reg,[0x9B0920]` when type == 0x33). Its only
+# writer, SetNISCopCarDriverVisible 0x737480, has no caller and no stored address, and no scene event sets it
+# (ENISCopCarDoors only), so MW never draws that car's driver. U2 adaptation: U2 draws the body solid whole (the driver
+# merged into it), so the driver is left out of this car's solids instead of skipped per part at draw time.
+MW_NIS_COP = {'COPMIDSIZEINT'}
 
 
 def body_only(name, mw_name):
@@ -521,6 +527,9 @@ def main():
     by_lod = {}
     for s in mw:
         m = re.match(r'%s_KIT00_(DAMAGE0_.+|DRIVER)_([A-E])$' % mw_name, s.name)
+        if m and m.group(1) == 'DRIVER' and mw_name.upper() in MW_NIS_COP:
+            print('B103: %s left out (MW never draws the NIS cop car\'s driver)' % s.name)
+            continue
         if m and not m.group(1).endswith('_E'):
             by_lod.setdefault(m.group(2), []).append(s)
     tires = {re.match(r'.*_([A-E])$', s.name).group(1): s for s in mw if re.match(r'%s_KIT00_FRONT_TIRE_[A-E]$' % mw_name, s.name)}

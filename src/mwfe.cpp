@@ -67,6 +67,7 @@ struct Obj {
     std::string resName;
     int tex = 0, mask = 0;
     bool hidden = false;
+    DWORD gameFont[2] = {0, 0};   // NF21: drawn in U2's font with these colours (line 1, the rest); 0 = MW's font
     bool console = false;   // FEng flag 0x40: MW PC never shows it (0x514CC0 refuses), e.g. the console button prompts
     uint32_t d[36] = {};
     std::vector<Script> scripts;
@@ -303,6 +304,104 @@ bool LoadPackage(const std::vector<BYTE>& bundle, const char* package) {
     return g_objs.size() > first;
 }
 
+// NF21: one texture can be loaded upscaled (LoadTextureUpscaled): its DXT pixels are decoded, enlarged with
+// Catmull-Rom bicubic filtering on premultiplied colour, and the alpha edge tightened so the outline stays crisp.
+uint32_t g_upscaleHash = 0;
+int g_upscaleFactor = 1;
+
+void DecodeDxt(const BYTE* src, int w, int h, overlay::TexFormat fmt, std::vector<uint32_t>& out) {   // B,G,R,A bytes
+    out.assign(size_t(w) * h, 0);
+    const int bw = (w + 3) / 4, bh = (h + 3) / 4, bytes = fmt == overlay::TEX_DXT1 ? 8 : 16;
+    for (int by = 0; by < bh; ++by)
+        for (int bx = 0; bx < bw; ++bx) {
+            const BYTE* b = src + (size_t(by) * bw + bx) * bytes;
+            const BYTE* col = fmt == overlay::TEX_DXT1 ? b : b + 8;
+            const uint16_t c0 = uint16_t(col[0] | col[1] << 8), c1 = uint16_t(col[2] | col[3] << 8);
+            int r[4], g[4], bl[4], a[16];
+            auto unpack = [](uint16_t c, int& R, int& G, int& B) {
+                R = (c >> 11 & 31) * 255 / 31; G = (c >> 5 & 63) * 255 / 63; B = (c & 31) * 255 / 31;
+            };
+            unpack(c0, r[0], g[0], bl[0]); unpack(c1, r[1], g[1], bl[1]);
+            const bool four = fmt != overlay::TEX_DXT1 || c0 > c1;
+            if (four) {
+                r[2] = (2 * r[0] + r[1]) / 3; g[2] = (2 * g[0] + g[1]) / 3; bl[2] = (2 * bl[0] + bl[1]) / 3;
+                r[3] = (r[0] + 2 * r[1]) / 3; g[3] = (g[0] + 2 * g[1]) / 3; bl[3] = (bl[0] + 2 * bl[1]) / 3;
+            } else {
+                r[2] = (r[0] + r[1]) / 2; g[2] = (g[0] + g[1]) / 2; bl[2] = (bl[0] + bl[1]) / 2;
+                r[3] = g[3] = bl[3] = 0;
+            }
+            for (int i = 0; i < 16; ++i) a[i] = 255;
+            if (fmt == overlay::TEX_DXT3) {
+                for (int i = 0; i < 16; ++i) a[i] = ((b[i / 2] >> (4 * (i & 1))) & 15) * 17;
+            } else if (fmt == overlay::TEX_DXT5) {
+                int al[8] = {b[0], b[1]};
+                if (al[0] > al[1]) for (int i = 1; i < 7; ++i) al[i + 1] = ((7 - i) * al[0] + i * al[1]) / 7;
+                else { for (int i = 1; i < 5; ++i) al[i + 1] = ((5 - i) * al[0] + i * al[1]) / 5; al[6] = 0; al[7] = 255; }
+                uint64_t bits = 0;
+                for (int i = 0; i < 6; ++i) bits |= uint64_t(b[2 + i]) << (8 * i);
+                for (int i = 0; i < 16; ++i) a[i] = al[(bits >> (3 * i)) & 7];
+            }
+            const uint32_t idx = uint32_t(col[4] | col[5] << 8 | col[6] << 16 | uint32_t(col[7]) << 24);
+            for (int i = 0; i < 16; ++i) {
+                const int x = bx * 4 + (i & 3), y = by * 4 + (i >> 2);
+                if (x >= w || y >= h) continue;
+                const int k = (idx >> (2 * i)) & 3;
+                const int A = fmt == overlay::TEX_DXT1 && !four && k == 3 ? 0 : a[i];
+                out[size_t(y) * w + x] = uint32_t(bl[k]) | uint32_t(g[k]) << 8 | uint32_t(r[k]) << 16 | uint32_t(A) << 24;
+            }
+        }
+}
+
+std::vector<uint32_t> Upscale(const std::vector<uint32_t>& src, int w, int h, int f) {
+    const int W = w * f, H = h * f;
+    std::vector<float> pm(size_t(w) * h * 4);   // premultiplied B, G, R, A in 0..1
+    for (size_t i = 0; i < size_t(w) * h; ++i) {
+        const float a = float(src[i] >> 24) / 255.0f;
+        for (int c = 0; c < 3; ++c) pm[i * 4 + c] = float(src[i] >> (8 * c) & 255) / 255.0f * a;
+        pm[i * 4 + 3] = a;
+    }
+    auto cr = [](float t, float p0, float p1, float p2, float p3) {
+        return 0.5f * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t * t * t);
+    };
+    auto at = [&](int x, int y, int c) {
+        x = x < 0 ? 0 : x >= w ? w - 1 : x; y = y < 0 ? 0 : y >= h ? h - 1 : y;
+        return pm[(size_t(y) * w + x) * 4 + c];
+    };
+    std::vector<uint32_t> out(size_t(W) * H);
+    for (int Y = 0; Y < H; ++Y)
+        for (int X = 0; X < W; ++X) {
+            const float sx = (X + 0.5f) / f - 0.5f, sy = (Y + 0.5f) / f - 0.5f;
+            const int ix = int(floorf(sx)), iy = int(floorf(sy));
+            const float tx = sx - ix, ty = sy - iy;
+            float v[4];
+            for (int c = 0; c < 4; ++c) {
+                float row[4];
+                for (int j = 0; j < 4; ++j)
+                    row[j] = cr(tx, at(ix - 1, iy - 1 + j, c), at(ix, iy - 1 + j, c), at(ix + 1, iy - 1 + j, c), at(ix + 2, iy - 1 + j, c));
+                v[c] = cr(ty, row[0], row[1], row[2], row[3]);
+            }
+            const float a0 = fminf(1.0f, fmaxf(0.0f, v[3]));
+            float t = fminf(1.0f, fmaxf(0.0f, (a0 - 0.2f) / 0.6f));   // tightened alpha edge
+            const float a = t * t * (3 - 2 * t);
+            uint32_t px = uint32_t(a * 255.0f + 0.5f) << 24;
+            for (int c = 0; c < 3; ++c) {
+                const float col = a0 > 0.001f ? fminf(1.0f, fmaxf(0.0f, v[c] / a0)) : 0.0f;
+                px |= uint32_t(col * 255.0f + 0.5f) << (8 * c);
+            }
+            out[size_t(Y) * W + X] = px;
+        }
+    return out;
+}
+
+int CreateMaybeUpscaled(uint32_t hash, int w, int h, overlay::TexFormat fmt, const BYTE* px, size_t size) {
+    if (hash != g_upscaleHash || g_upscaleFactor <= 1 || fmt == overlay::TEX_ARGB8) return overlay::CreateTexture(w, h, fmt, px, size);
+    std::vector<uint32_t> rgba;
+    DecodeDxt(px, w, h, fmt, rgba);
+    std::vector<uint32_t> big = Upscale(rgba, w, h, g_upscaleFactor);
+    Log("mw hud: texture %08X %dx%d upscaled x%d", hash, w, h, g_upscaleFactor);
+    return overlay::CreateTexture(w * g_upscaleFactor, h * g_upscaleFactor, overlay::TEX_ARGB8, big.data(), big.size() * 4);
+}
+
 // Texture packs: every texture whose name hash is wanted becomes an overlay texture.
 void LoadTextures(const std::vector<BYTE>& file, std::map<uint32_t, int>& want) {
     std::function<void(const BYTE*, size_t)> walk;
@@ -336,7 +435,7 @@ void LoadTextures(const std::vector<BYTE>& file, std::map<uint32_t, int>& want) 
                 overlay::TexFormat fmt = fourcc == MAKEFOURCC('D', 'X', 'T', '1') ? overlay::TEX_DXT1
                                        : fourcc == MAKEFOURCC('D', 'X', 'T', '5') ? overlay::TEX_DXT5
                                        : fourcc == MAKEFOURCC('D', 'X', 'T', '3') ? overlay::TEX_DXT3 : overlay::TEX_ARGB8;
-                it->second = overlay::CreateTexture(w, h, fmt, t.data(), size);
+                it->second = CreateMaybeUpscaled(hash, w, h, fmt, t.data(), size);
                 Log("mw hud: compressed texture %08X %dx%d -> %d", hash, w, h, it->second);
             }
             return;
@@ -373,7 +472,7 @@ void LoadTextures(const std::vector<BYTE>& file, std::map<uint32_t, int>& want) 
                                        : fourcc == MAKEFOURCC('D', 'X', 'T', '5') ? overlay::TEX_DXT5
                                        : size >= uint32_t(w * h * 4) ? overlay::TEX_ARGB8
                                        : size >= uint32_t(w * h) ? overlay::TEX_DXT3 : overlay::TEX_DXT1;
-                id = overlay::CreateTexture(w, h, fmt, px, size);
+                id = CreateMaybeUpscaled(hash, w, h, fmt, px, size);
             }
             it->second = id;
         }
@@ -562,6 +661,23 @@ void DrawText(Obj* o, float x, float y, const float col[4]) {
     g_textY = y;
     if (o->just & 4) top -= lh * float(lines.size()) * 0.5f;
     else if (o->just & 8) top -= lh * float(lines.size());
+    if (o->gameFont[0]) {   // NF21: MW's animated place, scale and fade, U2's font and the custom HUD's colours
+        // B107 (user: the destroyed-unit message's shadow looks bad): MW's drop-shadow copy (the black string object
+        // offset +2,+2 under 32A7A521) is not drawn in this font
+        if (o->d[0] == 0 && o->d[1] == 0 && o->d[2] == 0) return;
+        const float pxLine = fabsf(ScreenY(top + lh) - ScreenY(top));
+        const overlay::Align al = (o->just & 3) == 1 ? overlay::CENTER : (o->just & 3) == 2 ? overlay::RIGHT : overlay::LEFT;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const DWORD base = o->gameFont[i ? 1 : 0];
+            const float a = col[3] * float(base >> 24) / 255.0f;
+            // B107 (user, version A): the overlay's soft shadow stays; the lines after the first (the "Combo Bounty" line)
+            // a little smaller
+            const float size = pxLine * (i ? 0.52f : 0.62f) / 7.0f;
+            overlay::Text(ScreenX(x), ScreenY(top + lh * float(i)) + pxLine * (i ? 0.2f : 0.15f), size,
+                          overlay::WithAlpha(base | 0xFF000000u, a), al, lines[i].c_str());
+        }
+        return;
+    }
     DWORD c = Color(col);
     for (size_t i = 0; i < lines.size(); ++i) DrawLine(o, lines[i], x, top + lh * float(i), c);
 }
@@ -782,9 +898,33 @@ int LoadTexture(const char* mwDir, const char* name) {
     return want.begin()->second;
 }
 
+int LoadTextureUpscaled(const char* mwDir, const char* name, int factor) {
+    const std::string key = std::string(name) + "_UPSCALED";
+    if (int id = TextureId(key.c_str())) return id;
+    std::map<uint32_t, int> want;
+    want[HashUpper(name)] = 0;
+    g_upscaleHash = HashUpper(name);
+    g_upscaleFactor = factor;
+    for (const char* f : kBundles) {
+        LoadTextures(ReadBundle(std::string(mwDir) + f), want);
+        if (want.begin()->second) break;
+    }
+    g_upscaleHash = 0;
+    g_upscaleFactor = 1;
+    if (want.begin()->second) g_texCache[HashUpper(key.c_str())] = want.begin()->second;
+    else Log("mw hud: texture %s not found", name);
+    return want.begin()->second;
+}
+
 int TextureId(const char* name) {
     auto it = g_texCache.find(HashUpper(name));
     return it == g_texCache.end() ? 0 : it->second;
+}
+
+void SetGameFont(Obj* o, DWORD line1, DWORD rest) {   // the object and every object below it (as Printf)
+    if (!o) return;
+    o->gameFont[0] = line1; o->gameFont[1] = rest;
+    for (Obj* k : o->kids) SetGameFont(k, line1, rest);
 }
 
 void SetTexture(Obj* o, const char* name) {

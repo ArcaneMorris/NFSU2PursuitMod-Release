@@ -26,6 +26,14 @@ struct State {
     float radarDist, radarAngle;
     float speedbreaker = -1.0f;   // NF14 Speedbreaker charge 0..1 (MW 0x6F13F0 -> meter vt+4), < 0 = meter not shown
     bool speedbreakerOn = false;  // NF14 Speedbreaker running: MW's HUD fades out and the centred meter comes in
+    // B104 Hud_CostToState, fed as MW's LocalPlayer HUD update 0x6F13F0 does (0x6F205D..0x6F20CA): with a pursuit that
+    // isn't bailed (IPursuit vt+0x2C) SetInPursuit(true), SetCostToState(0) when the pursuit is a new one (its record +8
+    // differs from LocalPlayer +0x88), then SetCostToState(IPursuit vt+0xE0 = CalcTotalCostToState 0x40AA00); else
+    // SetInPursuit(false)
+    bool ctsPursuit = false;     // a pursuit (or its cooldown) that isn't bailed
+    int ctsPursuitId = 0;        // changes with every new pursuit
+    int costToState = 0;         // CalcTotalCostToState
+    bool custom = false;         // NF21: [HUD] MW_HUD = 0: MW's widgets keep running but the mod's custom HUD draws them
 };
 
 bool Init(const char* mwDir);   // loads HUD_SingleRace.fng from MW; false if MW's files are not there
@@ -57,6 +65,19 @@ struct Results {
 void ShowBusted(float seconds);
 void EndBusted();
 bool MessageShowing();   // the generic message (Message / CopDestroyed) is still playing its animation
+// NF21 (custom HUD): the generic message's text ('^' = line break) and seconds since it was requested.
+const char* MessageText();
+// NF21: the message is MW's unit-destroyed one (CopDestroyed): the custom HUD keeps MW's animated widget for it.
+bool MessageIsCopDestroyed();
+float MessageAge();
+// NF21: B104's Cost to State notification as MW's widget has it: shown (CTS_GROUP between APPEAR and LEAVE), the value,
+// and seconds since it appeared / left.
+bool CostToStateShown(int& value, float& sinceChange);
+// NF21: the HUD's opacity under MW's Speedbreaker fade (FEngHud::FadeAll, 600 ms), 1 = fully shown.
+float HudAlpha();
+// NF21: the last infraction lines added (MW's names), newest last, with seconds since each was added.
+struct InfractionLine { std::string text; float age; };
+std::vector<InfractionLine> RecentInfractions(float maxAge);
 void ShowResults(const Results& r);
 bool ShowingResults();   // bust camera or results page on screen
 bool ResultsWaiting();   // the results page (or the ticket) is up and waits for Continue (MW pauses the game meanwhile)

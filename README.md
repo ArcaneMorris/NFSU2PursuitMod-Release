@@ -20,7 +20,9 @@ what hasn't been playtested yet. The latest version is on the [Releases](../../r
 - Hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
 - Most Wanted's bust and evade rules, infractions, bounty and fines, with the arrest scene and the results screens.
 - Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install. The radio describes your car
-  by colour and make.
+  by colour and make. An optional pursuit HUD of the mod's own (`MW_HUD = 0`) lays it out Carbon-style in Underground
+  2's colours.
+- Most Wanted's screen effects: the flash when a chase starts or the heat rises, and the Speedbreaker's look.
 - Most Wanted's Speedbreaker and radar detector.
 - Photo mode: the world stops, the HUD hides and a free camera flies around your car.
 
@@ -152,6 +154,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | Setting | Default | What it does |
 |---|---|---|
 | `MostWantedHUD` | 1 | Most Wanted's heat meter and pursuit board |
+| `MW_HUD` | 1 | 1 = Most Wanted's pursuit HUD layout, 0 = the mod's own layout (Carbon-like, U2 colours) |
 | `Minimap` | 1 | Police on Underground 2's minimap (bottom left) |
 | `MinimapScale` | 0.0002366 | Minimap zoom: map pixels per metre, per pixel of screen height |
 
@@ -181,11 +184,10 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 
 - No police helicopter and no Sergeant Cross yet.
 - The results screens show bounty and infractions, but no Blacklist milestones.
-- Some police radio lines are missing: jumps, location and off-road call-outs, 911 calls about traffic you hit, and
-  helicopter lines. They need Most Wanted map data or features that Underground 2 doesn't have.
+- Some police radio lines are missing: jumps, location and off-road call-outs, and helicopter
+  lines. They need Most Wanted map data or features that Underground 2 doesn't have.
 - Most Wanted's radio has no word for some makes (Honda, Acura, Toyota except the Supra, Ford Focus, Hyundai, Infiniti,
   Peugeot, Hummer, Lincoln). Those cars are called a "sports car", as Most Wanted does for its own such cars.
-- No screen effect when the heat rises.
 - A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house).
 - The arrest scene plays where you were busted. Most Wanted moves it to a set spot on its own map, and Underground 2's
   map has no such spots. Arrest scene police vehicles that interact with the player or cop are buggy.

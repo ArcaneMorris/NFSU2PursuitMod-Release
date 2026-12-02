@@ -461,6 +461,10 @@ void HoldHudHidden(bool on, int holder) {
     }
 }
 bool HudHeld() { return g_holders != 0; }
+void ReapplyHudHidden() {
+    if (!g_holders) return;
+    __try { HideNativeHud(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 bool HudHeldBy(int holder) { return (g_holders & holder) != 0; }
 
 }  // namespace pursuitcam

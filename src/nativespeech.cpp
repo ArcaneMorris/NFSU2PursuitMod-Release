@@ -290,7 +290,9 @@ void Schedule() {
         params.insert(params.end(), q.words.begin(), q.words.end());
         std::vector<speechseq::Clip> clips;
         std::string err;
-        if (!g_db.Resolve(q.m->name, params, g_seqRng, clips, err)) {
+        // B26: Disp911Report without its place group (the groups selected by params 6 location / 7 region)
+        const uint32_t skip = q.m->id == 102 ? (1u << 6) | (1u << 7) : 0u;
+        if (!g_db.Resolve(q.m->name, params, g_seqRng, clips, err, skip)) {
             LogLimited("res " + std::string(q.m->name) + std::to_string(q.voice), "speech: %s voice %d not resolved: %s", q.m->name, q.voice, err.c_str());
             return;
         }
@@ -1073,6 +1075,76 @@ void DispVehDescrip() {
     Request_("Setup_DispVehDescrip", {1u, g_world.carColour, g_world.carType}, &d);
 }
 void DispNoVehDescrip() { Speaker d{1, nullptr}; Request_("Setup_DispNoVehDescrip", {1u}, &d); }
+
+// ---- B26 (2026-12-01): the civilian-hit 911 call (nfsmw SoundAI.cpp / EAXDispatch.cpp, PC addresses below) ----
+bool g_disp911 = false;          // +0x54 bit 8 DISP911_ACTIVE (zeroed with +0x54 by 0x71CB10, ControllerReset)
+int g_911Speaker = 0;            // [0x993F5C]: the MoreDetails speaker, answered by Unit911Reply
+float g_smFw[3] = {0, 0, 0};     // +0x124 / +0x128 / +0x12C mSmoothedFWRoad (MW frame)
+uint32_t g_playerDir = 0;        // mPlayerCurrent[0].direction (+0x1A4)
+void (*g_onForce911)() = nullptr;
+bool g_911Preview = false;       // debug preview (DB10): the report's completion does nothing
+// SoundAI::CalcPlayerDirection(false) (nfsmw SoundAI.cpp:2356; from SyncPlayers): the larger of |x| / |z| of the
+// smoothed forward picks east 4 / west 8 (x) or south 2 / north 1 (z); 0 until the same direction has held over 3 s.
+// U2 adaptation: SyncPlayers' rate isn't traced; it runs on the 0.1 s task with 0x71D080.
+uint32_t CalcPlayerDirection() {
+    static uint32_t tracking = 0;
+    static double since = 0;
+    const float zmag = fabsf(g_smFw[2]), xmag = fabsf(g_smFw[0]);
+    const uint32_t dir = xmag > zmag ? (g_smFw[0] > 0.0f ? 4u : 8u) : (g_smFw[2] > 0.0f ? 2u : 1u);
+    if (dir != tracking) { tracking = dir; since = g_now; }
+    return g_now - since > 3.0 ? dir : 0u;
+}
+// EAXDispatch::Report911 (0x717560) on +0xD8: {dispatch speaker, infraction, num_suspects 1 + +0x54 bit 11 (no AI
+// racers in U2: 1), encounter 1, direction, location, region, address group}. Location / region from MiscSpeech::
+// GetLocation (0x7018C0) of the last known road (+0x1C8), then the player's (+0x1A8, +0x1B0): U2 roads have no MW speech
+// road id, so none (0); direction = last known (+0x1C4, set only with a road id: 0), the player's (+0x1A4 =
+// CalcPlayerDirection), +0x1AC (road id only), else 1 << bRandom(4). Address group: region 1 college town -> 1, 2 / 4
+// coastal -> 4, 8 city -> 2, other (here 0) -> 0x10 generic; bRandom(3) == 2 -> 0x10.
+// U2 adaptation (named, user 2026-12-01): the sentence's place group (bank 339 / IDX 239, selected by the location and
+// region words) names a Rockport street; Schedule leaves it out (speechseq skipParams), so the report runs "... last seen
+// heading <direction>." straight into the respond clip.
+void Report911(uint32_t infraction) {
+    uint32_t dir = g_playerDir;
+    if (dir == 0) dir = 1u << RandN(4);
+    uint32_t group = 0x10;            // region 0: the switch's default
+    if (RandN(3) == 2) group = 0x10;  // MW's draw, kept for the generator's sequence
+    Speaker d{1, nullptr};
+    Request_("AnytimeEvents_Disp911Report", {1u, infraction, 1u, 1u, dir, 0u, 0u, group}, &d);
+}
+// 0x71DA50: Setup_MoreDetails by the given speaker, else 3 + bRandom(4.0) ([0x8959E4] = 3, ftol 0x7C4B80); returns it.
+int MoreDetails(int speaker) {
+    if (speaker < 1) speaker = int(Rand01() * 4.0f + 3.0f);
+    Speaker s{speaker, nullptr};
+    Request_("Setup_MoreDetails", {uint32_t(speaker)}, &s);
+    return speaker;
+}
+// 0x71DA00: AnytimeEvents_Unit911Reply by the given speaker, else 3 + bRandom(6.0).
+void Unit911ReplyBy(int speaker) {
+    if (speaker < 1) speaker = int(Rand01() * 6.0f + 3.0f);
+    Speaker s{speaker, nullptr};
+    Unit911Reply(&s);
+}
+// SoundAI::Force911State (0x70AD40): with the cop manager, cops enabled and the perp: +0x54 |= 0x100, perp vt+0x58
+// Set911CallTime(Lifetime911), cop manager vt+0x2C LockoutCops(false) (the last two: g_onForce911, pursuit.cpp).
+void Force911State() {
+    if (!g_world.copsEnabled) return;
+    g_disp911 = true;
+    Log("speech: 911 report said -> Force911State (DISP911_ACTIVE)");
+    if (g_onForce911) g_onForce911();
+}
+// 0x71D080's 911 part (0x71D5F0..0x71D6A1) and its tail (0x71D6A6..0x71D725): no pursuit (+0x138 kInactive), DISP911_ACTIVE
+// clear, cops enabled, free roam (is_Roaming; U2's free roam is always roaming, no D-Day race) and the 911 requirement ->
+// Report911(IsHighIntensity 0x701510 ? Possible_Wanted 2 : Generic_Speeder 1), every update while it holds (the queued
+// request is refreshed). Then mSmoothedFWRoad = 0.9 x it + 0.1 x the unit linear velocity ([0x899124], [0x890CD4]).
+// U2: the velocity goes to MW's frame as wroad::ToMW (MW x = -y, y = z, z = x).
+void Update911() {
+    const World& w = g_world;
+    if (!w.pursuit && !g_disp911 && w.copsEnabled && w.req911) { g_911Preview = false; Report911(HighIntensity() ? 2u : 1u); }
+    float v[3] = {-w.playerVel[1], w.playerVel[2], w.playerVel[0]};
+    const float L = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    for (int i = 0; i < 3; ++i) g_smFw[i] = g_smFw[i] * 0.9f + (L > 0.0f ? v[i] / L : 0.0f) * 0.1f;
+    g_playerDir = CalcPlayerDirection();
+}
 // Not ported (all return before requesting in U2): vt+0x8C LocationReport (0x718390) needs a known location; vt+0xC4
 // SuspectBehaviour needs +0x150 at MinHavocForSuspectBehavior (0x720850 zeroes +0x150 in modes 0 / 1, the only modes
 // this flow speaks in).
@@ -2199,6 +2271,13 @@ bool Init(const char* mwDir, LineCallback onLine) {
 }
 
 bool Ready() { return g_ready; }
+void SetForce911Callback(void (*cb)()) { g_onForce911 = cb; }
+bool Preview911() {
+    if (!g_ready || chatter::Busy()) return false;
+    g_911Preview = true;
+    Report911(1u);
+    return true;
+}
 
 // MReqRoadBlock "Position" (0x700BC0): flags |= 0x10000100, +0x28 = the message's data.
 void RoadblockPosition(int offset) {
@@ -2255,6 +2334,7 @@ void ControllerReset(bool keepState) {
     g_state138 = keepState ? 1 : 999;
     g_stage1D8 = 5;
     g_hitStarted = false;   // (+0x54 = 0)
+    g_disp911 = false;      // (+0x54 bit 8, DISP911_ACTIVE)
     g_obsFlags = 0;         // (the Observer flow's vt+0x14)
     g_observations.clear(); g_ramCop = nullptr; g_completedId = -1;
     g_tracking = 0; g_dataPts = 0;   // (Observer::Reset: mTracking 0)
@@ -2348,8 +2428,8 @@ void ControllerTask();
 // else bit 8, +0x60 = the speaker with that id (0x708430) and the cops' immunity +0x54 bit 10; +0x5C = its intensity),
 // RBEngage (0x50) / ExtraRBEngage (0xF5) / HeliBullhornArrest (0x103) unless the roadblock flow nailed spikes (+0x24 bit 4).
 // MoreDetails (0xE8, 0x71EB8F): out of mode 0 (+0x1D4), a colour, 0x7050D0 and bRandom > 0.5 -> dispatch DispVehDescrip
-// (0x7179B0), else DispNoVehDescrip (0x717A10); then the Disp911Report case's speaker ([0x993F5C], from 0x71DA50)
-// Unit911Reply (0x71DA00). U2: Disp911Report isn't requested (B26), so MoreDetails never plays and [0x993F5C] stays 0.
+// (0x7179B0), else DispNoVehDescrip (0x717A10); then, when [0x993F5C] > 0, Unit911Reply (0x71DA00) by that speaker.
+// Disp911Report (0x66, 0x71EB68): MoreDetails (0x71DA50(0)) -> [0x993F5C], then Force911State (0x70AD40) (B26).
 void LineCompleted(int id, const std::vector<uint32_t>& w) {
     bool outcome = false;
     g_outcomeIntensity = 2;
@@ -2358,10 +2438,16 @@ void LineCompleted(int id, const std::vector<uint32_t>& w) {
         case 0x50: case 0xF5: case 0x103: outcome = !(g_rb.flags & 0x10); break;
         case 0x59: case 0xDE: case 0x5F: case 0xD5: outcome = true; g_outcomeIntensity = w1; break;
         case 0x62: outcome = true; if (w1 == 0x40) g_outcomeIntensity = 1; break;
+        case 0x66:
+            if (g_911Preview) { g_911Preview = false; Log("speech: 911 report preview done (no MoreDetails / Force911State)"); break; }
+            g_911Speaker = MoreDetails(0);
+            Force911State();
+            break;
         case 0xE8:
             if (g_mode != 0) {
                 if (g_world.carColour != 0 && VehicleTypeOK() && Rand01() > 0.5f) DispVehDescrip();
                 else DispNoVehDescrip();
+                if (g_911Speaker > 0) Unit911ReplyBy(g_911Speaker);
             }
             break;
         case 0x71:
@@ -2439,6 +2525,7 @@ void ControllerTask() {   // the 0.1 s task (0x721560)
     for (const auto& u : w.units)
         if (std::find(g_known.begin(), g_known.end(), u.car) == g_known.end()) { g_known.push_back(u.car); Join(u); }
     UpdateSuspect();         // 0x71D080
+    Update911();             // 0x71D080's 911 part and mSmoothedFWRoad (B26)
     UpdateFormationList();   // 0x715820
     UpdatePrimary();         // 0x71CC80
     DispatchFlows();         // 0x701090 (pursuit and strategy flows)

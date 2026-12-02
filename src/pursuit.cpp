@@ -39,6 +39,7 @@
 #include "wroad.h"
 #include "watch.h"
 #include "mwhud.h"
+#include "customhud.h"
 #include "mwfe.h"
 #include "bgtest.h"
 #include "arrest.h"
@@ -53,6 +54,7 @@
 #include "copdamage.h"
 #include "mwchassis.h"
 #include "mw_copdrivetrain.h"
+#include "visualtreatment.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <intrin.h>
@@ -371,6 +373,7 @@ float g_minDistToTarget = 3.4e38f;
 int g_civiHits = 0;          // towards a 911 call
 double g_lastTrafficHit = -1.0;   // P1: MW AIPerpVehicle::LastTrafficHitTime (perp +0x64, vt+0x54 GetLastTrafficHitTime), -1 = none
 float g_911Left = 0;         // MW perp +0x68: a 911 call's time left (Lifetime911), patrols that see the player engage
+bool g_911Req = false;       // B26: the 911 requirement met (MW SoundAI +0x14C >= NumCiviHitsFor911), until the report is said
 double g_lastCiviHit = -1000;
 int g_nearMisses = 0;
 double g_nearMissCooldown = 0;
@@ -425,7 +428,10 @@ struct BreakerZone { Vec3 pos; float radius; double endTime; };
 std::vector<BreakerZone> g_breakerZones;
 // NF11 placements (U2 adaptation: MW's breakers stand on MW's map; the user marks U2 spots with the debug menu and they
 // are kept in scripts\NFSU2Breakers.ini). record = index into mw::kBreakers. Models/fall not ported yet (stage 2).
-struct BreakerSpot { int record; Vec3 pos; float heading; };   // heading: degrees, atan2(forward.y, forward.x)
+// heading: degrees, atan2(forward.y, forward.x); lift: metres above the ground found under pos (debug placement, NUM + / -)
+// model: index into mw::kBreakerModels (-1: the record's first ported model); MW places one script on several models
+// (donutshoproof_seq: the donut shop and the tire shop)
+struct BreakerSpot { int record; Vec3 pos; float heading; float lift = 0; int model = -1; };
 std::vector<BreakerSpot> g_breakerSpots;
 // NF11 stage 2: each spot's breaker (parallel to g_breakerSpots): 0 standing, 1 falling, 2 down (until MW's RESPAWN_TIME).
 struct BreakerState { int state = 0; float angle = 0, rate = 0; Vec3 fallDir{1, 0, 0}; double downAt = 0; bool ground = false; float groundZ = 0; };
@@ -3349,6 +3355,7 @@ void ForceCooldownState() {
     AddInfraction(mw::INF_RESISTING_ARREST);
 }
 
+int g_pursuitSerial = 0;   // B104: stands in for MW's pursuit record id (+8 of interface 0x4028F0) the HUD compares
 void StartPursuit(int infraction, const CarInfo* spotter) {
     if (g_mode != Mode::Idle) return;
     static const bool noEngage = strstr(GetCommandLineA(), "-noengage") != nullptr;
@@ -3361,6 +3368,7 @@ void StartPursuit(int infraction, const CarInfo* spotter) {
         return;
     }
     g_mode = Mode::Pursuit;
+    ++g_pursuitSerial;
     chatter::StopPreview(); music::StopPreview();
     if (g_test.active) Log("DB3 pursuit ACCEPTED: forced=%d spotter=%p infraction=%d (observation alone does not imply acceptance)",
         int(g_forcingStart), spotter ? spotter->car : nullptr, infraction);
@@ -4099,13 +4107,19 @@ void UpdatePlayer(float dt, bool rules) {
                 if (fast && fault) { g_lastTrafficHit = g_now; Log("P1: traffic hit at fault: patrols that see you within 1 s engage"); }
                 if (++g_civiHits >= H().numCiviHitsFor911) {  // somebody called 911
                     g_civiHits = 0;
-                    // MW 0x70AD40: the call arms the perp's 911 timer (vt+0x58 keeps the larger); patrols that see the
-                    // player while it runs engage (0x429EF0). U2 adaptation: the call comes at the hit count here, MW
-                    // raises it from its 911 sequence (event 0x66, not traced).
-                    g_911Left = std::max(g_911Left, H().lifetime911);
-                    DebugObserveTrigger(4, hit, "EXISTING HIT THRESHOLD RAISED TIMER; SPEECH/ENGAGEMENT UNVERIFIED");
-                    Radio("DISPATCH: 911 CALL, MULTIPLE COLLISIONS REPORTED. UNITS RESPOND.");
-                    Log("911 call: patrols that see you engage for %.0f s", g_911Left);
+                    // B26 (2026-12-01): MW's SoundAI update 0x71D080 then requests Disp911Report (0x717560) and, once it
+                    // has been said, Force911State (0x70AD40) arms the perp's 911 timer (Force911 below, from
+                    // nativespeech). U2 adaptation: without MW speech (CopChatter off / no MW) the timer arms here.
+                    if (g_cfg.chatter && nativespeech::Ready()) {
+                        if (!g_911Req) Log("911: requirement met (%d civilian hits): dispatch's 911 report requested", H().numCiviHitsFor911);
+                        g_911Req = true;
+                        DebugObserveTrigger(4, hit, "HIT THRESHOLD MET; 911 REPORT REQUESTED");
+                    } else {
+                        g_911Left = std::max(g_911Left, H().lifetime911);
+                        DebugObserveTrigger(4, hit, "EXISTING HIT THRESHOLD RAISED TIMER; SPEECH/ENGAGEMENT UNVERIFIED");
+                        Radio("DISPATCH: 911 CALL, MULTIPLE COLLISIONS REPORTED. UNITS RESPOND.");
+                        Log("911 call: patrols that see you engage for %.0f s", g_911Left);
+                    }
                 }
             }
         } else if (police) {
@@ -5368,6 +5382,20 @@ void UpdateNativeSpeech() {
     nativespeech::World w;
     PlayerCarWords(w);
     w.pursuit = g_mode != Mode::Idle;
+    // B26: MW zeroes the 911 counts in a pursuit (state <= searching) and at its end (0x71CB10 +0x14C / +0x150)
+    if (w.pursuit) g_911Req = false;
+    {   // -db911test (hidden, with -nopursuit): the 911 requirement met once, 20 s into free roam (as the civilian-hit count)
+        static const bool t = bgtest::On() && strstr(GetCommandLineA(), "-db911test");
+        static double first = -1;
+        static bool done = false;
+        if (t && !done && !w.pursuit) {
+            if (first < 0) first = g_now;
+            if (g_now - first > 20.0) { done = true; g_911Req = true; Log("db911test: 911 requirement met (test aid)"); }
+        }
+    }
+    w.req911 = g_911Req;
+    w.copsEnabled = g_allowedHere;
+    w.playerVel[0] = g_vel.x; w.playerVel[1] = g_vel.y; w.playerVel[2] = g_vel.z;
     w.heat = g_heat;
     w.speedMph = g_speed * 2.236989974975586f;   // 0x8967E0
     w.searching = g_mode == Mode::Cooldown;
@@ -8288,12 +8316,36 @@ void BreakerFile(char* path, size_t n) {   // the ASI's own folder (g_statsPath 
     sprintf_s(path, n, bgtest::On() ? "%sNFSU2Breakers_test.ini" : "%sNFSU2Breakers.ini", dir);   // hidden runs never touch the user's spots
 }
 const mw::BreakerModel* BreakerModelFor(int record);   // NF11 (with the breaker drawing)
-// BREAKER TYPE row: steps only through breakers with a ported model (user, 2026-10-31)
+int g_breakerModel = -1;   // the BREAKER TYPE row's model (index into mw::kBreakerModels, -1: the record's first)
+// a record's model: `model` when it is one of the record's script's models, else the first
+const mw::BreakerModel* BreakerModelFor(int record, int model) {
+    if (model >= 0 && model < mw::kBreakerModelCount && !strcmp(mw::kBreakerModels[model].sequencer, mw::kBreakers[record].sequencer))
+        return &mw::kBreakerModels[model];
+    return BreakerModelFor(record);
+}
+const mw::BreakerModel* SpotModel(const BreakerSpot& b) { return BreakerModelFor(b.record, b.model); }
+int ModelIndex(const mw::BreakerModel* md) { return md ? int(md - mw::kBreakerModels) : -1; }
+// BREAKER TYPE row: steps only through breakers with a ported model (user, 2026-10-31), each model of a record a type
+// of its own (the donut shop and the tire shop share donutshoproof_seq #0)
 void NextBreakerType(int change) {
-    for (int k = 0; k < mw::kBreakerCount; ++k) {
-        g_breakerRecord = (g_breakerRecord + change + mw::kBreakerCount) % mw::kBreakerCount;
-        if (BreakerModelFor(g_breakerRecord)) break;
+    std::vector<std::pair<int, int>> types;
+    for (int k = 0; k < mw::kBreakerCount; ++k)
+        for (int m = 0; m < mw::kBreakerModelCount; ++m)
+            if (!strcmp(mw::kBreakerModels[m].sequencer, mw::kBreakers[k].sequencer)) types.push_back({k, m});
+    if (types.empty()) return;
+    const int cur = ModelIndex(BreakerModelFor(g_breakerRecord, g_breakerModel));
+    int at = -1;
+    for (size_t i = 0; i < types.size(); ++i)
+        if (types[i].first == g_breakerRecord && (types[i].second == cur || cur < 0)) { at = int(i); break; }
+    if (at < 0) {   // the record has no ported model: the next one after it
+        at = 0;
+        while (at < int(types.size()) && types[at].first < g_breakerRecord) ++at;
+        if (change > 0) --at;
     }
+    const int n = int(types.size());
+    at = ((at + change) % n + n) % n;
+    g_breakerRecord = types[at].first;
+    g_breakerModel = types[at].second;
 }
 void LoadBreakerSpots() {
     char path[MAX_PATH]; BreakerFile(path, sizeof(path));
@@ -8313,6 +8365,11 @@ void LoadBreakerSpots() {
         if (sscanf_s(buf, "%f %f %f", &b.pos.x, &b.pos.y, &b.pos.z) != 3) { Log("NF11 breakers: %s has no position", sec); continue; }
         GetPrivateProfileStringA(sec, "Heading", "0", buf, sizeof(buf), path);
         b.heading = float(atof(buf));
+        GetPrivateProfileStringA(sec, "Lift", "0", buf, sizeof(buf), path);
+        b.lift = float(atof(buf));
+        GetPrivateProfileStringA(sec, "Model", "", buf, sizeof(buf), path);   // the solid; empty = the record's first model
+        for (int m = 0; *buf && m < mw::kBreakerModelCount; ++m)
+            if (!strcmp(mw::kBreakerModels[m].solid, buf) && !strcmp(mw::kBreakerModels[m].sequencer, seq)) b.model = m;
         g_breakerSpots.push_back(b);
     }
     Log("NF11 breakers: %d spots loaded from %s", int(g_breakerSpots.size()), path);
@@ -8333,13 +8390,16 @@ bool SaveBreakerSpots() {
     FILE* f = nullptr;
     if (fopen_s(&f, path, "w") || !f) { Log("NF11 breakers: cannot write %s", path); return false; }
     fprintf(f, "; NFSU2 Pursuit Mod - pursuit breaker spots (NF11), marked in game with the debug menu (F7).\n"
-               "; Sequencer/Record = MW breaker (src/mw_breakers.h); Position = U2 world x y z; Heading = degrees.\n"
+               "; Sequencer/Record = MW breaker (src/mw_breakers.h); Position = U2 world x y z; Heading = degrees;\n"
+               "; Lift = metres above the ground under Position; Model = the MW solid when the script has several (optional).\n"
                "[Breakers]\nCount = %d\n", int(g_breakerSpots.size()));
     for (size_t i = 0; i < g_breakerSpots.size(); ++i) {
         const BreakerSpot& b = g_breakerSpots[i];
         const mw::BreakerRecord& r = mw::kBreakers[b.record];
         fprintf(f, "\n[Breaker%d]\nSequencer = %s\nRecord = %d\nPosition = %.2f %.2f %.2f\nHeading = %.1f\n",
                 int(i + 1), r.sequencer, r.record, b.pos.x, b.pos.y, b.pos.z, b.heading);
+        if (b.lift != 0) fprintf(f, "Lift = %.2f\n", b.lift);
+        if (SpotModel(b) && SpotModel(b) != BreakerModelFor(b.record)) fprintf(f, "Model = %s\n", SpotModel(b)->solid);
     }
     fclose(f);
     return true;
@@ -8404,7 +8464,7 @@ int NearestBreakerSpot(float* dist) {
 const char* kRadioCueNames[] = {"EVADED"};
 const char* DebugAudioCue() {
     if (g_test.audioCue < chatter::EVENT_COUNT) return kRadioCueNames[g_test.audioCue];
-    const char* extra[] = {"ARREST MUSIC THEME 1", "ARREST MUSIC THEME 2", "ARREST MUSIC THEME 3", "ARREST MUSIC THEME 4", "911 DISPATCH (UNMAPPED)"};
+    const char* extra[] = {"ARREST MUSIC THEME 1", "ARREST MUSIC THEME 2", "ARREST MUSIC THEME 3", "ARREST MUSIC THEME 4", "911 DISPATCH REPORT"};
     return extra[g_test.audioCue - chatter::EVENT_COUNT];
 }
 void DebugResult(const char* action, const char* result) {
@@ -8500,7 +8560,7 @@ void BreakerEditGround(int idx) {
     BreakerSpot& b = g_breakerSpots[idx];
     Vec3 hit;
     if (worldray::Hit(b.pos + Vec3{0, 0, 15.0f}, b.pos - Vec3{0, 0, 15.0f}, worldray::CAT_ALL, &hit)) b.pos.z = hit.z;
-    if (size_t(idx) < g_breakerState.size()) { g_breakerState[idx].ground = true; g_breakerState[idx].groundZ = b.pos.z; }
+    if (size_t(idx) < g_breakerState.size()) { g_breakerState[idx].ground = true; g_breakerState[idx].groundZ = b.pos.z + b.lift; }
 }
 // idx < 0: a new spot (15 m ahead of the camera, or at the car with atCar); else that spot
 void BreakerEditStart(int idx, bool atCar) {
@@ -8513,6 +8573,7 @@ void BreakerEditStart(int idx, bool atCar) {
         Vec3 f = haveCam ? Vec3{fwd.x, fwd.y, 0} : Vec3{g_heading.x, g_heading.y, 0};
         f = f * (1.0f / std::max(Len2D(f), 1e-3f));
         BreakerSpot b{g_breakerRecord, atCar ? g_playerPos : g_playerPos + f * 15.0f, atan2f(f.y, f.x) * 57.29578f};
+        b.model = ModelIndex(BreakerModelFor(g_breakerRecord, g_breakerModel));
         g_breakerSpots.push_back(b);
         g_breakerState.resize(g_breakerSpots.size());
         idx = int(g_breakerSpots.size()) - 1;
@@ -8526,10 +8587,11 @@ void BreakerEditStart(int idx, bool atCar) {
     const mw::BreakerRecord& r = mw::kBreakers[b.record];
     Log("NF11 breaker edit: %s spot %d (%s #%d) at %.1f %.1f %.1f heading %.0f", g_bedit.isNew ? "new" : "moving", idx + 1,
         r.sequencer, r.record, b.pos.x, b.pos.y, b.pos.z, b.heading);
-    DebugResult(g_bedit.isNew ? "PLACE BREAKER" : "MOVE BREAKER", "NUM 8/2/4/6 MOVE  NUM 7/9 ROTATE  NUM 1/3 TYPE  NUM 5 SAVE  NUM 0 CANCEL");
+    DebugResult(g_bedit.isNew ? "PLACE BREAKER" : "MOVE BREAKER", "NUM 8/2/4/6 MOVE  NUM +/- UP/DOWN  NUM 7/9 ROTATE  NUM 1/3 TYPE  NUM 5 SAVE  NUM 0 CANCEL");
 }
-// forward / right in metres along the camera's ground directions, turn in degrees, type step
-void BreakerEditMove(float forward, float right, float turn, int type) {
+// forward / right in metres along the camera's ground directions, up in metres (the spot's lift above the ground),
+// turn in degrees, type step
+void BreakerEditMove(float forward, float right, float turn, int type, float up = 0) {
     if (!g_bedit.on || size_t(g_bedit.idx) >= g_breakerSpots.size()) return;
     BreakerSpot& b = g_breakerSpots[g_bedit.idx];
     Vec3 cam, fwd;
@@ -8538,8 +8600,13 @@ void BreakerEditMove(float forward, float right, float turn, int type) {
     const Vec3 r{f.y, -f.x, 0};
     b.pos = b.pos + f * forward + r * right;
     b.heading = fmodf(b.heading + turn + 360.0f, 360.0f);
-    if (type) { NextBreakerType(type); b.record = g_breakerRecord; }
-    if (forward || right) BreakerEditGround(g_bedit.idx);
+    if (type) {
+        g_breakerRecord = b.record; g_breakerModel = b.model;   // step from the spot's own type
+        NextBreakerType(type);
+        b.record = g_breakerRecord; b.model = ModelIndex(BreakerModelFor(g_breakerRecord, g_breakerModel));
+    }
+    if (up) b.lift += up;
+    if (forward || right || up) BreakerEditGround(g_bedit.idx);
 }
 void BreakerEditEnd(bool save) {
     if (!g_bedit.on) return;
@@ -8556,14 +8623,15 @@ void BreakerEditEnd(bool save) {
     const BreakerSpot& b = g_breakerSpots[idx];
     const bool saved = SaveBreakerSpots();
     const mw::BreakerRecord& r = mw::kBreakers[b.record];
-    Log("NF11 breaker %s: %s record %d at %.2f %.2f %.2f heading %.1f (%d spots)", g_bedit.isNew ? "marked" : "moved", r.sequencer,
-        r.record, b.pos.x, b.pos.y, b.pos.z, b.heading, int(g_breakerSpots.size()));
+    Log("NF11 breaker %s: %s record %d at %.2f %.2f %.2f heading %.1f lift %.2f (%d spots)", g_bedit.isNew ? "marked" : "moved", r.sequencer,
+        r.record, b.pos.x, b.pos.y, b.pos.z, b.heading, b.lift, int(g_breakerSpots.size()));
     char msg[160];
     sprintf_s(msg, "BREAKER %d %s: %s #%d %s", idx + 1, g_bedit.isNew ? "PLACED" : "MOVED", r.sequencer, r.record,
               saved ? "SAVED" : "NOT SAVED: CHECK LOG");
     DebugResult("BREAKER", msg);
 }
-// held num keys while editing (8 / 2 forward / back and 4 / 6 left / right at 6 m/s, 7 / 9 turn at 60 deg/s)
+// held num keys while editing (8 / 2 forward / back and 4 / 6 left / right at 6 m/s, + / - up / down at 2 m/s, 7 / 9
+// turn at 60 deg/s)
 void BreakerEditKeys() {
     const DWORD now = GetTickCount();
     const float dt = Clamp((now - g_bedit.last) / 1000.0f, 0.0f, 0.1f);
@@ -8575,7 +8643,8 @@ void BreakerEditKeys() {
     const float rt = (held(g_cfg.keyTestRight) ? 1.0f : 0.0f) - (held(g_cfg.keyTestLeft) ? 1.0f : 0.0f);
     const float tn = (held(VK_NUMPAD7) ? 1.0f : 0.0f) - (held(VK_NUMPAD9) ? 1.0f : 0.0f);
     const int type = (KeyPressed(VK_NUMPAD3) ? 1 : 0) - (KeyPressed(VK_NUMPAD1) ? 1 : 0);
-    if (fw || rt || tn || type) BreakerEditMove(fw * 6.0f * dt, rt * 6.0f * dt, tn * 60.0f * dt, type);
+    const float upk = (held(VK_ADD) ? 1.0f : 0.0f) - (held(VK_SUBTRACT) ? 1.0f : 0.0f);
+    if (fw || rt || tn || type || upk) BreakerEditMove(fw * 6.0f * dt, rt * 6.0f * dt, tn * 60.0f * dt, type, upk * 2.0f * dt);
     if (KeyPressed(g_cfg.keyTestApply)) BreakerEditEnd(true);
     else if (KeyPressed(VK_NUMPAD0) || !g_debug) BreakerEditEnd(false);
     if (!g_bedit.on)   // keys still held don't reach the menu
@@ -8801,9 +8870,11 @@ void DebugDispatch(int action) {
             if (g_mode != Mode::Idle) { DebugResult("ISOLATED AUDIO", "UNAVAILABLE: RETURN TO IDLE TO KEEP GAMEPLAY AUDIO SEPARATE"); break; }
             Log("DB10 ISOLATED request: cue=%d name=%s heat-tag=%d radio-busy=%d music-active=%d (no gameplay trigger)",
                 g_test.audioCue, DebugAudioCue(), g_heat, int(chatter::Busy()), int(music::Playing()));
-            if (g_test.audioCue == chatter::EVENT_COUNT + 4) {
-                testsession::AudioEvent("RADIO", "UNAVAILABLE", 0x66, "911 GAME-EVENT/BANK MAPPING NOT PORTED; NO SUBSTITUTE PLAYED");
-                DebugResult("911 PREVIEW", "UNAVAILABLE: 911 EVENT/BANK MAPPING STILL UNPORTED; NO SUBSTITUTE PLAYED");
+            if (g_test.audioCue == chatter::EVENT_COUNT + 4) {   // B26: MW's Disp911Report (place clip left out), no 911 timer
+                const bool ok = g_cfg.chatter && nativespeech::Preview911();
+                testsession::AudioEvent("RADIO", ok ? "QUEUED" : "UNAVAILABLE", 0x66, ok ? "MW DISP911REPORT (NO PLACE CLIP)" : "NATIVE SPEECH OFF / BUSY");
+                DebugResult("911 PREVIEW", ok ? "ISOLATED 911 REPORT QUEUED (MW DISP911REPORT, PLACE CLIP LEFT OUT); NO 911 TIMER"
+                                              : "UNAVAILABLE: NATIVE SPEECH OFF OR RADIO BUSY");
             } else if (g_test.audioCue < chatter::EVENT_COUNT) {
                 DebugResult("RADIO PREVIEW (ISOLATED)", chatter::Preview(chatter::Event(g_test.audioCue))
                     ? "ISOLATED RADIO REQUEST QUEUED; HISTORY REPORTS DECODE/OUTPUT; AUDIBILITY UNVERIFIED"
@@ -9456,7 +9527,7 @@ void DrawMinimap(float s) {
         const auto& spots = BreakerSpots();
         for (size_t i = 0; i < spots.size(); ++i) {
             if (i < g_breakerState.size() && g_breakerState[i].state != 0) continue;   // fallen: icon hidden
-            if (!BreakerModelFor(spots[i].record)) continue;
+            if (!SpotModel(spots[i])) continue;
             Vec3 rel = spots[i].pos - g_playerPos;
             float px = Dot2D(rel, right) * scale, py = -Dot2D(rel, f) * scale;
             if (sqrtf(px * px + py * py) > pin) continue;
@@ -9793,6 +9864,21 @@ void AddCarVelXY(void* car, const Vec3& d) {
     if (im > 1e-6f) { mom[0] = vel[0] / im; mom[1] = vel[1] / im; }
 }
 
+// A hitter as the piece code's car: the body's rows (B96: forward, side, up, unit length) when U2's matrix reads sane
+pieces::Car PieceCar(const BreakerHitter& h) {
+    pieces::Car c{h.car, h.pos, h.vel, h.heading, h.mass, false};   // (L32: no moment scene animates the car)
+    if (const BYTE* rb = RigidBody(h.car)) {
+        for (int r = 0; r < 3; ++r) {
+            const float* m = reinterpret_cast<const float*>(rb + kRbMatrix + 0x10 * r);
+            const float l = sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
+            if (!(l > 0.5f && l < 2.0f)) break;
+            for (int k = 0; k < 3; ++k) c.R[3 * r + k] = m[k] / l;
+            c.haveR = r == 2;
+        }
+    }
+    return c;
+}
+
 // NF11 stage 2: the player knocks out a support -> the breaker fires. In MW the support smackable detaches when the hit
 // exceeds its DETACH_FORCE and its EventSequencer script (the support's own, e.g. watertowersupport_seq) plays the
 // moment: EPlayRaceNIS + EBreakerStopCops + EMomentStrm; the structure then falls on MW's rigid-body physics.
@@ -9824,7 +9910,7 @@ void UpdateBreakers(float dt) {
     for (size_t i = 0; i < spots.size(); ++i) {
         const BreakerSpot& b = spots[i];
         BreakerState& st = g_breakerState[i];
-        const mw::BreakerModel* md = BreakerModelFor(b.record);
+        const mw::BreakerModel* md = SpotModel(b);
         const mw::BreakerRecord& r = mw::kBreakers[b.record];
         if (!md) continue;
         if (g_bedit.on && int(i) == g_bedit.idx) continue;   // being placed with the debug menu
@@ -9855,7 +9941,7 @@ void UpdateBreakers(float dt) {
         const StruckSmackable struck = StruckSupport(r.sequencer, md->partSupports != 0);
         const float need = struck.detach, pieceMass = struck.mass;
         for (const BreakerHitter& h : hitters) {
-            if (fabsf(h.pos.z - b.pos.z) > 4.0f || Len2D(h.pos - b.pos) > 40) continue;
+            if (fabsf(h.pos.z - (st.ground ? st.groundZ : b.pos.z + b.lift)) > 4.0f || Len2D(h.pos - b.pos) > 40) continue;
             const Vec3 ahead = h.heading * 1.9f;
             const Vec3 pts[3] = {h.pos, h.pos + ahead, h.pos - ahead};
             float bestPen = 0; Vec3 bestN{}; int bestK = -1;
@@ -9884,6 +9970,14 @@ void UpdateBreakers(float dt) {
             if (bestK < 0) continue;
             const float closing = -Dot(h.vel, bestN);   // speed into the solid
             const float hit = h.mass * (closing > 0 ? closing : 0.0f);
+            // B105: MW's support detaches out of the car's own rigid-body contact with it, and that contact also gives the
+            // support the car's impulse (ResolveObjectCollision PC 0x488F70) before EBecomeAICar (0x640120) turns the
+            // player's object collisions off. A model with pieces therefore waits until the car's box touches one of its
+            // pieces in the intact pose (pieces::CarTouches); this frame's pieces::Update then resolves that contact on the
+            // spawned pieces. U2 adaptation (named): the support circles above stay the hit / block test.
+            const Vec3 spawnAt{b.pos.x, b.pos.y, st.ground ? st.groundZ : b.pos.z};
+            if (hit > 0 && hit >= need && md->pieces > 0 && !pieces::CarTouches(*md, spawnAt, b.heading, PieceCar(h), dt))
+                continue;   // not touching yet: no knock-out and no block this frame
             if (hit > 0 && hit >= need) {   // MW: the support detaches -> its script fires the breaker
                 if (h.player) PropertyHit("breaker support");   // B85: a direct hit on an MW smackable (Damage to Property)
                 Vec3 dir{h.vel.x, h.vel.y, 0};
@@ -9894,14 +9988,16 @@ void UpdateBreakers(float dt) {
                 // same transition; they replace the intact model's fall (breakerpieces.cpp)
                 if (md->pieces > 0) {
                     st.state = 2; st.angle = 0; st.downAt = g_now;
-                    pieces::Spawn(int(i), *md, Vec3{b.pos.x, b.pos.y, st.ground ? st.groundZ : b.pos.z}, b.heading);
+                    pieces::Spawn(int(i), *md, spawnAt, b.heading);
                 }
                 // B58 contact: MW's detached support is a rigid body of smackable MASS with OBJ_ELASTICITY 0, so the hit
                 // is inelastic: the car's speed into the support becomes m / (m + MASS) of itself (U2 adaptation: a
                 // linear exchange along the contact normal on the ground plane, no rotation of the piece, no lift).
                 // B70: MW RBVehicle::ModifyCollision: with NO_CAR_EFFECT the car is immobile in that collision and keeps
                 // its speed.
-                const float keep = struck.noCar ? 1.0f : h.mass / (h.mass + pieceMass);
+                // B105: a model with pieces gets MW's own contact response from this frame's pieces::Update (the car's box
+                // touches a piece), so the exchange here would apply it twice: the car keeps its speed here.
+                const float keep = struck.noCar || md->pieces > 0 ? 1.0f : h.mass / (h.mass + pieceMass);
                 AddCarVelXY(h.car, bestN * (closing * (1.0f - keep)));
                 Log("NF11 breaker %d hit by %s: %s %s %d, hit %.0f (detach %.0f), speed %.0f km/h, %.0f km/h into it -> %.0f "
                     "(car %.0f kg, %s %.0f kg%s) -> fires (radius %.0f m, %.0f s)",
@@ -9975,19 +10071,7 @@ void UpdateBreakers(float dt) {
     for (const BreakerHitter& h : hitters) propHitters.push_back({h.car, h.pos, h.vel, h.heading, h.mass, h.player});
     rbprops::Update(dt, propHitters, AddCarVelXY);
     std::vector<pieces::Car> cars;
-    for (const BreakerHitter& h : hitters) {
-        pieces::Car c{h.car, h.pos, h.vel, h.heading, h.mass, false};   // (L32: no moment scene animates the car)
-        if (const BYTE* rb = RigidBody(h.car)) {   // B96: the body's rows (forward, side, up), unit length
-            for (int r = 0; r < 3; ++r) {
-                const float* m = reinterpret_cast<const float*>(rb + kRbMatrix + 0x10 * r);
-                const float l = sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
-                if (!(l > 0.5f && l < 2.0f)) break;
-                for (int k = 0; k < 3; ++k) c.R[3 * r + k] = m[k] / l;
-                c.haveR = r == 2;
-            }
-        }
-        cars.push_back(c);
-    }
+    for (const BreakerHitter& h : hitters) cars.push_back(PieceCar(h));
     pieces::Update(dt, cars, AddCarVelXY);
 }
 
@@ -10117,7 +10201,7 @@ void DrawBreakerModels() {
     for (size_t i = 0; i < spots.size(); ++i) {
         BreakerSpot b = spots[i];
         if (Len(b.pos - g_playerPos) > 800) continue;
-        const mw::BreakerModel* md = BreakerModelFor(b.record);
+        const mw::BreakerModel* md = SpotModel(b);
         if (!md) continue;
         if (i < g_breakerState.size()) {
             BreakerState& gs = g_breakerState[i];
@@ -10126,8 +10210,8 @@ void DrawBreakerModels() {
             if (!gs.ground && Len(b.pos - g_playerPos) < 150) {
                 Vec3 hit{};
                 if (worldray::Hit(b.pos + Vec3{0, 0, 3.0f}, b.pos - Vec3{0, 0, 6.0f}, worldray::CAT_ALL, &hit)) {
-                    gs.ground = true; gs.groundZ = hit.z;
-                    Log("NF11 breaker %d ground %.2f (marked %.2f)", int(i + 1), hit.z, b.pos.z);
+                    gs.ground = true; gs.groundZ = hit.z + b.lift;
+                    Log("NF11 breaker %d ground %.2f (marked %.2f, lift %.2f)", int(i + 1), hit.z, b.pos.z, b.lift);
                 }
             }
             if (gs.ground) b.pos.z = gs.groundZ;
@@ -10291,7 +10375,13 @@ void DrawTestControls(float s) {
         const mw::BreakerRecord& br = mw::kBreakers[g_breakerRecord];
         switch (action) {
             case DB_BREAKER: sprintf_s(buf, n, "BREAKER  < %s >   %d PLACED", kBreakerActions[g_breakerAction], int(BreakerSpots().size())); break;
-            case DB_BREAKER_TYPE: sprintf_s(buf, n, "BREAKER TYPE  < %s #%d >  ZONE %.0f M", br.sequencer, br.record, br.radius); break;
+            case DB_BREAKER_TYPE: {
+                const mw::BreakerModel* tm = BreakerModelFor(g_breakerRecord, g_breakerModel);
+                const bool shared = tm && tm != BreakerModelFor(g_breakerRecord);   // a second model of the script (tire shop)
+                sprintf_s(buf, n, "BREAKER TYPE  < %s #%d%s%s >  ZONE %.0f M", br.sequencer, br.record, shared ? " " : "",
+                          shared ? tm->solid : "", br.radius);
+                break;
+            }
             case DB_HIDING: sprintf_s(buf, n, "HIDING SPOT  < %s >   %d PLACED", g_hidingAction ? "DELETE NEAREST" : "PLACE HERE", int(HidingSpots().size())); break;
             case DB_HIDING_RADIUS: sprintf_s(buf, n, "HIDING SPOT SIZE  < %.0f M >", g_hidingRadius); break;
             case DB_HEAT: sprintf_s(buf, n, "SET HEAT  < %d >   (NOW %d)", g_test.requestedHeat, g_heat); break;
@@ -10459,6 +10549,12 @@ void DrawMostWantedHud() {
     if (st.copRadar) RadarDetector(st);
     st.speedbreaker = g_cfg.speedbreaker ? speedbreaker::Charge() : -1.0f;   // NF14 (MW 0x6F13F0: LocalPlayer +0x84)
     st.speedbreakerOn = g_cfg.speedbreaker && speedbreaker::Active();          // NF14: MW InGameBreaker -> FadeAll
+    // B104 Hud_CostToState feed (MW 0x6F13F0 at 0x6F205D): a pursuit that isn't bailed (the mod: pursuit or cooldown),
+    // its id, and IPursuit vt+0xE0 CalcTotalCostToState (P12 CostToState())
+    st.ctsPursuit = g_mode != Mode::Idle;
+    st.ctsPursuitId = g_pursuitSerial;
+    st.costToState = g_mode != Mode::Idle ? CostToState() : 0;
+    st.custom = !g_cfg.mwHudLayout;   // NF21 [HUD] MW_HUD = 0
     // MW's results page pauses the game until Continue (Enter)
     static bool wasDown = true, wasTabDown = true;
     if (!mwhud::ResultsWaiting()) wasDown = wasTabDown = true;   // a key already down when a page opens doesn't count
@@ -10508,6 +10604,7 @@ void DrawMostWantedHud() {
     }
     ReleaseResultsPause();
     mwhud::Draw(st, dt);
+    if (st.custom && !mwhud::ShowingResults()) customhud::Draw(st);   // NF21: the user's own layout over MW's state
 }
 
 void DrawGame() {
@@ -10720,7 +10817,7 @@ void DrawMwIcons() {
     const auto& spots = BreakerSpots();
     for (size_t i = 0; i < spots.size(); ++i) {
         if (i < g_breakerState.size() && g_breakerState[i].state != 0) continue;   // fallen
-        if (!BreakerModelFor(spots[i].record) || Len(spots[i].pos - g_playerPos) > 1000.0f) continue;
+        if (!SpotModel(spots[i]) || Len(spots[i].pos - g_playerPos) > 1000.0f) continue;
         Vec3 at = spots[i].pos;
         if (i < g_breakerState.size() && g_breakerState[i].ground) at.z = g_breakerState[i].groundZ;
         DrawMwIconFx(kBreakerIconFx, at, right, up);
@@ -11048,6 +11145,8 @@ bool TestKeepPlayerDriving(float dt) {
     return TestPutPlayerOnRoad(60.0f, 150.0f);
 }
 bool TestPursuitActive() { return g_mode != Mode::Idle; }
+float VtHeat() { return float(g_heat) + g_heatFraction; }
+bool VtPursued() { return g_mode != Mode::Idle; }
 // Test screenshots (-shots): an active unit or patrol in front of the player's camera (forward dot > 0.85) within
 // maxDist m; *name = its model.
 bool TestCopInView(float maxDist, const char** name) {
@@ -11488,6 +11587,8 @@ void __cdecl HudPassHook() {
         // U2's frame tail has no depth surface bound (live12: breakers through walls); U2 keeps the device's depth
         // surface at 0x870854 (GetDepthStencilSurface in 0x5BA780), the one bound at Present, where walls occluded them
         overlay::RenderWorldInScene(dev, &InSceneWorld, Read<IDirect3DSurface9*>(kU2DepthSurface));
+        pursuitcam::ReapplyHudHidden();   // B106
+        visualtreatment::Render(dev);   // P16 / NF3 / NF14: MW's screen treatment on the finished world, under U2's HUD
     }
     reinterpret_cast<void(__cdecl*)()>(g_origHudPass)();
 }
@@ -11834,6 +11935,14 @@ void __fastcall AssignTrafficHook(void* self, void*, int ctx) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("exception while assigning police traffic slots"); }
 }
 
+// B26: SoundAI::Force911State (0x70AD40) after dispatch's 911 report: perp vt+0x58 Set911CallTime(Lifetime911) (0x408FC0
+// keeps the larger) - patrols that see the player while it runs engage (0x429EF0); LockoutCops(false) has no U2 part
+// (the mod never locks its cops out).
+void Force911() {
+    g_911Req = false;
+    g_911Left = std::max(g_911Left, H().lifetime911);
+    Log("911 call: report said, patrols that see you engage for %.0f s", g_911Left);
+}
 void NativeLine(const char* sequence, const char* text) {
     if (text) Radio("%s", text);
     else Log("radio: (native %s, no transcript)", sequence);
@@ -12356,6 +12465,16 @@ void TestBreakerDraw() {
         rec = a ? atoi(a + 14) : 19;
         if (rec >= mw::kBreakerCount) rec = 19;
     }
+    // -dbbreakermodel SOLID: that model of the record's script (e.g. XB_CT_TIRESHOPAWNING_1B_00 with record 0)
+    static int model = -2;
+    if (model == -2) {
+        model = -1;
+        if (const char* a = strstr(GetCommandLineA(), "-dbbreakermodel ")) {
+            char name[64] = {};
+            sscanf_s(a + 16, "%63s", name, unsigned(sizeof(name)));
+            for (int m = 0; m < mw::kBreakerModelCount; ++m) if (!strcmp(mw::kBreakerModels[m].solid, name)) model = m;
+        }
+    }
     static const bool copTest = strstr(GetCommandLineA(), "-dbbreakercop") != nullptr;
     static Vec3 refPos, refHead;
     auto pickRef = []() {
@@ -12369,7 +12488,7 @@ void TestBreakerDraw() {
     auto place = [](float dist) {
         const float hd = atan2f(refHead.y, refHead.x), ca = cosf(hd), sa = sinf(hd);
         float sx = 0, sy = 0;
-        if (const mw::BreakerModel* md = BreakerModelFor(rec)) {
+        if (const mw::BreakerModel* md = BreakerModelFor(rec, model)) {
             float best = 1e9f;
             for (int k = 0; k < md->supports; ++k) {
                 const float* sp = md->support[k];
@@ -12377,17 +12496,17 @@ void TestBreakerDraw() {
             }
         }
         const Vec3 p = refPos + refHead * dist - Vec3{sx * ca - sy * sa, sx * sa + sy * ca, 0};
-        g_breakerSpots.back() = {rec, Vec3{p.x, p.y, refPos.z}, hd * 57.29578f};
+        g_breakerSpots.back() = {rec, Vec3{p.x, p.y, refPos.z}, hd * 57.29578f, 0, model};
     };
     if (step == 0) {
         if (now - at < 15000 || !pickRef()) return;
         BreakerSpots();
-        g_breakerSpots.push_back({rec, g_playerPos, 0});
+        g_breakerSpots.push_back({rec, g_playerPos, 0, 0, model});
         g_breakerState.resize(g_breakerSpots.size());
         place(copTest ? 30.0f : PlaceDist());
         const Vec3& p = g_breakerSpots.back().pos;
         Log("DBBREAKERDRAW record %d %s, model %s, spot at %.1f %.1f %.1f (player %.1f %.1f %.1f)", rec, mw::kBreakers[rec].sequencer,
-            BreakerModelFor(rec) ? BreakerModelFor(rec)->solid : "none", p.x, p.y, p.z, g_playerPos.x, g_playerPos.y, g_playerPos.z);
+            BreakerModelFor(rec, model) ? BreakerModelFor(rec, model)->solid : "none", p.x, p.y, p.z, g_playerPos.x, g_playerPos.y, g_playerPos.z);
         step = 1; at = now;
         return;
     }
@@ -12609,7 +12728,7 @@ void TestDebugAudioControls() {
             ++step; at = now;
         } else {
             g_test.audioCue = chatter::EVENT_COUNT + 4; DebugDispatch(DB_AUDIO);
-            Log("DBAUDIO unavailable911: pass=%d", int(strstr(g_test.status, "UNAVAILABLE: 911") != nullptr));
+            Log("DBAUDIO 911 report: pass=%d", int(strstr(g_test.status, "911 REPORT QUEUED") != nullptr));
             Log("DBAUDIO no outcome: cash=%d/%d bounty=%lld/%lld mode=%d pass=%d", Read<int>(kCareerCash), cash,
                 g_totalBounty, bounty, int(g_mode), int(Read<int>(kCareerCash) == cash && g_totalBounty == bounty && g_mode == Mode::Idle));
             DebugDispatch(DB_SESSION);

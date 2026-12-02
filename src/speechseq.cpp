@@ -154,7 +154,7 @@ const Event* Database::Find(const char* name) const {
 void Database::ResetHistory() { for (auto& b:banks_) b.recent.clear(); }
 
 bool Database::Resolve(const char* name, const std::vector<uint32_t>& params, Random& rng,
-                       std::vector<Clip>& clips, std::string& error) {
+                       std::vector<Clip>& clips, std::string& error, uint32_t skipParams) {
     clips.clear(); error.clear();
     const Event* event=Find(name);
     auto fail=[&](const char* why) { error=why; return false; };
@@ -187,6 +187,9 @@ bool Database::Resolve(const char* name, const std::vector<uint32_t>& params, Ra
         std::vector<Pick> picks;
         bool valid=true;
         for (const auto& group:branch.groups) {
+            bool skip=false;
+            for (const auto& s:group.selectors) if (s.parameter<32 && (skipParams>>s.parameter&1)) skip=true;
+            if (skip) continue;
             size_t bank=banks_.size();
             if (group.type>2 || (group.type && size_t(group.parameter)>=params.size())) {
                 error="NATIVE BANK PARAMETER UNAVAILABLE"; valid=false; break;
