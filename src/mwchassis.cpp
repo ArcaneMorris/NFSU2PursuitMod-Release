@@ -3,6 +3,12 @@
 // so a cop answers gas / brake ~10 frames late (hidden -stepprobe, STEPTYRE), while MW's tyre gives the wheel torque /
 // radius at once while it grips; MW's speed controller 0x42A0B0 swings between gas and brake on the late car.
 //
+// 2026-11-23: MW's cop cars use SuspensionSimple, not SuspensionRacer (attributes.bin pvehicle BEHAVIOR_MECHANIC_SUSPENSION
+// for all ten cop models; MWPursuitLog run 7: no SuspensionRacer wheel pass for the recorded cops). Default now:
+// SuspensionSimple::Tire / OnTaskSimulate / DoDriveForces / DoSteering / DoWheelForces (PC 0x69F020, 0x690050, 0x6B2870,
+// 0x69FC00, 0x69FB20, 0x6AC480; nfsmw SuspensionSimple.cpp) with EngineRacer and the aerodynamics below; the
+// SuspensionRacer port stays behind -racersusp (A/B). Not ported for SuspensionSimple either: wall steer, DoSleep /
+// DoJumpStabilizer, the landing angular-velocity halving, road surfaces (1).
 // Ported (nfsmw Physics/Behaviors, checked against PC speed.exe where noted):
 //  - SuspensionRacer::Tire (UpdateLoaded / UpdateFree / CheckForBrakeLock / CheckSign / GetPilotFactor /
 //    ComputeLateralForce = PC 0x68E090 incl. its load-sensitivity tables 0x8F8A70 and the int multiplier [[0x8F8AA8]+8]),
@@ -18,7 +24,7 @@
 // +0x50.., kN -> N) and so is the vertical support force the tyre pass adds; contact geometry from U2's wheel arms
 // (+0x18 -> +0x10 + 0x30 i) and centre of gravity (+0x1F0); the controls come from the navigator the mod writes (gas
 // +0x20C, brake +0x214, handbrake +0x210, steering +0x1E0 / 45 deg, reverse request +0x1E4 == 0); the step is U2's
-// simulation clock per pass. Not ported: NOS (the mod's cops never request it), ICheater catch-up torque, perfect launch,
+// cop substep ([0x865154] / 2). Not ported: NOS (the mod's cops never request it), ICheater catch-up torque, perfect launch,
 // staging, wall steer (MW collision listener), the landing angular-velocity halving, DoSleep / DoJumpStabilizer, road
 // surfaces (grip factors 1), tyre heat (no use for AI). U2's effects fields are filled from MW's tyres (roll speed +0x20,
 // slip +0x90 / +0x94, skid flag +0xB0) so U2's skid marks / smoke keep working.
@@ -101,6 +107,7 @@ struct Tire {
     float slipAngle = 0, circleX = 1, circleY = 1, maxSlip = 0.5f, gripBoost = 1, driftFriction = 1, lateralSpeed = 0;
     float dragReduction = 0;
     bool brakeLocked = false, onGround = false;
+    bool allowSlip = false;   // SuspensionSimple::Tire mAllowSlip (+0x10D)
     int lastSign = 1;   // WAS_POSITIVE 0, WAS_ZERO 1, WAS_NEGATIVE 2
     const CopDrivetrain* d = nullptr;
 
@@ -230,6 +237,93 @@ struct Tire {
         }
         av += angularAcc * dT;
         CheckSign();
+        return latForce;
+    }
+
+    // ---- SuspensionSimple::Tire: what MW's cop cars use (attributes.bin pvehicle BEHAVIOR_MECHANIC_SUSPENSION =
+    // SuspensionSimple for all ten cop models; racers use SuspensionRacer). nfsmw SuspensionSimple.cpp, checked against PC
+    // speed.exe: UpdateLoaded 0x69F020, UpdateFree 0x690050 (constants 0x8AAC84 10, 0x8AAC20 -1, 0x8AADA8 1.54, 12 deg,
+    // 0x8AB22C / 0x8AB230 pilot 0.85 / 0.15, 0x8AAC78 1.5, 0x8AB69C -1.5, 0x8AACEC 2.5, 0x890CD4 0.1, 0x8F8AB0 10).
+    // One applied torque (drive + brake: driveTorque here); no wheel spin state unless AllowSlip (DoDriveForces: gear < 4 and
+    // gas > 0.5); under brake the force cap is load x STATIC_GRIP x (brake x 2.5 + 1).
+    void SimpleBeginFrame(float max_slip, float grip_scale, float traction_boost) {
+        maxSlip = max_slip; driveTorque = 0; brakeTorque = 0; latForce = 0; longForce = 0;
+        tractionBoost = traction_boost; gripBoost = grip_scale; allowSlip = false;
+    }
+    void SimpleApplyTorque(float t) { if (!brakeLocked) driveTorque += t; }
+    void SimpleMatchSpeed(float speed) {
+        av = speed / radius; roadSpeed = speed; traction = 1.0f; brakeLocked = false; slip = 0;
+        angularAcc = 0; lastTorque = 0; brake = 0; ebrake = 0;
+    }
+    void SimpleUpdateFree(float dT) {   // PC 0x690050
+        traction = 0; load = 0; slip = 0; slipAngle = 0;
+        brakeLocked = ebrake > 0.0f && axle == 1;
+        if (brakeLocked) av = 0.0f;
+        else av += driveTorque / 10.0f * dT;   // WheelMomentOfInertia [0x8F8AB0]
+        latForce = 0; longForce = 0; lastTorque = 0; angularAcc = 0;
+    }
+    float SimpleUpdateLoaded(float lat_vel, float fwd_vel, float body_speed, float ld, float dT, float drag_reduction) {   // PC 0x69F020
+        if (load <= 0.0f && !brakeLocked) av = fwd_vel / radius;
+        const float fwd_acc = (fwd_vel - roadSpeed) / dT;
+        roadSpeed = fwd_vel;
+        lateralSpeed = lat_vel;
+        load = std::max(ld, 0.0f);
+        traction = 1.0f;
+        brakeLocked = ebrake > 0.0f && axle == 1;
+        const bool braking = brake + ebrake > 0.0f;
+        if (braking) {
+            float t;
+            if (fabsf(fwd_vel) >= 1.0f) {
+                t = FtLb2Nm(d->ebrake) * ebrake * 10.0f + FtLb2Nm(d->brakes[axle]) * brake * 10.0f;
+                if (av > 0.0f) t = -t;
+            } else {
+                const float k = -1.0f / radius;
+                t = k * brake * fwd_vel * ld + k * ebrake * fwd_vel * ld;
+            }
+            driveTorque += t;
+        }
+        slipAngle = Atan2a(lat_vel, fabsf(fwd_vel));
+        slip = (brakeLocked || allowSlip) ? av * radius - fwd_vel : 0.0f;
+        bool slipping = false;
+        float slip_ratio = 1.0f;
+        if (allowSlip && fabsf(slip) > maxSlip) {
+            slipping = true;
+            slip_ratio = maxSlip / fabsf(slip);
+            traction *= slip_ratio;
+        }
+        const float skid = sqrtf(lat_vel * lat_vel + slip * slip);
+        latForce = Ramp(fabsf(slipAngle), 0.0f, 0.033333335f) * d->gripScale[axle] * gripBoost * tractionBoost * load * 1.54f;
+        if (slipAngle > 0.0f) latForce = -latForce;
+        if (!brakeLocked || skid <= 1.0f) {
+            longForce = driveTorque / radius;
+            if (slipping) {
+                const float pilot = Ramp(body_speed, 13.4109f, 22.3515f) * 0.15f + 0.85f;   // MPH2MPS(30 / 50)
+                const float dynamicfriction = pilot * d->dynamicGrip[axle] * tractionBoost / skid * load * slip;
+                longForce = Limit(dynamicfriction, longForce);
+            }
+        } else {
+            const float dyn = d->dynamicGrip[axle];
+            longForce = dyn * tractionBoost * slip * load / (skid * 1.5f);
+            latForce = tractionBoost / skid * dyn * lat_vel * load * -1.5f;
+        }
+        if (allowSlip && !slipping && !brakeLocked) longForce += (angularAcc * radius - fwd_acc) / radius * 10.0f;
+        const float len2 = latForce * latForce + longForce * longForce;
+        const float max_force = (brake * 2.5f + 1.0f) * d->staticGrip[axle] * tractionBoost * load;
+        if (max_force * max_force < len2 && len2 > kEps) {
+            const float r = max_force / sqrtf(len2);
+            traction *= r; latForce *= r; longForce *= r;
+            slip_ratio *= r * r;
+        }
+        if (fabsf(fwd_vel) <= 1.0f) latForce *= std::min(fabsf(lat_vel), 1.0f);
+        else longForce -= Sina(slipAngle) / d->gripScale[axle] * latForce * drag_reduction;
+        // (rear wheels off the brake: surface DRIVE_GRIP / LATERAL_GRIP, 1)
+        if (brakeLocked) { angularAcc = 0.0f; av = 0.0f; }
+        else if (allowSlip && slip_ratio < 1.0f) {
+            lastTorque = (driveTorque - longForce * radius + lastTorque) * 0.5f;
+            angularAcc = (lastTorque - av * 1.5f) * 0.1f - slip_ratio * slip / (dT * radius);   // x surface ROLLING_RESISTANCE (1)
+            angularAcc = (fwd_acc / radius - angularAcc) * slip_ratio + angularAcc;
+            av += angularAcc * dT;
+        } else av = roadSpeed / radius;
         return latForce;
     }
 };
@@ -366,13 +460,16 @@ struct Body {
     double simTime = 0;
     bool matched = false;
     double lastLog = 0;
+    float stallTime = 0; int stallPasses = 0; bool stallProbed = false;   // -stallprobe
     DWORD seen = 0;
     // last pass, for the probe log
     float gas = 0, brakeIn = 0, speed = 0, steer = 0;
     float driftTorque[3] = {};   // DoDrifting's ResolveTorque, applied after the YAW_SPEED counter-yaw (AfterYaw)
+    bool simple = true;   // SuspensionSimple (MW's cops); false = SuspensionRacer (-racersusp)
 
-    float WheelAV(int i) const {   // SuspensionRacer::GetWheelAngularVelocity
+    float WheelAV(int i) const {   // SuspensionRacer / SuspensionSimple::GetWheelAngularVelocity
         const Tire& t = tires[i];
+        if (simple) return t.av;
         if (t.brakeLocked) return 0.0f;
         if (!t.onGround || !t.IsSlipping()) return t.av;
         return t.roadSpeed / t.radius;
@@ -659,6 +756,25 @@ void DoDriveForces(Body& b, const State& s) {
     }
 }
 
+// SuspensionSimple::DoDriveForces (PC 0x69FC00): TORQUE_SPLIT, half per wheel on the ground (not while brake-locked),
+// AllowSlip while gear < 4 (reverse .. second) and gas > 0.5; traction boost nos x shift (1: no NOS, no drag gearbox).
+void SimpleDoDriveForces(Body& b, const State& s) {
+    const float drive = b.engine.driveTorque;
+    if (fabsf(drive) <= kEps) return;
+    const float split = b.d->torqueSplit;
+    const bool slip_tires = s.gear < 4 && s.gas > 0.5f;
+    const float axle[2] = {drive * split, (1.0f - split) * drive};
+    for (int a = 0; a < 2; ++a) {
+        if (axle[a] == 0.0f) continue;
+        for (int i = a * 2; i < a * 2 + 2; ++i) {
+            Tire& t = b.tires[i];
+            if (!t.onGround) continue;
+            t.SimpleApplyTorque(axle[a] * 0.5f);
+            t.allowSlip = slip_tires;
+        }
+    }
+}
+
 float YawFrictionBoost(float yaw, float ebrake, float speed, float yawcontrol, float grade) {
     yaw = fabsf(yaw);
     float ret = 1.0f + fabsf(grade);
@@ -842,9 +958,11 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
     const int sim = *reinterpret_cast<const int*>(game::kSimTicks);
     const BYTE* arms = *reinterpret_cast<BYTE* const*>(wheels + 0x18);
     if (!arms) return false;
+    static const bool racerSusp = strstr(GetCommandLineA(), "-racersusp") != nullptr;   // A/B: the earlier SuspensionRacer port
     if (!b.d || b.d != &d) {
         b = Body();
         b.d = &d;
+        b.simple = !racerSusp;
         for (int i = 0; i < 4; ++i) {
             Tire& t = b.tires[i];
             t.index = i; t.axle = i >> 1; t.d = &d; t.radius = std::max(d.radius[t.axle], 0.1f);
@@ -862,8 +980,13 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
     }
     int ticks = sim - b.lastSim;
     b.lastSim = sim;
-    if (ticks <= 0) ticks = 22;   // (first pass / clock wrap: U2's 180 Hz step)
-    const float dT = std::min(float(ticks) / 4000.0f, 0.05f);
+    // The step is the one U2 integrates this pass with: the cop simulator (MeloMvr, substep 0x5AB130 = tyre pass, aero,
+    // integration) runs two substeps per sim step [0x865154] (1/60 s), the sim clock moving on only once (hidden audit
+    // 2026-11-24: half the passes see 0 clock ticks). The clock difference gave 0.0167 / 0.0055 s on alternate passes:
+    // EngineRacer ran ~1.33x fast and SuspensionSimple's fwd_acc / inertia term flipped every pass (90a3bee, restored
+    // 2026-12-04 with SuspensionSimple: cops stalled at full gas in contact without it).
+    const float simStep = *reinterpret_cast<const float*>(0x865154);
+    const float dT = simStep > 0.0f ? std::min(simStep * 0.5f, 0.05f) : std::min(std::max(ticks, 1) / 4000.0f, 0.05f);
     b.simTime += dT;
 
     // body state
@@ -898,7 +1021,10 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
     const bool held = wheels[0x138] != 0 || (*reinterpret_cast<const int*>(wheels + 0x1E4) - sim) > 0;
     if (held) b.matched = false;
     if (!b.matched) {   // MW Reset / MatchSpeed when a car is put in play: wheels and engine at the body's speed
-        for (auto& t : b.tires) { t.av = s.localVelZ / t.radius; t.roadSpeed = s.localVelZ; t.traction = 1.0f; t.brakeLocked = false; t.slip = 0; }
+        for (auto& t : b.tires) {
+            if (b.simple) { t.SimpleMatchSpeed(s.localVelZ); continue; }
+            t.av = s.localVelZ / t.radius; t.roadSpeed = s.localVelZ; t.traction = 1.0f; t.brakeLocked = false; t.slip = 0;
+        }
         b.engine.MatchSpeed(s.localVelZ);
         b.matched = true;
     }
@@ -914,12 +1040,28 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
     const float grip_scale = TableValue(kGripVsSpeed, 10, 0.0f, 1.0f, ratio) * 1.2f;
     float traction_scale = TableValue(kTractionVsSpeed, 10, 0.0f, 1.0f, ratio) * 1.1f;
     if (s.gear == G_REVERSE) traction_scale = 2.0f;
-    for (auto& t : b.tires) t.BeginFrame(max_slip, grip_scale, traction_scale, 0.15f);   // Lerp(0.15, 1, gamebreaker 0)
-    // (DoAerodynamics runs in U2's aerodynamics call, Aerodynamics above)
-    DoDriveForces(b, s);
+    if (b.simple) {
+        // SuspensionSimple::OnTaskSimulate (PC 0x6B2870): same Chassis BeginFrame values (0x68D420 / 0x68D5F0 / 0x68D640),
+        // then the rear tyres' traction boost = 1 + oversteer grip: Ramp(|slip angle - ang vel y x 0.25 / 2 pi|, 0, 35 deg)
+        // x Ramp(speed, 0, 20) x 0.15 (0x8AACDC). U2 stand-in: IVehicle::GetSlipAngle (PVehicle IVehicle +0x80, writer
+        // not traced) = the body slip angle (Chassis::State slipangle).
+        for (auto& t : b.tires) t.SimpleBeginFrame(max_slip, grip_scale, traction_scale);
+        const float oversteer = fabsf(s.slipangle - s.localAngVelY * 0.25f * 0.15915494f);
+        const float gf = Ramp(oversteer, 0.0f, 0.097222224f) * Ramp(speed, 0.0f, 20.0f) * 0.15f;
+        b.tires[2].tractionBoost = gf + 1.0f;
+        b.tires[3].tractionBoost = gf + 1.0f;
+        SimpleDoDriveForces(b, s);
+    } else {
+        for (auto& t : b.tires) t.BeginFrame(max_slip, grip_scale, traction_scale, 0.15f);   // Lerp(0.15, 1, gamebreaker 0)
+        // (DoAerodynamics runs in U2's aerodynamics call, Aerodynamics above)
+        DoDriveForces(b, s);
+    }
 
-    // DoWheelForces: DoSteering (DoAISteering + ComputeAckerman), TuneWheelParams, the tyres
-    const float maximum = d.steering * 45.0f;   // ABSOLUTE_MAX_STEERING
+    // DoWheelForces: DoSteering (DoAISteering + ComputeAckerman), TuneWheelParams, the tyres.
+    // SuspensionSimple::DoSteering (PC 0x69FB20): max steering = 45 + 15 x max(brake, ebrake, 1 - gas) (0x8A0DBC / 0x890DAC)
+    // x tires STEERING; the racer: ABSOLUTE_MAX_STEERING 45 x STEERING.
+    const float maximum = b.simple ? (45.0f + 15.0f * std::max(std::max(s.brake, s.ebrake), 1.0f - s.gas)) * d.steering
+                                   : d.steering * 45.0f;
     float steerAngle = maximum * s.steer / 360.0f;   // DEG2ANGLE
     float inside = steerAngle * kTwoPi;
     if (inside > 3.14159265f) inside -= kTwoPi;
@@ -937,7 +1079,11 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
         for (int r = 0; r < 3; ++r) for (int c = 0; c < 3; ++c) q += u[r] * m[4 * r + c] * u[c];
         if (q > 1e-9f) inertiaUp = 1.0f / q;
     }
-    TuneWheelParams(b, s, rb, inertiaUp);
+    if (b.simple) {
+        // SuspensionSimple::DoWheelForces (PC 0x6AC480): every tyre gets the brake, the rear pair the e-brake; no
+        // TuneWheelParams (no drifting, burnout or yaw friction boost)
+        for (int i = 0; i < 4; ++i) { b.tires[i].brake = s.brake; if (i >= 2) b.tires[i].ebrake = s.ebrake; }
+    } else TuneWheelParams(b, s, rb, inertiaUp);
 
     float cog[3];
     memcpy(cog, rb + 0x1F0, sizeof(cog));
@@ -971,7 +1117,10 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
         } else if (t.onGround && load > 0.0f) {
             ++onGround;
             const float xspeed = Dot(pv, latW), zspeed = Dot(pv, fwdW);
-            const float traction_force = t.UpdateLoaded(xspeed, zspeed, speed, load, dT);
+            // SuspensionSimple on PC (0x6ACBC5..0x6ACBE8 pushes): forward and body speed = the body's local forward speed
+            // (State +0x48), steer-drag reduction 0.5 (driver class 3 only: Lerp(0.23, 0.5, catch-up))
+            const float traction_force = b.simple ? t.SimpleUpdateLoaded(xspeed, s.localVelZ, s.localVelZ, load, dT, 0.5f)
+                                                  : t.UpdateLoaded(xspeed, zspeed, speed, load, dT);
             const float max_traction = fabsf(xspeed / dT * (0.25f * mass));
             const float lat = Clamp(traction_force, -max_traction, max_traction);
             // MW driveForce = UnitCross(lateralNormal, groundNormal) = forward in MW's left-handed axes (x right, y up, z
@@ -989,13 +1138,42 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
             u2[(0x94 >> 2) + 2 * i] = xspeed;
             wheels[0xB0 + i] = sqrtf(t.slip * t.slip + xspeed * xspeed) > skidThreshold ? 1 : 0;
         } else {
-            t.UpdateFree(dT);
+            if (b.simple) t.SimpleUpdateFree(dT);
+            else t.UpdateFree(dT);
             u2[(0x70 >> 2) + 2 * i] = 0; u2[(0x74 >> 2) + 2 * i] = 0;
             wheels[0xB0 + i] = 0;
         }
         u2[(0x20 >> 2) + i] = t.av;   // roll speed (rad/s): U2's engine sound / wheel spin read it
     }
     b.numWheelsOnGround = onGround;
+    // -stallprobe (hidden-test diagnostic, B91 live69: cops stalled at full gas, speed flipping 0.0-0.4 m/s): once a body
+    // has held gas >= 0.9 under 0.6 m/s for 0.5 s, every pass for 48 passes (8 probes per run)
+    static const bool stallProbe = strstr(GetCommandLineA(), "-stallprobe") != nullptr;
+    if (stallProbe) {
+        static int s_probes = 0;
+        b.stallTime = (s.gas >= 0.9f && fabsf(s.localVelZ) < 0.6f && !held) ? b.stallTime + dT : 0.0f;
+        if (b.stallPasses == 0 && b.stallTime > 0.5f && !b.stallProbed && s_probes < 8) {   // one probe per body
+            b.stallPasses = 48; b.stallProbed = true; ++s_probes;
+            const float* bp = reinterpret_cast<const float*>(rb + 0x20);
+            Log("STALLPROBE %d body %p start at %.1f %.1f %.1f heading %.2f %.2f, car %p", s_probes, rb, bp[0], bp[1], bp[2], f.x, f.y,
+                *reinterpret_cast<void* const*>(nav + 0x34));
+        }
+        if (b.stallPasses > 0) {
+            --b.stallPasses;
+            Log("STALL %p sim %d ticks %d dT %.4f vz %+.3f vx %+.3f vup %+.3f | gas %.2f brake %.2f eb %.2f steer %+.2f rev %d | gear %d rpm %.0f "
+                "clutch %d shift %.3f drive %.0f | gnd %d%d%d%d load %.0f %.0f %.0f %.0f | torque %.0f %.0f %.0f %.0f | long %.0f %.0f %.0f %.0f "
+                "| lat %.0f %.0f %.0f %.0f | slip %+.2f %+.2f %+.2f %+.2f | av %.2f %.2f %.2f %.2f | allow %d%d%d%d lock %d%d%d%d",
+                rb, sim, ticks, dT, s.localVelZ, s.localVelX, Dot(vel, up), s.gas, s.brake, s.ebrake, s.steer, int(reverseWanted),
+                b.engine.gear - 1, b.engine.rpm, int(b.engine.clutch.state), b.engine.gearShiftTimer, b.engine.driveTorque,
+                int(b.tires[0].onGround), int(b.tires[1].onGround), int(b.tires[2].onGround), int(b.tires[3].onGround),
+                b.tires[0].load, b.tires[1].load, b.tires[2].load, b.tires[3].load, b.tires[0].driveTorque, b.tires[1].driveTorque,
+                b.tires[2].driveTorque, b.tires[3].driveTorque, b.tires[0].longForce, b.tires[1].longForce, b.tires[2].longForce,
+                b.tires[3].longForce, b.tires[0].latForce, b.tires[1].latForce, b.tires[2].latForce, b.tires[3].latForce,
+                b.tires[0].slip, b.tires[1].slip, b.tires[2].slip, b.tires[3].slip, b.tires[0].av, b.tires[1].av, b.tires[2].av,
+                b.tires[3].av, int(b.tires[0].allowSlip), int(b.tires[1].allowSlip), int(b.tires[2].allowSlip), int(b.tires[3].allowSlip),
+                int(b.tires[0].brakeLocked), int(b.tires[1].brakeLocked), int(b.tires[2].brakeLocked), int(b.tires[3].brakeLocked));
+        }
+    }
     // -mwchassislog (hidden-test diagnostic): every cop body twice a second
     static const bool periodic = strstr(GetCommandLineA(), "-mwchassislog") != nullptr;
     if (periodic && b.simTime - b.lastLog >= 0.5) {

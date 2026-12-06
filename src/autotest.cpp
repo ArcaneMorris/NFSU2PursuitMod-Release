@@ -5,6 +5,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include "worldray.h"
 #include "game.h"
 #include "pursuit.h"
@@ -33,6 +34,108 @@ int TestHeat() {
     return n >= 1 && n <= 9 ? n : 3;
 }
 DWORD g_t0 = 0;
+
+// -testcar NAME (hidden runs, test tool, B91 2026-12-02): the run's player car is a stock U2 car type NAME (e.g. GTO)
+// instead of the career's car. 0x5404A0 builds the player's ride at 0x540663 (RideInfo init 0x610270, type -1), fills it
+// from the career car at 0x540681 (0x528600, thiscall on 0x85AD40: ride*, 0) and hands it to the slot builder 0x6373E0;
+// that one call is redirected: the ride gets type NAME (0x610270) and its stock parts (0x637040) instead.
+int g_testCarType = -1;
+void __fastcall TestCarRide(void* self, void*, void* ride, int arg) {
+    if (g_testCarType < 0) { reinterpret_cast<void(__thiscall*)(void*, void*, int)>(0x528600)(self, ride, arg); return; }
+    reinterpret_cast<void(__thiscall*)(void*, int, int, int, int)>(0x610270)(ride, g_testCarType, -1, 0, 0);
+    reinterpret_cast<void(__thiscall*)(void*, int)>(0x637040)(ride, 0);
+    Log("autotest: -testcar: player ride = stock car type %d (%s)", g_testCarType,
+        reinterpret_cast<const char*>(*reinterpret_cast<BYTE**>(0x8A1CCC) + g_testCarType * 0x890));
+}
+void ArmTestCar() {
+    const char* a = strstr(GetCommandLineA(), "-testcar ");
+    if (!a) return;
+    char name[32] = {};
+    sscanf_s(a + 9, "%31s", name, unsigned(sizeof(name)));
+    BYTE* types = *reinterpret_cast<BYTE**>(0x8A1CCC);   // U2's 46 car types, 0x890 bytes each, name first
+    for (int i = 0; types && i < 46; ++i)
+        if (!_stricmp(reinterpret_cast<const char*>(types + i * 0x890), name)) g_testCarType = i;
+    BYTE* site = reinterpret_cast<BYTE*>(0x540681);
+    const LONG expect = LONG(0x528600 - 0x540686);
+    if (g_testCarType < 0 || site[0] != 0xE8 || *reinterpret_cast<LONG*>(site + 1) != expect) {
+        Log("autotest: -testcar %s: not applied (type %d, call site %02X)", name, g_testCarType, site[0]);
+        g_testCarType = -1;
+        return;
+    }
+    DWORD old;
+    VirtualProtect(site + 1, 4, PAGE_EXECUTE_READWRITE, &old);
+    *reinterpret_cast<LONG*>(site + 1) = LONG(reinterpret_cast<BYTE*>(&TestCarRide) - (site + 5));
+    VirtualProtect(site + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+    Log("autotest: -testcar %s: car type %d", name, g_testCarType);
+}
+
+// -loadprofile NAME (hidden runs, test tool, B91 2026-12-02: the user's saved career car): U2's own profile restore, without
+// the menus. Save file %LOCALAPPDATA%\NFS Underground 2\NAME\NAME: 36-byte header ('20CM', total size, 8, data size, 12-byte
+// hash, version 0x10D, data size), then the data. U2's load (0x4A9850) checks version 0x10D and the size, then restores
+// with 0x534770 (thiscall on the profile database 0x83A9D0: data*, size; 0x5344D0 also rebuilds the car list 0x85AD40,
+// which career free roam 0x5404A0 reads the player's car from). Every write into the save folder is refused for the
+// run (CreateFileA import), so a hidden run never changes the career.
+using CreateFileAFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
+CreateFileAFn g_origCreateFileA = nullptr;
+bool InSaveFolder(const char* path) {
+    static const char kDir[] = "nfs underground 2\\";
+    for (const char* p = path; *p; ++p)
+        if (!_strnicmp(p, kDir, sizeof(kDir) - 1)) return true;
+    return false;
+}
+HANDLE WINAPI NoSaveCreateFileA(LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD flags, HANDLE tmpl) {
+    if (path && (access & (GENERIC_WRITE | GENERIC_ALL)) && InSaveFolder(path)) {
+        Log("autotest: -loadprofile: save write refused (%s)", path);
+        SetLastError(ERROR_ACCESS_DENIED);
+        return INVALID_HANDLE_VALUE;
+    }
+    return g_origCreateFileA(path, access, share, sa, disp, flags, tmpl);
+}
+bool BlockSaveWrites() {
+    BYTE* base = reinterpret_cast<BYTE*>(GetModuleHandleA(nullptr));
+    auto* nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + reinterpret_cast<IMAGE_DOS_HEADER*>(base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    void* target = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleA("kernel32.dll"), "CreateFileA"));
+    int patched = 0;
+    for (auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); dir.VirtualAddress && imp->Name; ++imp)
+        for (auto* t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + imp->FirstThunk); t->u1.Function; ++t)
+            if (reinterpret_cast<void*>(t->u1.Function) == target) {
+                DWORD old;
+                VirtualProtect(&t->u1.Function, sizeof(t->u1.Function), PAGE_READWRITE, &old);
+                g_origCreateFileA = reinterpret_cast<CreateFileAFn>(t->u1.Function);
+                t->u1.Function = reinterpret_cast<DWORD>(&NoSaveCreateFileA);
+                VirtualProtect(&t->u1.Function, sizeof(t->u1.Function), old, &old);
+                ++patched;
+            }
+    return patched > 0;
+}
+void LoadTestProfile() {
+    const char* a = strstr(GetCommandLineA(), "-loadprofile ");
+    if (!a) return;
+    char name[64] = {}, dir[MAX_PATH] = {}, path[MAX_PATH * 2] = {};
+    sscanf_s(a + 13, "%63s", name, unsigned(sizeof(name)));
+    if (!BlockSaveWrites()) { Log("autotest: -loadprofile: CreateFileA import not found, profile not loaded (saves not blockable)"); return; }
+    GetEnvironmentVariableA("LOCALAPPDATA", dir, MAX_PATH);
+    sprintf_s(path, "%s\\NFS Underground 2\\%s\\%s", dir, name, name);
+    HANDLE f = g_origCreateFileA(path, GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) { Log("autotest: -loadprofile: can't open %s (%lu)", path, GetLastError()); return; }
+    const DWORD size = GetFileSize(f, nullptr);
+    BYTE* buf = size > 0x24 && size < 0x400000 ? static_cast<BYTE*>(malloc(size)) : nullptr;
+    DWORD got = 0;
+    const bool read = buf && ReadFile(f, buf, size, &got, nullptr) && got == size;
+    CloseHandle(f);
+    const DWORD* h = reinterpret_cast<const DWORD*>(buf);
+    if (!read || h[0] != 0x4D433032 || h[1] != size || h[7] != 0x10D || h[8] != size - 0x24) {
+        Log("autotest: -loadprofile: %s not a U2 v0x10D save (%lu bytes)", path, size);
+        free(buf);
+        return;
+    }
+    reinterpret_cast<void(__thiscall*)(void*, void*, DWORD)>(0x534770)(reinterpret_cast<void*>(0x83A9D0), buf + 0x24, h[8]);
+    free(buf);
+    Log("autotest: -loadprofile: restored %s (%lu bytes of profile data), career car handle %08X", path, size - 0x24,
+        *reinterpret_cast<DWORD*>(0x83AAB8));
+}
 
 // B44 integration test: let traffic/patrol models finish streaming before the first forced camera start.
 // Hidden-only; ordinary tests retain their 8 s delay. Example: -pursuitdelay 35.
@@ -666,6 +769,8 @@ void Tick() {
             } else if (now - g_t0 > 12000 && bgtest::On()) {   // background run: career free roam, without menu input
                 Log("autotest: starting career free roam (0x5404A0), career traffic setting %d",
                     *reinterpret_cast<BYTE*>(0x83AA1C));
+                LoadTestProfile();
+                ArmTestCar();
                 StartCareerFreeRoam();
                 g_step = 1;
                 g_t0 = now;

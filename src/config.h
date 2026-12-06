@@ -53,7 +53,11 @@ struct Config {
     bool lightBar = true;            // [Pursuit] LightBar: MW's flashing roof lights on pursuing units
     bool copEngine = true;           // [Pursuit] CopEngine: MW's cop engine sound (CAR_70) through U2's racer engines
     float copMass = 0.0f;            // [Pursuit] CopMass: cop car mass in kg, 0 = MW's (2200); user's gameplay option
-    float copThinkInterval = 0.125f; // [Pursuit] CopThinkInterval (hand-added): units' action outputs held this long (MW 0.125 s); 0 = every frame (pre-2026-11-18)
+    // [Pursuit] CopThinkInterval (hand-added): units' action outputs held this long; 0 = every frame (pre-2026-11-18).
+    // MW: AIVehiclePursuit's think task has rate 0.125 = a fraction of a sim step (nfsmw Simulation.cpp SimTask::Run:
+    // mUpdate += rate, runs at >= 1, dT = dT_sim / rate), so every 8 sim steps of 1/180 s = 0.0444 s (MW log 2026-12-05:
+    // 1531 of 1573 PursuitOffRoad updates dT 0.0444). Read as 0.125 s until 2026-12-05.
+    float copThinkInterval = 8.0f / 180.0f;
     float copTorqueScale = 1.0f;     // [Pursuit] CopTorqueScale: x MW's cop engine torque, 1 = MW; user's gameplay option (B69)
     int copEngineTest = 0;           // [Test] CopEngineTemplate: 1 = police engines use U2's CAR_12 records, 2 = log 0x461300 calls
     float copHeadlightFarScale = 0.02f;  // [Pursuit] CopHeadlightFarScale: cop headlight size cap at a distance (U2/MW 0.05)
