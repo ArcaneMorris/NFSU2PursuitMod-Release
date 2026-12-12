@@ -626,6 +626,12 @@ void KeepDriving(DWORD now) {
             pursuit::TestStopPlayer(coasting); return;
         }
     }
+    // -escapeafter N (hidden tests): N s into each pursuit, the debug menu's forced escape (chase state action 3)
+    if (const char* ea = strstr(GetCommandLineA(), "-escapeafter ")) {
+        static bool escaped = false;
+        if (!pursuitSince) escaped = false;
+        else if (!escaped && now - pursuitSince > DWORD(atoi(ea + 13)) * 1000u) { escaped = true; pursuit::TestForceEscape(); }
+    }
     pursuit::TestDrivePlayer(dt);
 }
 

@@ -24,6 +24,7 @@ bool ArrestEndPending();
 void Mute(bool muted);          // game window lost focus etc.
 void Freeze(bool frozen);       // pause menu: the stream stops in place and resumes there (MW 0x4B9080 "PauseMenu")
 bool Playing();
+void ArmOutcomeCut();   // B59: cut the graph where the mood-resetting part starts (MW 0x4E7570), see music.cpp
 // NF14: low-pass cutoff on the music (MW's Speedbreaker sweep); 65535 or more = off
 void SetLowPass(float hz);
 bool PreviewBusted(int theme); // isolated MW event54 (busted) target node, never a pursuit/outcome trigger

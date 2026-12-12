@@ -142,7 +142,7 @@ struct Cop {
     bool ramHolding = false; // B5/B42 editor: Codex; MW PullOver brake hold (0x428100)
     double pullOverLog = -100.0; // B5: throttled MW circle-target diagnostic
     double dbgTraceUntil = 0, dbgTraceNext = 0;   // test diagnostic: per-frame trace of a stalled unit
-    float stepAcc = 0, heldFrac = 0, heldU = 0;   // MW's drive step at 60 Hz (0x408690): time owed, held outputs
+    float stepAcc = 0, heldFrac = 0, heldU = 0;   // MW's drive step (0x408690, DriveStep() = 1/60 s; MW 1/180): time owed, held outputs
     float pedal = 0;                              // gas/brake output after the brake-onset limit (task 1)
     float lastFrac = 0, lastU = 0;                // drive stats: the previous frame's outputs
     bool revGear = false;       // AIVehicle 0x415140: the gearbox in reverse (transmission vt+0x14)
@@ -220,6 +220,7 @@ struct Message { std::string text; DWORD color; double until; };
 Mode g_mode = Mode::Idle;
 bool g_traxPaused = false;   // EA Trax song paused by the mod (UpdateTrax)
 double g_traxAsserted = 0;
+bool g_moodMusic = false;        // this pursuit's music follows the mood (MusicInit accepted)
 bool g_escapeMusicCut = false;   // an escape ended: stop the graph once its results close (CutEscapeMusic)
 bool g_active = false, g_allowedHere = false, g_forced = false, g_debug = false, g_paused = false;
 bool g_logTableSoon = false, g_logTableNow = false;
@@ -364,6 +365,7 @@ bool g_collapsed = false;    // +0x100: the collapse ring is on (0x4410A0)
 // Race (distant cop speed x1.1, TopSpeedMultiplier x1.2, AccelerationMultiplier x1.5). Ctor: lag (0, 0, 0), 1000, 0, off.
 struct JerkState { Vec3 lagPos{}; float lagDist = 1000.0f, lagSpeed = 0.0f; bool on = false; } g_jerk;
 int g_formationTurns = 0;               // AIPursuit +0xFC
+int g_formationHeat = 0;                // AIPursuit +0xD8: the heat (ftol) the formation clock last saw (0 at the start)
 mwai::FormationDef g_formationDef;      // AIPursuit +0xC8, built by 0x440330
 double g_lastCollision = -10;
 // MW AIPursuit +0xDC mTotalPursuitTime (IPursuit vt+0x18 GetPursuitDuration 0x4338C0, [+0xB4]): += dT only while the
@@ -458,7 +460,7 @@ struct PatrolDrive {
     float steer = 0, want = 0;         // wanted speed (vt+0x38, kept between thinks); steering telemetry
     float curv = 0;                    // telemetry: 0x778910 at the last think
     float ahead = -1;                  // telemetry: gap to the car ahead when 0x411820 slowed for it, else -1
-    float stepAcc = 0, frac = 0, u = 0;   // MW's drive step at 60 Hz (0x408690 per sim tick): time owed, held outputs
+    float stepAcc = 0, frac = 0, u = 0;   // MW's drive step (0x408690 per sim step, DriveStep()): time owed, held outputs
     float seekDist = 0, seekAng = 0;   // telemetry: the seek point's distance (m) and bearing off the heading (deg, + left)
     double nextThink = 0;              // the cop AI task (0x43B1C0 -> 0x43ADA0(0.125) = rate per sim step): every 8 MW sim steps, 0.0444 s
     // test diagnostic (B23 sway / B38 bounce) over 2 s: steering range, steering reversals, largest sideways slip and
@@ -1237,6 +1239,16 @@ void* g_gasCar = nullptr;     // -gaslog: the recorded unit (GASLOG per step, TH
 double g_gasUntil = 0;   // -stepprobe: the probed unit; NavBridgeHook logs what its physics gets (STEPNAV)
 DWORD g_origNavBridge = 0;
 int g_bridgeCalls = 0, g_bridgeHits = 0;   // telemetry
+// MW's drive step (0x408690: steering 0x42A390, gas / brake 0x42A0B0) runs every sim step, 1/180 s (MW log 2026-12-05:
+// `MW step` dT 0.0056, ~180 calls per real second, several per drawn frame). U2 moves a car once per drawn frame, so at
+// >= 180 fps each step gets a fresh speed, as in MW; at 60 fps three steps share one reading. The mod runs 1/60 (B23,
+// 2026-10-26): 1/180 (2026-12-06..08) cut the cops in front at 180+ km/h to 6 % (live74; live73 at 1/60 42 %, MW heat 5
+// 36 %), so the user chose 1/60 back (2026-12-08). Test option -step180 = MW's 1/180. Backlog capped at 4/60 s.
+static float DriveStep() {
+    static const float step = strstr(GetCommandLineA(), "-step180") ? 1.0f / 180.0f : 1.0f / 60.0f;
+    return step;
+}
+constexpr float kDriveBacklog = 4.0f / 60.0f;
 // drive stats (B23 / 60 Hz step): unit frames driven, frames at full lock, steering reversals (|frac| > 0.3 on both
 // sides), gas <-> brake switches; logged and reset with the 30 s "frames:" line (pursuit::LogDriveStats). Rates are per
 // unit-second of real frame time (until 2026-10-27 they assumed 180 fps: x3 too high at 60 fps).
@@ -1246,7 +1258,7 @@ void DriveStatsLog() {
     if (g_dsFrames)
         Log("drive stats: %d unit frames, full lock %.1f%%, steering reversals %.2f / unit-s, gas<->brake %.2f / unit-s "
             "(%s)", g_dsFrames, 100.0 * g_dsLock / g_dsFrames, g_dsFlips / std::max(g_dsSecs, 1e-3), g_dsSwitch / std::max(g_dsSecs, 1e-3),
-            strstr(GetCommandLineA(), "-perframe") ? "per frame" : "60 Hz");
+            strstr(GetCommandLineA(), "-perframe") ? "per frame" : DriveStep() > 0.01f ? "60 Hz" : "180 Hz");
     g_dsFrames = g_dsLock = g_dsFlips = g_dsSwitch = 0;
     g_dsSecs = 0;
 }
@@ -2133,7 +2145,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 if (dlen > 1e-3f) { D[0] /= dlen; D[1] /= dlen; D[2] /= dlen; }
                 const auto mv = g_mwVehicles.find(c.car);
                 TrafficStep(c.car, ci, td, dlen > 1e-3f ? D : nullptr, mv != g_mwVehicles.end() && mv->second.age > 0.0f,
-                            c.stepAcc + dt >= 1.0f / 60.0f, c.unit);
+                            c.stepAcc + dt >= DriveStep(), c.unit);
             }
             // (a Traffic that took over during GetUnstuck has no seek yet: the nav position, as Ram's, until it begins;
             // review 2026-11-20: the empty seek was the world origin)
@@ -2450,7 +2462,13 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             const float raceV = std::max(c.raceS, spd);
             const Perf& sp = PlayerPerf();
             const bool own = RaceOwnCar();
-            float acc = mwai::RaceAccel(*pot.cop, raceV, kCopSkill, g_playerCar && sp.ok && !own ? AccelTor(sp, raceV) : -1.0f,
+            // Live76 (2026-12-11): MW's planned acceleration (MWPursuitLog, 0x422080's result) equals the cop's own figure
+            // in every speed band (heat 5 run: 30.4 / 30.3 / 28.6 / 23.3 / 17.5 / 13.3 m/s2 at 0 / 40 / 80 / 120 / 160 / 200+
+            // km/h; the mod's cop column 30.9 / 30.7 / 29.5 / 23.7 / 17.6 / 15.6): 0x40EDD0's player list (0x92CD7C) never
+            // lowers it in free roam (entries whose vt+0xAC is null are skipped). The min with the player's AccelTor planned
+            // 2.5-4.5x less and held far cops near 20 km/h with a slow player car. -raceplayerclamp (hidden A/B) keeps it.
+            static const bool playerClamp = bgtest::On() && strstr(GetCommandLineA(), "-raceplayerclamp");
+            float acc = mwai::RaceAccel(*pot.cop, raceV, kCopSkill, playerClamp && g_playerCar && sp.ok && !own ? AccelTor(sp, raceV) : -1.0f,
                                         (own ? 1.05f : CopAccelMult(ci)) * (g_jerk.on ? 1.5f : 1.0f), own ? 0.0f : fr[2]);
             // (B69's brake-pedal hold on the pull-down's input, a stand-in for U2's tyres, was removed with B91: MW's tyres
             // and drivetrain answer the pedals as MW's car does, so MW 0x428D14's input is used as MW reads it.)
@@ -2820,7 +2838,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         // generic AI's handbrake turn for a target behind (0x42A390 clears +0xA8).
         const float simNow = float(*reinterpret_cast<int*>(kSimTicks)) / 4000.0f;
         const float speed3d = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
-        // MW runs this drive step every sim tick (0x408690, 1/60 s); the outputs are held between steps. Per frame (as
+        // MW runs this drive step every sim step (0x408690, 1/180 s; the mod 1/60, DriveStep()); the outputs are held between steps. Per frame (as
         // until 2026-10-26; test option -perframe) at ~180 fps GasBrake's per-call integration ran 3x fast and the PIDs'
         // 5-sample derivative means covered 28 ms instead of 83 ms.
         static const bool perFrame = strstr(GetCommandLineA(), "-perframe") != nullptr;
@@ -2828,8 +2846,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             c.heldFrac = c.mw.Steer(bhx, bhy, dx, dy, speed3d, spd, std::max(want, 0.0f), reversing, dt, simNow);
             c.heldU = c.mw.GasBrake(spd, std::max(want, 0.0f), reversing, dt);
         } else {
-            constexpr float kStep = 1.0f / 60.0f;
-            c.stepAcc = std::min(c.stepAcc + dt, 4.0f * kStep);
+            const float kStep = DriveStep();
+            c.stepAcc = std::min(c.stepAcc + dt, kDriveBacklog);
             // -gaslog (test): every controller step of one close-chase unit for 10 s, with the frame's sim clock, to see
             // how U2's speed readings feed 0x42A0B0's rate-of-change term (B91, user 2026-11-21: units won't get ahead)
             static const bool gasLog = strstr(GetCommandLineA(), "-gaslog") != nullptr;
@@ -3409,7 +3427,8 @@ void FinishPursuitStart() {
         music::Begin();
         const Perf& sp = PlayerPerf();
         // U2 adaptation: without the speech controller (CopChatter off) there is no mood; MW's start code 0x11 is posted here
-        if (!(g_cfg.chatter && nativespeech::MusicInit(sp.ok ? sp.top : 0.0f))) music::PostCode(0x11);
+        g_moodMusic = g_cfg.chatter && nativespeech::MusicInit(sp.ok ? sp.top : 0.0f);
+        if (!g_moodMusic) music::PostCode(0x11);
     }
     Center("PURSUIT", RGBA(255, 60, 60), 3.0f);
     // (P9: the pursuit's opening lines are MW's Pursuit speech flow, nativespeech)
@@ -3481,6 +3500,7 @@ void StartPursuit(int infraction, const CarInfo* spotter) {
     g_formation = F_NONE;
     g_formationUntil = 0;
     g_formationTurns = 0;
+    g_formationHeat = 0;
     g_goalBuild = 0.0f;
     g_goalTime = -1.0f;
     g_collapsed = false;
@@ -3519,6 +3539,7 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
     for (auto& rb : g_roadblocks) rb.ofPursuit = false;   // NF6: the pursuit object (and its +0x84 link) is gone
     g_rbPending = g_rbCarsWanted = 0;
     nativespeech::PursuitEnded();   // P9: speech flows reset (vt+0x14), speakers released, the queue cleared (0x71CB10)
+    if (g_moodMusic) music::ArmOutcomeCut();   // B59: the frozen mood ends the music at the sting part (0x4E7570)
     if (busted) nativespeech::Busted();   // P9: MW's arrest NIS line (0x6F7300 -> DispArrestReply)
     g_speechInfraction = 0;         // (+0x1E8 = 0)
     g_support = SupportRequest{};   // NF8: and its support request
@@ -4410,6 +4431,19 @@ void FormationClock() {
 
 void FormationTurn() {
     const mw::HeatLevel& h = H();
+    // MW 0x443DF2..0x443E2D (before the timer step and the turn): when ftol(heat) differs from +0xD8 the formation timer
+    // +0x104 = 0 (a turn now, past the other gates), +0xD8 = the heat, the support state +0x254 (IPursuit +0x20C =
+    // g_support.state; a byte write) = 0 and +0x174 = the level's +0x88 (the 10 s bounty, read at 0x444533; the mod
+    // reads H().bountyPer10s at each tick, the same value). The support's cars and option stay, as in MW; the U2 pool
+    // lending for a request nobody takes now (g_supportCarsWanted, U2 adaptation) stops.
+    if (g_heat != g_formationHeat) {
+        if (g_formationHeat) Log("formation clock: heat %d -> %d, timer reset (0x443DFF), support state %d -> 0", g_formationHeat,
+                                 g_heat, g_support.state);
+        g_formationUntil = g_now;
+        g_formationHeat = g_heat;
+        g_support.state = 0;
+        g_supportCarsWanted = 0;
+    }
     if (g_now < g_formationUntil || g_now - g_stats.start <= 15.0 || h.numFormations <= 0 || g_goalTime >= 0.0f) return;
     int type = F_STAGGER;
     float duration = h.staggerFormationTime;
@@ -5575,7 +5609,10 @@ void UpdateNativeSpeech() {
         for (const auto& c : g_cops) {
             const CarInfo* ci = InfoFor(c.car);
             if (!ci || !ci->inWorld) continue;
-            nativespeech::Unit u{c.car, ci->dist, !c.fleeing, c.mwSees, false};
+            // sees: MW 0x720DC0 (0x720FD7) counts a unit as seeing when its cop iface vt+0x74 (IPursuitAI
+            // GetTimeSinceTargetSeen, AIVehiclePursuit +0x798 = unseenFor) is under 0.05 s ([0x890EA8]); until
+            // 2026-12-08 the mod passed mwSees (AIVehicle +0xA6, the raw 200 m ray), which feeds +0x148 / mode / music.
+            nativespeech::Unit u{c.car, ci->dist, !c.fleeing, c.unseenFor < 0.05f, false};
             u.model = c.kind ? c.kind->vehicle : nullptr;
             u.inFormation = c.inFormation; u.inPosition = c.inPosition;
             u.slotSide = c.side; u.slotAlong = c.along;
@@ -6222,7 +6259,7 @@ void TrafficStep(void* carp, const CarInfo& ci, PatrolDrive& pd, const float* ta
     if (!nav.valid) want = 0.0f;   // no seek (+0x50 clear): vt+0x38(0)
     pd.want = want;
     }
-    // the drive step every sim tick (0x408690, 1/60 s): MW's controllers towards the seek point at the wanted speed. B23
+    // the drive step every sim step (0x408690, 1/180 s; the mod 1/60, DriveStep()): MW's controllers towards the seek point at the wanted speed. B23
     // (2026-10-26): run at that rate, the outputs held between steps; per frame (~180 fps) GasBrake's per-call gas
     // integration ran 3x fast (gas pulsing 0 / 1) and the PIDs' 5-sample derivative means covered 28 ms instead of
     // 83 ms (steering jumps up to full lock on straight roads).
@@ -6266,8 +6303,8 @@ void DrivePatrol(void* carp, const CarInfo& ci, float dt) {
     if (!rb && PhysicsAvailable(carp)) { SetSimMode(carp, SIM_PHYSICS); rb = RigidBody(carp); }
     if (!rb || !car[kCarPhysicsAllowed]) return;
     if (!pd.nav) pd.nav = NewUnitNav(carp);
-    constexpr float kStep = 1.0f / 60.0f;
-    pd.stepAcc = std::min(pd.stepAcc + dt, 4.0f * kStep);
+    const float kStep = DriveStep();
+    pd.stepAcc = std::min(pd.stepAcc + dt, kDriveBacklog);
     TrafficStep(carp, ci, pd, nullptr, false, pd.stepAcc >= kStep, -1);
     const float* pos = reinterpret_cast<const float*>(car + 0x60);
     const float* vel = reinterpret_cast<const float*>(rb + kRbVelocity);
@@ -8060,13 +8097,30 @@ void UpdateTrax() {
 // the escape's results page has closed, and UpdateTrax resumes the song. Busted is unchanged (the arrest keeps it).
 void CutEscapeMusic() {
     if (!g_escapeMusicCut) return;
+    if (g_moodMusic) { g_escapeMusicCut = false; return; }   // MoodKeepsMusic stops it, as MW
     if (g_startPending || g_mode != Mode::Idle) { g_escapeMusicCut = false; return; }   // a new pursuit took over
     if (mwhud::ShowingResults()) return;
     g_escapeMusicCut = false;
     if (music::Playing()) music::Stop("MW free-roam switch after the escape (0x4E7570)");
 }
 
+// PFEATrax 0x4E7570 (state 1, interactive): the graph is kept only while the mood exists and has a state (0x701070:
+// [+0x20C] vt+0x10 != -1; also needs volume, untouched here: the mod's mood resets at volume 0). Otherwise it fades
+// 0.1 s (0x4DF6D0) and posts the area's ambient event (vt+0x38, [0x8EFD20 + 4 x +0x11C], e.g. 0x134209F: ambstate 0 ->
+// branch to node -1 immediate, volume 0, ambient node 3648 fading in). MW 2026-12-09 (logs/2026-12-09-mw-states.log,
+// bust 22:53:34.9 and safehouse escape 22:58:47.9): the ending piece plays on (the results screen state 5 pauses only
+// stream +0x1C), the sting part begins (22:53:45.160 / 22:58:58.442), the mood goes 999 -> -1 and the ambient event is
+// posted in the same millisecond: the sting is cut at its start, so MW's sting is never heard. U2 adaptation: U2's
+// free-roam music is EA Trax, so the graph stops (Stop's ~150 ms fade) and UpdateTrax resumes the song; MW's ambient
+// beds (MW_Music.mpf section 6) aren't played. Without the mood (CopChatter off) the old escape cut stays.
+void MoodKeepsMusic() {
+    if (!g_moodMusic || !music::Playing() || nativespeech::MoodState() != -1) return;
+    g_moodMusic = false;
+    music::Stop("MW 0x4E7570: the mood ended (0x701070), switch to the ambient event");
+}
+
 void UpdateMusic() {
+    MoodKeepsMusic();
     CutEscapeMusic();
     UpdateTrax();
     HWND hwnd = Read<HWND>(kGameHwnd);
@@ -11236,6 +11290,7 @@ bool TestKeepPlayerDriving(float dt) {
     return TestPutPlayerOnRoad(60.0f, 150.0f);
 }
 bool TestPursuitActive() { return g_mode != Mode::Idle; }
+void TestForceEscape() { if (g_mode == Mode::Idle) return; Log("autotest: -escapeafter: forced escape (debug menu chase state action 3)"); EndPursuit(false); }
 float VtHeat() { return float(g_heat) + g_heatFraction; }
 bool VtPursued() { return g_mode != Mode::Idle; }
 // Test screenshots (-shots): an active unit or patrol in front of the player's camera (forward dot > 0.85) within
@@ -11512,7 +11567,7 @@ void MomentAiDrive(float dt) {
     }
     m.lastSpeed = spd;
     const float want = m.heldWant;
-    // DoDriving(7): reverse rule 0x415140, then AIVehiclePid steering / gas-brake on the 60 Hz step, towards the held target
+    // DoDriving(7): reverse rule 0x415140, then AIVehiclePid steering / gas-brake on MW's drive step (DriveStep()), towards the held target
     float dx = m.heldTgt[0] - pos[0], dy = m.heldTgt[1] - pos[1];
     const float dl = hypotf(dx, dy);
     if (dl > 1e-3f) { dx /= dl; dy /= dl; } else { dx = hx; dy = hy; }
@@ -11522,8 +11577,8 @@ void MomentAiDrive(float dt) {
         else if (!m.revGear && dot < -0.707f) m.revGear = true;
     }
     const float simNow = float(*reinterpret_cast<int*>(kSimTicks)) / 4000.0f;
-    constexpr float kStep = 1.0f / 60.0f;
-    m.stepAcc = std::min(m.stepAcc + dt, 4.0f * kStep);
+    const float kStep = DriveStep();
+    m.stepAcc = std::min(m.stepAcc + dt, kDriveBacklog);
     while (m.stepAcc >= kStep) {
         m.stepAcc -= kStep;
         m.heldFrac = m.drv.Steer(hx, hy, dx, dy, speed3d, spd, std::max(want, 0.0f), m.revGear, kStep, simNow);

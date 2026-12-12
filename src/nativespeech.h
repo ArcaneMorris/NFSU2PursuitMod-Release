@@ -92,6 +92,7 @@ void RoadblockPosition(int offset);   // MReqRoadBlock "Position" (0x43DD30, a s
 void BackupRequest(int param);
 void BackupDenied(int param);
 void PursuitEnded();                // 0x71CB10: flows reset (vt+0x14), speakers released, the queue cleared
+int MoodState();                    // B59: the music mood's state (+0x20C vt+0x10; -1 = none)
 void Busted();                      // the arrest NIS (0x6F7300): requests cleared, DispArrestReply
 void UnitContact(const Contact& c); // 0x71B990: a unit hit by / hitting the suspect
 // nfsmw SoundAI collision callback, the suspect hitting the world or a non-cop object: speed after / before the impact

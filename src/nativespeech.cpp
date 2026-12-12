@@ -1565,6 +1565,12 @@ struct Mood {
 };
 Mood g_mood;
 bool g_moodBusted = false;   // (+0x138 = 999 by 0x700F70)
+// The mood stops updating at the outcome: the 0.1 s task 0x721560 skips everything (0x701090 and its mood Update
+// included) once +0x54 bit 7 is set (busted, 0x700F70), and after an escape the pursuit's controller is gone (MW logs
+// 2026-12-09: the mood holds state 1 / 333 with its elapsed time frozen until the sting part begins). Only the part
+// callback (0x704A20: part index 0 -> 999) and the ending state's reset (0x700ED0 -> 0x700F00, state -1) still run:
+// MW's mood reached -1 within 12 ms of the sting part (22:53:45.160 / 22:58:58.442).
+bool g_moodFrozen = false;
 constexpr float kNever = 65535.0f;
 
 void MoodSmooth(float x) { g_mood.I = std::min(std::max(g_mood.I * 0.99f + x * 0.01f, 0.0f), 1.0f); }   // 0x700DB0
@@ -1686,9 +1692,15 @@ void MoodSpottedAgain() {
 void MoodUpdate() {   // 0x71F4A0
     Mood& m = g_mood;
     int part;
-    while (music::TakePart(part)) MoodPartUpdate(part);   // (PartUpdate messages)
+    // (PartUpdate messages: 0x4B6360 sends the mood's PartUpdate (0x4AE340, +0x10 = index) only for a part in the theme's
+    // table, `cmp esi,-1; je 0x4B63A3`; the other message it sends is the 0x20-byte kind, not the mood's)
+    while (music::TakePart(part)) if (part != -1) MoodPartUpdate(part);
     if (music::TakeInteractiveDone()) MoodReset();       // (InteractiveDone 0x700D80 -> Reset)
     if (!music::Audible()) { if (m.state != -1) MoodReset(); return; }
+    if (g_moodFrozen) {   // (0x721560: +0x54 bit 7 / controller gone)
+        if (m.state == 999 && !(m.part > 4 && m.part < 8)) { MoodReset(); Log("music mood: 999 -> -1 (part %d, after the outcome)", m.part); }
+        return;
+    }
     if (m.state != -1) {
         m.secs = float(g_now - m.stateAt);
         m.sinceSwap = float(g_now - m.swapAt);
@@ -2347,7 +2359,8 @@ void ControllerReset(bool keepState) {
     if (!keepState) g_queue.clear();
     Log("speech: controller reset (0x71CB10%s)", keepState ? ", search over" : "");
 }
-void PursuitEnded() { ControllerReset(false); }
+void PursuitEnded() { ControllerReset(false); g_moodFrozen = true; }
+int MoodState() { return g_mood.state; }
 // nfsmw SoundAI collision callback (SoundAI.cpp:614-630, :705-719): the suspect's speed after the impact over its speed
 // before it (1 when it stood still) under 1 - CrashSlowdownPct -> mT_lastCrashed = now. U2 adaptation: U2 has no contact
 // event; the mod's impact detection (pursuit.cpp UpdatePlayer) supplies the world and non-cop hits with the frame's speeds.
@@ -2537,6 +2550,7 @@ void ControllerTask() {   // the 0.1 s task (0x721560)
 bool MusicInit(float topSpeedMps) {
     if (!g_ready) return false;
     g_moodBusted = false;
+    g_moodFrozen = false;
     MoodSetState(333);
     g_mood.top = topSpeedMps > 0.0f ? topSpeedMps * 2.236989974975586f : 160.0f;
     g_mood.stateAt = g_now;

@@ -428,7 +428,8 @@ inline V3 FleeGoal(V3 unit, V3 suspect, V3 suspectVel, V3 suspectFwd, const V3* 
 // 0x422080 (AIActionRace::GetPotentialAcceleration) for a cop (no NOS, not traffic): Lerp(lowest acceleration at v
 // over the players starting from the cop's own (AccelTor min), the cop's own, mPerformanceBias 0 in free roam) =
 // min(cop, player) x table 0x8EB3E4 (skill) x the unit's AccelerationMultiplier (x1.5 behind GetIsAJerk: the caller's accelMult)
-// + the slope term -9.81 x forward up (simulated cars). (The x table 0x8EB40C factor behind the unidentified interface
+// + the slope term -9.81 x forward up (simulated cars). In free roam MW's result is the cop's own figure (live76 note in
+// pursuit.cpp): the caller passes playerAccel -1. (The x table 0x8EB40C factor behind the unidentified interface
 // 0x405240, mCheater's catch-up, is 1 at rest.) playerAccel < 0: no player figures, the cop's own alone.
 inline float RaceAccel(const CopPlanner& cop, float v, float skill, float playerAccel, float accelMult, float fwdUp) {
     float a = CopAccelAt(cop, v);

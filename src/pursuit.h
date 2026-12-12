@@ -85,6 +85,7 @@ bool HasLightBar(void* car);   // B64: units and roadblock cars
 void ForceStart();
 bool TestPutPlayerOnRoad(float minDist, float maxDist);
 bool TestPursuitActive();
+void TestForceEscape();   // the debug menu's forced escape (DB_COOLDOWN, chase state action 3)
 float VtHeat();      // P16 / NF3: MW IPerpetrator::GetHeat (heat level + fraction)
 bool VtPursued();    // MW IsBeingPursued
 bool TestCopInView(float maxDist, const char** name);

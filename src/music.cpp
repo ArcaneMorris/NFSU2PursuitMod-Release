@@ -218,6 +218,15 @@ bool g_advanceTheme = false;  // PFEATrax +0x114 bit 0x10 (codes 19 / 20)
 int g_node = -1;           // node currently playing
 int g_pending = -1;        // node queued for when the current segment ends (kStop: stop)
 bool g_cutNow = false;     // jump immediately instead of at the segment boundary
+// B59: after the pursuit's outcome (mood frozen, 0x721560 skips the mood's Update) MW cuts the music where the part
+// that resets the mood begins: PathFinder's part callback 0x4B6360 -> PartUpdate 0x704A20 (index 0 or 8 -> 999) ->
+// 0x700ED0 (999 and not an ending part 5-7 -> -1) -> PFEATrax 0x4E7570 posts the area's ambient event, whose MPF
+// branch is to node -1 immediate at VOLUME 0: all in the same millisecond (logs/2026-12-09-mw-states.log: sting node
+// 1471 / 1469 part, mood -1 and post 0x0134209F at 22:53:45.160 / 22:58:58.442), so MW's sting is never heard.
+// U2 adaptation: the mod's mood runs on the game thread, which stops while U2 holds the results page (live76 escape:
+// sting played in full) and reads parts up to 0.1 s late (live76 bust: 62 ms + Stop's 150 ms fade audible); the cut is
+// made here on the audio thread at the part's start instead. MW's ambient beds aren't played (EA Trax resumes).
+bool g_outcomeCut = false;
 int g_intensity = 40;      // the PathFinder controller ("Control", 0x4DFB80)
 bool g_preview = false, g_cancelPreview = false;
 unsigned g_generation = 0;
@@ -394,6 +403,20 @@ bool NextSegment() {
             if (g_node != node) g_repeatLeft = n.repeat > 0 ? n.repeat : 0;
             EnterCriticalSection(&g_lock);
             if (generation != g_generation) { LeaveCriticalSection(&g_lock); return false; }
+            if (g_outcomeCut && !g_preview && n.part != g_lastPart) {
+                int index = -1;   // (0x4B6310: the part's index in the theme's codes)
+                for (int i = 0; i < 9; ++i) if (n.part >= 0 && mwmusic::kCodes[g_pfTheme][i] == unsigned(n.part)) { index = i; break; }
+                if (index == 0 || index == 8) {
+                    Log("music: outcome cut at node %d (part %d, index %d): 0x704A20 999 -> 0x700ED0 -1 -> 0x4E7570 ambient event (branch to -1 immediate, volume 0)", node, n.part, index);
+                    g_outcomeCut = false;
+                    g_node = g_theme = g_pending = -1; g_cutNow = false; g_interactive = false; g_gainTarget = 0; ++g_generation;
+                    ReportPart(-1);
+                    LeaveCriticalSection(&g_lock);
+                    g_gain = 0.0f; g_pcm.clear(); g_pos = 0;
+                    testsession::AudioEvent("MUSIC", "STOP", node, "OUTCOME: MOOD ENDED AT THE STING PART; IMMEDIATE, VOLUME 0");
+                    return false;
+                }
+            }
             if (g_node != node && !g_preview) Log("music node: %d started, controller %d (part %d)", node, g_intensity, n.part);   // as MWPursuitLog's `MW music node:`
             g_node = node;
             if (!g_preview) ReportPart(n.part);
@@ -577,6 +600,7 @@ void Begin() {
         g_preview = false; g_node = -1; g_pending = -1; g_cancelPreview = true; ++g_generation;
     }
     g_arrestPending = false;
+    g_outcomeCut = false;
     g_vars[g_pursuitIdVar] = g_pfTheme + 1;
     g_interactive = true;
     g_lastValue = 0;
@@ -661,6 +685,11 @@ void Freeze(bool frozen) {
     g_frozen = frozen ? 1 : 0;
 }
 void SetLowPass(float hz) { g_lowPassHz = hz; }
+
+void ArmOutcomeCut() {   // B59: the pursuit's outcome froze the mood (nativespeech::PursuitEnded)
+    if (!g_out) return;
+    EnterCriticalSection(&g_lock); g_outcomeCut = g_interactive; LeaveCriticalSection(&g_lock);
+}
 
 bool Playing() {
     if (!g_out) return false;
