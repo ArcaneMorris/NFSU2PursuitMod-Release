@@ -169,10 +169,15 @@ void Board(const mwhud::State& s) {
 
 // Top centre: MW's message, under MW's radar detector strip. No heat emblem (user's notes: Carbon's emblem is its
 // territory heat, which U2 has no counterpart for).
+// With the rear-view mirror up (NF9) the message goes under the mirror's frame (user 2026-12-14, live79: PURSUIT /
+// ESCAPED / BUSTED overlapped the mirror). MW's Mirror_Backing_Radar frame ends at 236 px on the live79 1080p frame
+// (FEng y -135); the title's top is 8 units under it.
+const float kMirrorBottom = -135.0f;
 float g_msgEnd = -1;   // MessageAge when the message stopped showing (for its fade-out)
 void Centre(const mwhud::State&) {
     const float k = g_k, cx = overlay::Width() * 0.5f;
-    const float under = u2hud::Y(-184.0f, u2hud::CENTRE) - 8 * k;
+    const float top = mwhud::MirrorOnScreen() ? kMirrorBottom + 8.0f : -184.0f;
+    const float under = u2hud::Y(top, u2hud::CENTRE) - 8 * k;
     // MW's generic message: first line = title, the rest (after '^') under it in orange
     const float age = mwhud::MessageAge();
     float a = 0.0f;
@@ -202,8 +207,9 @@ void CostToState() {
     const float a = on ? fminf(1.0f, since / 0.25f) : fmaxf(0.0f, 1.0f - since / 0.4f);
     if (a <= 0.0f) return;
     // left of the Speedbreaker stopwatch and above its bar (NF14), which sit over U2's N2O arc; above U2's own centre-right
-    // popups ("AVOIDED ACCIDENT", live62: at -18 they overlapped)
-    const float k = g_k, x = u2hud::X(u2hud::kTachX + 50.0f, u2hud::TACH), y = u2hud::Y(-64.0f, u2hud::TACH);
+    // popups ("AVOIDED ACCIDENT", live62: at -18 they overlapped); -52, not -64: the label sat against the board's
+    // BUSTED / EVADE row (user 2026-12-14, live79)
+    const float k = g_k, x = u2hud::X(u2hud::kTachX + 50.0f, u2hud::TACH), y = u2hud::Y(-52.0f, u2hud::TACH);
     char b[32];
     Thousands(b, sizeof(b), value);
     // label and value centred on each other, value the size of the board's numbers (user, live63: oversized, not centred)
@@ -327,6 +333,29 @@ void Draw(const mwhud::State& s) {
             }
     }
     lastTime = s.pursuit ? s.pursuitTime : 0.0f;
+    // -bgtest -shots: MW's message and Cost to State 0.5 s after they appear (with -rearview: under the mirror)
+    static int msgShots = 0, ctsShots = 0;
+    static float msgPrev = 0, ctsPrev = 0;
+    if (strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-shots")) {
+        const float age = mwhud::MessageAge();
+        if (msgShots < 6 && mwhud::MessageShowing() && !mwhud::MessageIsCopDestroyed() && msgPrev < 0.5f && age >= 0.5f) {
+            char path[48];
+            sprintf_s(path, "scripts\\shot_chudmsg_%02d.bmp", msgShots++);
+            overlay::RequestShot(path);
+            Log("custom HUD message shot %s: \"%s\", mirror %d", path, mwhud::MessageText(), int(mwhud::MirrorOnScreen()));
+        }
+        msgPrev = age;
+        int v = 0;
+        float since = 0;
+        const bool on = mwhud::CostToStateShown(v, since);
+        if (ctsShots < 3 && on && ctsPrev < 0.5f && since >= 0.5f) {
+            char path[48];
+            sprintf_s(path, "scripts\\shot_chudcts_%02d.bmp", ctsShots++);
+            overlay::RequestShot(path);
+            Log("custom HUD cost to state shot %s: %d", path, v);
+        }
+        ctsPrev = on ? since : 0.0f;
+    }
 }
 
 }  // namespace customhud

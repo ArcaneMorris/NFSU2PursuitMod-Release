@@ -30,6 +30,7 @@ void __fastcall PhysSteerHook(unsigned char* self, void*, unsigned angle);   // 
 void __fastcall PhysWheelsHook(unsigned char* self);   // 0x5ABDF0, wheel pass of PhysMov
 unsigned long* PhysSteerOriginal();
 unsigned long* PhysWheelsOriginal();
+float* SteerDragAddr();   // the steering-drag factor U2's wheel finish 0x59D600 reads (fmul at 0x59D884)
 // U2's traffic-crash camera gate 0x5F1EE0, called at 0x604BA6 (0x604740) and 0x5A00E2 (0x59FB70)
 int __fastcall CrashCamGate(int carState);
 unsigned long* CrashCamOriginal();

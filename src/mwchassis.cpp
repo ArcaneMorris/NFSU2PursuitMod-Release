@@ -24,7 +24,8 @@
 // +0x50.., kN -> N) and so is the vertical support force the tyre pass adds; contact geometry from U2's wheel arms
 // (+0x18 -> +0x10 + 0x30 i) and centre of gravity (+0x1F0); the controls come from the navigator the mod writes (gas
 // +0x20C, brake +0x214, handbrake +0x210, steering +0x1E0 / 45 deg, reverse request +0x1E4 == 0); the step is U2's
-// cop substep ([0x865154] / 2). Not ported: NOS (the mod's cops never request it), ICheater catch-up torque, perfect launch,
+// cop substep ([0x865154] / 2). NOS: EngineRacer::DoNos (P13, below), requested by the unit's AI (SetNosRequest). Not
+// ported: ICheater catch-up torque (and its NOS discharge / recharge factors), perfect launch,
 // staging, wall steer (MW collision listener), the landing angular-velocity halving, DoSleep / DoJumpStabilizer, road
 // surfaces (grip factors 1), tyre heat (no use for AI). U2's effects fields are filled from MW's tyres (roll speed +0x20,
 // slip +0x90 / +0x94, skid flag +0xB0) so U2's skid marks / smoke keep working.
@@ -349,7 +350,14 @@ struct Engine {
     int gear = G_FIRST, shiftPotential = 0;   // 0 none, 1 up, 2 down
     bool engineBraking = false;
     Clutch clutch;
+    // EngineRacer mNOSCapacity (+0xFC, bottle fraction; ctor: 1 when NOS_CAPACITY > 0, else 0), mNOSBoost (+0x100, torque
+    // scale), mNOSEngaged (+0x104); Reset clears the last two, not the bottle.
+    float nosCapacity = 0, nosBoost = 1, nosEngaged = 0;
+    bool HasNOS() const { return d->nosCapacity > 0.0f && d->nosTorqueBoost > 0.0f; }
+    bool IsNOSEngaged() const { return nosEngaged >= 1.0f; }
+    float DoNos(float dT, bool engaged, float absSpeed);
     void Reset() {
+        nosEngaged = 0; nosBoost = 1;
         driveTorque = 0; angularVelocity = Rpm2Rps(d->idle); angularAcceleration = 0; rpm = d->idle; transmissionVelocity = 0;
         clutch = Clutch(); gearShiftTimer = 0; spool = 0; psi = 0; inductionBoost = 0; shiftPotential = 0; gear = G_FIRST;
         clutchRPMDiff = 0; throttle = 0;
@@ -370,7 +378,8 @@ struct Engine {
         const int j = std::min(n - 1, i + 1);
         return Lerp(d->torque[i], d->torque[j], ratio);
     }
-    float EngineTorque(float r) const { return FtLb2Nm(Torque(r)) * (1.0f + inductionBoost); }   // (NOS boost 1)
+    // GetEngineTorque: x mNOSBoost (not for DRIVER_REMOTE; the cops are AI)
+    float EngineTorque(float r) const { return FtLb2Nm(Torque(r)) * (1.0f + inductionBoost) * nosBoost; }
     float BrakingTorque(float engine_torque, float r) const {
         const int n = d->numEngineBraking;
         if (n > 1) {
@@ -461,6 +470,8 @@ struct Body {
     bool matched = false;
     double lastLog = 0;
     float stallTime = 0; int stallPasses = 0; bool stallProbed = false;   // -stallprobe
+    bool nosRequest = false;   // IInput controls fNOS, written by the unit's AI (SetNosRequest)
+    int nosLogged = -1;
     DWORD seen = 0;
     // last pass, for the probe log
     float gas = 0, brakeIn = 0, speed = 0, steer = 0;
@@ -528,11 +539,42 @@ float DriveWheelSlippage(const Body& b) {
     return n ? r / float(n) : 0.0f;
 }
 
+// EngineRacer::DoNos (nfsmw EngineRacer.cpp; Physics::Info::NosBoost / NosCapacity with no tunings: TORQUE_BOOST + 1,
+// NOS_CAPACITY s of firing). Tweak_MinSpeedForNosMPH 10 (5 once engaged). Recharge needs no player (an AI car: always),
+// speed >= RECHARGE_MIN_SPEED mph and a forward gear, dT / Lerp(RECHARGE_MIN, RECHARGE_MAX, Ramp(mph, MIN_SPEED,
+// MAX_SPEED)) per step, only after NOS_DISENGAGE s of disengage. Not blown (U2: never). No ICheater (not ported).
+float Engine::DoNos(float dT, bool engaged, float absSpeed) {
+    if (!HasNOS()) return 1.0f;
+    const float speed_mph = Mps2Mph(absSpeed);
+    float recharge_rate = 0.0f;
+    if (speed_mph >= d->nosRechargeMinSpeed && gear >= G_FIRST)
+        recharge_rate = Lerp(d->nosRechargeMin, d->nosRechargeMax, Ramp(speed_mph, d->nosRechargeMinSpeed, d->nosRechargeMaxSpeed));
+    if (gear < G_FIRST || throttle <= 0.0f) engaged = false;
+    if ((speed_mph < 10.0f && !IsNOSEngaged()) || (speed_mph < 5.0f && IsNOSEngaged())) engaged = false;
+    const float nos_discharge = d->nosCapacity;
+    float nos_torque_scale = 1.0f;
+    if (nos_discharge > 0.0f) {
+        const float nos_disengage = d->nosDisengage;
+        if (engaged && nosCapacity > 0.0f) {
+            nosCapacity = std::max(nosCapacity - dT / nos_discharge, 0.0f);
+            nos_torque_scale = d->nosTorqueBoost + 1.0f;
+            nosEngaged = 1.0f;
+        } else if (nosEngaged > 0.0f && nos_disengage > 0.0f) {
+            nosEngaged = std::max(nosEngaged - dT / nos_disengage, 0.0f);
+        } else if (nosCapacity < 1.0f && recharge_rate > 0.0f) {
+            nosCapacity = std::min(nosCapacity + dT / recharge_rate, 1.0f);
+            nosEngaged = 0.0f;
+        } else nosEngaged = 0.0f;
+    } else { nosCapacity = 0.0f; nosEngaged = 0.0f; }
+    return nos_torque_scale;
+}
+
 void Engine::Simulate(Body& b, float dT, float gas, bool reverseWanted) {
     // (the AI's transmission request: MW's AI shifts to reverse and back through ITransmission::Shift)
     if (reverseWanted && gear != G_REVERSE) DoGearChange(G_REVERSE);
     else if (!reverseWanted && gear == G_REVERSE) DoGearChange(G_FIRST);
     throttle = gas;   // DoThrottle: fGas (not blown)
+    nosBoost = DoNos(dT, b.nosRequest, b.speed);   // OnTaskSimulate: after DoThrottle, before DoECU
     // DoECU
     if (gear > G_NEUTRAL && d->numSpeedLimiter > 1 && d->speedLimiter[0] > 0.0f && d->speedLimiter[1] > 0.0f) {
         const float sp = Speedometer(Rps2Rpm(transmissionVelocity), gear), lim = Mph2Mps(d->speedLimiter[0]);
@@ -771,6 +813,7 @@ void SimpleDoDriveForces(Body& b, const State& s) {
             if (!t.onGround) continue;
             t.SimpleApplyTorque(axle[a] * 0.5f);
             t.allowSlip = slip_tires;
+            t.tractionBoost *= b.engine.nosBoost;   // traction_boost = state.nos_boost (GetNOSBoost) x shift_boost 1
         }
     }
 }
@@ -869,6 +912,7 @@ void TuneWheelParams(Body& b, const State& s, BYTE* rb, float inertiaUp) {
         float fb = 1.0f;
         if (i >= 2) fb = yc * (YawFrictionBoost(car_yaw, t.ebrake, s.speed, limit, s.fwdY) - 1.0f) + 1.0f;
         t.tractionBoost *= fb;
+        t.tractionBoost *= b.engine.nosBoost;   // ScaleTractionBoost(state.nos_boost x shift_boost 1)
         t.lateralBoost = 1.0f;
         if (t.slip > max_slip) { max_slip = t.slip; max_wheel = i; }
     }
@@ -897,6 +941,30 @@ bool On() {   // [Pursuit] MWCopPhysics = 0 or -u2tyres: U2's own tyre pass and 
 }
 
 void Forget(const unsigned char* body) { g_bodies.erase(body); }
+void SetNosRequest(const unsigned char* body, bool on) {
+    auto it = g_bodies.find(body);
+    if (it == g_bodies.end()) return;
+    Body& b = it->second;
+    if (b.d && b.engine.HasNOS() && int(on) != b.nosLogged) {
+        b.nosLogged = on;
+        Log("P13 cop NOS: body %p (%s) %s, bottle %.3f%s", body, b.d->name, on ? "requested" : "released", b.engine.nosCapacity, b.engine.IsNOSEngaged() ? ", firing" : "");
+    }
+    b.nosRequest = on;
+}
+bool NosState(const unsigned char* body, float* capacity, bool* engaged) {
+    auto it = g_bodies.find(body);
+    if (it == g_bodies.end() || !it->second.d || !it->second.engine.HasNOS()) return false;
+    if (capacity) *capacity = it->second.engine.nosCapacity;
+    if (engaged) *engaged = it->second.engine.IsNOSEngaged();
+    return true;
+}
+bool NosAttributes(const unsigned char* body, float* capacitySecs, float* torqueBoost) {
+    auto it = g_bodies.find(body);
+    if (it == g_bodies.end() || !it->second.d) return false;
+    if (capacitySecs) *capacitySecs = it->second.d->nosCapacity;
+    if (torqueBoost) *torqueBoost = it->second.d->nosTorqueBoost;
+    return true;
+}
 
 void Aerodynamics(unsigned char* rbp, const CopDrivetrain& d) {
     // Chassis::DoAerodynamics(drag_pct 1, aero_pct 1) without tunings; U2 forces in kN. The ground effect (wheels on the
@@ -969,6 +1037,7 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
         }
         b.engine.d = &d;
         b.engine.Reset();
+        b.engine.nosCapacity = d.nosCapacity > 0.0f ? 1.0f : 0.0f;   // EngineRacer ctor: a full bottle
         b.lastSim = sim;
     }
     b.seen = GetTickCount();
@@ -1050,7 +1119,7 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const CopDrivetrain& d)
         const float gf = Ramp(oversteer, 0.0f, 0.097222224f) * Ramp(speed, 0.0f, 20.0f) * 0.15f;
         b.tires[2].tractionBoost = gf + 1.0f;
         b.tires[3].tractionBoost = gf + 1.0f;
-        SimpleDoDriveForces(b, s);
+        SimpleDoDriveForces(b, s);   // (its ScaleTractionBoost(nos_boost x shift_boost) is inside)
     } else {
         for (auto& t : b.tires) t.BeginFrame(max_slip, grip_scale, traction_scale, 0.15f);   // Lerp(0.15, 1, gamebreaker 0)
         // (DoAerodynamics runs in U2's aerodynamics call, Aerodynamics above)

@@ -15,6 +15,8 @@ enum { STEEP_ONLY = 8 };
 // First hit of the segment a -> b against the polygons of the given categories; false when the line is clear.
 // normal: as MW's barrier test 0x7732B0 gives it (out +0x10): horizontal, unit length, flipped to face a.
 bool Hit(const Vec3& a, const Vec3& b, int cats, Vec3* hit = nullptr, Vec3* normal = nullptr);
+// The same, with the hit polygon's own unit normal (z up) instead of the barrier-style horizontal one.
+bool HitSurface(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* surfaceNormal);
 // Logs (and resets) the rays cast since the last call and their time (with the 30 s "frames:" line).
 void LogStats();
 // Test aid (-raytest): logs the polygons around p per category and 8 horizontal rays from p, the first along fwd

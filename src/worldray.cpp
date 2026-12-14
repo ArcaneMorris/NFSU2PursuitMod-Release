@@ -96,7 +96,7 @@ void LogStats() {
     s_ticks = 0;
 }
 
-bool HitTimed(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal);
+bool HitTimed(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal, Vec3* surface = nullptr);
 bool Hit(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal) {
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
@@ -108,11 +108,22 @@ bool Hit(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal) {
     return r;
 }
 
-bool HitTimed(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal) {
+bool HitSurface(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* surfaceNormal) {
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    const bool r = HitTimed(a, b, cats, hit, nullptr, surfaceNormal);
+    QueryPerformanceCounter(&t1);
+    ++s_rays;
+    s_hits += r;
+    s_ticks += t1.QuadPart - t0.QuadPart;
+    return r;
+}
+
+bool HitTimed(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal, Vec3* surface) {
     const Vec3 d = b - a;
     const float len = Len2D(d);
     const int pieces = std::max(1, int(ceilf(len / 10.0f)));   // short boxes: the gather keeps at most 160 polygons
-    float best = 2.0f, bnx = 0.0f, bny = 0.0f;
+    float best = 2.0f, bnx = 0.0f, bny = 0.0f, bnz = 0.0f;
     for (int k = 0; k < pieces; ++k) {
         const Vec3 p0 = a + d * (float(k) / pieces), p1 = a + d * (float(k + 1) / pieces);
         const float x0 = std::min(p0.x, p1.x) - 0.5f, x1 = std::max(p0.x, p1.x) + 0.5f;
@@ -125,6 +136,7 @@ bool HitTimed(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal) {
                     best = t;
                     bnx = reinterpret_cast<const float*>(poly + 0x70)[0];
                     bny = reinterpret_cast<const float*>(poly + 0x70)[1];
+                    bnz = reinterpret_cast<const float*>(poly + 0x70)[2];
                 }
             });
         });
@@ -133,6 +145,11 @@ bool HitTimed(const Vec3& a, const Vec3& b, int cats, Vec3* hit, Vec3* normal) {
     if (best > 1.0f) return false;
     const Vec3 h = a + d * best;
     if (hit) *hit = h;
+    if (surface) {
+        const float l = sqrtf(bnx * bnx + bny * bny + bnz * bnz);
+        *surface = l > 1e-6f ? Vec3{bnx / l, bny / l, bnz / l} : Vec3{0.0f, 0.0f, 1.0f};
+        if (surface->z < 0.0f) *surface = *surface * -1.0f;   // facing up (a ground query)
+    }
     if (normal) {
         const float l = sqrtf(bnx * bnx + bny * bny);
         Vec3 n = l > 1e-6f ? Vec3{bnx / l, bny / l, 0.0f} : Vec3{0.0f, 0.0f, 0.0f};

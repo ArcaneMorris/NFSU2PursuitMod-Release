@@ -100,7 +100,9 @@ void UnitContact(const Contact& c); // 0x71B990: a unit hit by / hitting the sus
 // other: 0 the world, 1 a traffic car; collisionSpeed: MW's impulses A + B (m/s) for 0x71B990's intensity
 void PlayerCrash(float speedBefore, float speedAfter, double now, int other, float collisionSpeed);
 void RoadblockPropHit(bool spikeBelt, float collisionSpeed, double now);   // the suspect hit a prop of the pursuit's roadblock
-void TireBlown(double now);   // SoundAI::MessageTireBlown (0x7132A0): one of the suspect's tyres blew
+void TireBlown(double now);
+// P9 Observer::NotifyAirborne (0x70A6E0), from MW's jump trigger 0x479F80: predicted max height and air time (s).
+void NotifyAirborne(float maxHeight, float airTime);   // SoundAI::MessageTireBlown (0x7132A0): one of the suspect's tyres blew
 // B26: SoundAI::Force911State (0x70AD40), run when the 911 report has been said: the perp's 911 timer
 // (Set911CallTime(Lifetime911)) and the cops unlocked are the pursuit side's.
 void SetForce911Callback(void (*cb)());

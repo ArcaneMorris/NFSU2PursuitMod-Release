@@ -520,6 +520,8 @@ int CreateTexture(int w, int h, TexFormat fmt, const void* data, size_t size) {
     return int(g_textures.size());
 }
 
+IDirect3DTexture9* GameTexture(int id) { return g_texDevice ? DeviceTexture(g_texDevice, id) : nullptr; }
+
 void TexQuad(int tex, const float x[4], const float y[4], const QuadUV uv[4], DWORD color, int mask, const QuadUV* uv2,
              bool additive) {
     static const QuadUV kNone[4] = {};

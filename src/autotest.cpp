@@ -490,8 +490,12 @@ void PlayerDumpTick() {
             Log("rearview test: camera settings %d %d -> 0", game::Read<int>(0x83AA74), game::Read<int>(0x83AA9C));
             *reinterpret_cast<int*>(0x83AA74) = 0;
             *reinterpret_cast<int*>(0x83AA9C) = 0;   // then the director rebuilds the gameplay camera
-            if (void* director = game::Read<void*>(0x8900B4))
+            // 0x5F1FD0 returns when the director already runs the requested mover (type 1) and +0x24A is clear, so
+            // go through the scene-camera mode 0x12 first (as arrest.cpp), then back to gameplay (0x5FA820(1))
+            if (void* director = game::Read<void*>(0x8900B4)) {
+                reinterpret_cast<void(__thiscall*)(void*, int, char)>(0x5F1FD0)(director, 0x12, 0);
                 reinterpret_cast<void(__thiscall*)(void*, int)>(0x5FA820)(director, 1);
+            }
             lastMirror = now - 6000;   // the frame 2 s later
             return;
         }

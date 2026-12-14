@@ -115,10 +115,11 @@ def row(v, car):
     trans, trn = resolve(v, pv, car, 'transmission', 'transmission')
     ind, inn = resolve(v, pv, car, 'induction', 'induction')
     rbs, rn = resolve(v, pv, car, 'rigidbodyspecs', 'rigidbodyspecs')
+    nos, nn = resolve(v, pv, car, 'nos', 'nos')
     rim, sec, asp = axle(tires['RIM_SIZE']), axle(tires['SECTION_WIDTH']), axle(tires['ASPECT_RATIO'])
     radius = [(rim[i] * 0.0254 + sec[i] * 0.001 * 2.0 * asp[i] * 0.01) * 0.5 for i in (0, 1)]
     up, down = shift_points(trans, engine, ind)
-    src = 'tires/%s brakes/%s chassis/%s engine/%s transmission/%s induction/%s rigidbodyspecs/%s' % (tn, bn, cn, en, trn, inn, rn)
+    src = 'tires/%s brakes/%s chassis/%s engine/%s transmission/%s induction/%s rigidbodyspecs/%s nos/%s' % (tn, bn, cn, en, trn, inn, rn, nn)
     return dict(
         name=car, src=src, mass=pv['MASS'], gravity=rbs['GRAVITY'],
         staticGrip=axle(tires['STATIC_GRIP']), dynamicGrip=axle(tires['DYNAMIC_GRIP']), gripScale=axle(tires['GRIP_SCALE']),
@@ -135,7 +136,10 @@ def row(v, car):
         clutchSlip=trans['CLUTCH_SLIP'], shiftSpeed=trans['SHIFT_SPEED'],
         highBoost=ind['HIGH_BOOST'], lowBoost=ind['LOW_BOOST'], spool=ind['SPOOL'], psi=ind['PSI'], vacuum=ind['VACUUM'],
         spoolUp=ind['SPOOL_TIME_UP'], spoolDown=ind['SPOOL_TIME_DOWN'],
-        peakTorqueRpm=peak_rpm(engine, ind), shiftUp=up, shiftDown=down)
+        peakTorqueRpm=peak_rpm(engine, ind), shiftUp=up, shiftDown=down,
+        nosCapacity=nos['NOS_CAPACITY'], nosTorqueBoost=nos['TORQUE_BOOST'], nosDisengage=nos['NOS_DISENGAGE'],
+        nosRechargeMin=nos['RECHARGE_MIN'], nosRechargeMax=nos['RECHARGE_MAX'],
+        nosRechargeMinSpeed=nos['RECHARGE_MIN_SPEED'], nosRechargeMaxSpeed=nos['RECHARGE_MAX_SPEED'])
 
 
 def f(x):
@@ -170,6 +174,8 @@ def main():
                 '    float finalGear, diff[3], torqueSplit, torqueConverter, clutchSlip, shiftSpeed;\n'
                 '    float highBoost, lowBoost, spool, psi, vacuum, spoolUp, spoolDown;   // induction\n'
                 '    float peakTorqueRpm, shiftUp[10], shiftDown[10];       // derived (see the generator)\n'
+                '    float nosCapacity, nosTorqueBoost, nosDisengage;       // nos: NOS_CAPACITY / NOS_DISENGAGE (s), TORQUE_BOOST\n'
+                '    float nosRechargeMin, nosRechargeMax, nosRechargeMinSpeed, nosRechargeMaxSpeed;   // RECHARGE_* (s, mph)\n'
                 '};\n')
         o.write('constexpr CopDrivetrain kCopDrivetrains[] = {\n')
         for r in rows:
@@ -186,9 +192,12 @@ def main():
             o.write('     %d, %s, %s, %s, %s, %s, %s, %s, %s,\n' % (
                 len(r['gearRatio']), arr(r['gearRatio'], 10), arr(r['gearEff'], 10), f(r['finalGear']), arr(r['diff'], 3),
                 f(r['torqueSplit']), f(r['torqueConverter']), f(r['clutchSlip']), f(r['shiftSpeed'])))
-            o.write('     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s},\n' % (
+            o.write('     %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,\n' % (
                 f(r['highBoost']), f(r['lowBoost']), f(r['spool']), f(r['psi']), f(r['vacuum']), f(r['spoolUp']), f(r['spoolDown']),
                 f(r['peakTorqueRpm']), arr(r['shiftUp'], 10), arr(r['shiftDown'], 10)))
+            o.write('     %s, %s, %s, %s, %s, %s, %s},\n' % (
+                f(r['nosCapacity']), f(r['nosTorqueBoost']), f(r['nosDisengage']), f(r['nosRechargeMin']), f(r['nosRechargeMax']),
+                f(r['nosRechargeMinSpeed']), f(r['nosRechargeMaxSpeed'])))
             print('%s: mass %.0f, radius %.4f/%.4f, gears %s, final %.2f, split %.2f, shift up %s, peak %.0f rpm (%s)' % (
                 r['name'], r['mass'], r['radius'][0], r['radius'][1], r['gearRatio'], r['finalGear'], r['torqueSplit'],
                 ['%.0f' % x for x in r['shiftUp'][:len(r['gearRatio'])]], r['peakTorqueRpm'], r['src']))

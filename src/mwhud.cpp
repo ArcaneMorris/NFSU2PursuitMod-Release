@@ -258,20 +258,107 @@ void UpdateCostToState(const State& s) {
     }
 }
 
-// Hud_RadarDetector::Update (0x566170), its one-view branch (the other, 0x982B3C == 2 with option +0x39, is for MW's
-// two views). Shown while there is no pursuit or the pursuit is searching; pings faster the nearer the unit is.
+// NF9: MW's rear-view mirror in U2's. Both games draw the mirror the same way: the RVM view renders into a 256x256
+// target, then the "RVM" texture (frame) and "RVM_MASK" (alpha, colour write 8) are drawn into it (U2 0x5CAF3D..0x5CAFAF,
+// MW 0x6DEA48.., same blend arguments 6,5 and 2,1), and the target is put on screen as a quad in 640x480 HUD space
+// (U2 0x5CBF40: x 200..440, y 15..95; MW 0x6E6E40: x 190..450, y 19..89). The port hands U2's two draws MW's own
+// textures (GLOBAL\InGameA.bun: RVM 32x32 fully clear, so no U2 frame; RVM_MASK 256x64, MW's curved mirror) by
+// pointing the loads at 0x5CAF60 / 0x5CAF95 (U2's texture refs [[0x8707E8]] / [[0x8707EC]], D3D texture at +0x18) at
+// the mod's own refs, and gives the quad MW's corners. The widescreen fix moves U2's quad x by half the extra width
+// (16:9: +106.7, x 306.7..546.7; HUD space height-scaled, as the mod draws MW's HUD), so MW's x keep that offset and stay
+// under MW's frame (Mirror_Backing_Radar, drawn by the radar below).
+namespace {
+int g_rvmTex = 0, g_rvmMaskTex = 0;
+void* g_rvmInfo[8] = {};   void* g_rvmRef = g_rvmInfo;   void* g_rvmVar = nullptr;
+void* g_maskInfo[8] = {};  void* g_maskRef = g_maskInfo; void* g_maskVar = nullptr;
+bool g_rvmPatched = false;
+constexpr DWORD kQuadX[] = {0x5CC0F9, 0x5CC129, 0x5CC109, 0x5CC119};   // right, right, left, left
+constexpr DWORD kQuadY[] = {0x5CC101, 0x5CC111, 0x5CC121, 0x5CC131};   // top, top, bottom, bottom
+
+template <class T> T ReadAt(DWORD a) { return *reinterpret_cast<const T*>(a); }
+
+void PatchMirror() {
+    static bool tried = false;
+    if (tried) return;
+    tried = true;
+    const BYTE* a = reinterpret_cast<const BYTE*>(0x5CAF60);
+    const BYTE* b = reinterpret_cast<const BYTE*>(0x5CAF95);
+    const bool okLoads = a[0] == 0x8B && a[1] == 0x15 && ReadAt<DWORD>(0x5CAF62) == 0x8707E8 && b[0] == 0xA1 &&
+                         ReadAt<DWORD>(0x5CAF96) == 0x8707EC;
+    // U2's corners (x 200..440 plus the widescreen fix's offset, y 15..95)
+    const float r = ReadAt<float>(kQuadX[0]), l = ReadAt<float>(kQuadX[2]);
+    const bool okQuad = r == ReadAt<float>(kQuadX[1]) && l == ReadAt<float>(kQuadX[3]) && fabsf(r - l - 240.0f) < 0.01f &&
+                        ReadAt<float>(kQuadY[0]) == 15.0f && ReadAt<float>(kQuadY[1]) == 15.0f &&
+                        ReadAt<float>(kQuadY[2]) == 95.0f && ReadAt<float>(kQuadY[3]) == 95.0f;
+    const float off = (r + l) * 0.5f - 320.0f;
+    if (!okLoads || !okQuad || !g_rvmTex || !g_rvmMaskTex) {
+        Log("NF9 mirror: not patched (loads %d, quad %d: x %.1f %.1f %.1f %.1f y %.1f %.1f %.1f %.1f, MW textures %d %d)", okLoads,
+            okQuad, ReadAt<float>(kQuadX[0]), ReadAt<float>(kQuadX[1]), ReadAt<float>(kQuadX[2]), ReadAt<float>(kQuadX[3]),
+            ReadAt<float>(kQuadY[0]), ReadAt<float>(kQuadY[1]), ReadAt<float>(kQuadY[2]), ReadAt<float>(kQuadY[3]), g_rvmTex, g_rvmMaskTex);
+        return;
+    }
+    g_rvmVar = ReadAt<void*>(0x8707E8);
+    g_maskVar = ReadAt<void*>(0x8707EC);
+    DWORD old;
+    VirtualProtect(reinterpret_cast<void*>(0x5CAF60), 0x40, PAGE_EXECUTE_READWRITE, &old);
+    *reinterpret_cast<void***>(0x5CAF62) = &g_rvmVar;
+    *reinterpret_cast<void***>(0x5CAF96) = &g_maskVar;
+    VirtualProtect(reinterpret_cast<void*>(0x5CAF60), 0x40, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(0x5CAF60), 0x40);
+    VirtualProtect(reinterpret_cast<void*>(0x5CC0F0), 0x48, PAGE_EXECUTE_READWRITE, &old);
+    for (int i = 0; i < 2; ++i) *reinterpret_cast<float*>(kQuadX[i]) = 450.0f + off;   // MW 0x43E10000
+    for (int i = 2; i < 4; ++i) *reinterpret_cast<float*>(kQuadX[i]) = 190.0f + off;   // MW 0x433E0000
+    for (int i = 0; i < 2; ++i) *reinterpret_cast<float*>(kQuadY[i]) = 19.0f;          // MW 0x41980000
+    for (int i = 2; i < 4; ++i) *reinterpret_cast<float*>(kQuadY[i]) = 89.0f;          // MW 0x42B20000
+    VirtualProtect(reinterpret_cast<void*>(0x5CC0F0), 0x48, old, &old);
+    g_rvmPatched = true;
+    Log("NF9 mirror: U2's RVM / RVM_MASK draws take MW's textures, mirror quad x %.1f..%.1f y 19..89 (MW 190..450, offset %.1f)",
+        190.0f + off, 450.0f + off, off);
+}
+
+// Every frame: the refs follow the MW textures once they exist on the device (U2's own until then).
+void UpdateMirror() {
+    PatchMirror();
+    if (!g_rvmPatched) return;
+    IDirect3DTexture9* rvm = overlay::GameTexture(g_rvmTex);
+    IDirect3DTexture9* mask = overlay::GameTexture(g_rvmMaskTex);
+    g_rvmInfo[6] = rvm;
+    g_maskInfo[6] = mask;
+    g_rvmVar = rvm ? static_cast<void*>(&g_rvmRef) : ReadAt<void*>(0x8707E8);
+    g_maskVar = mask ? static_cast<void*>(&g_maskRef) : ReadAt<void*>(0x8707EC);
+}
+}  // namespace
+
+// U2's mirror is on screen this frame: the condition of its quad draw in 0x5CBF40 ([0x7FEE40] set, view 3 = the RVM
+// view, 0x48B1E0(3) +8, active). U2's stand-in for MW's eGetCurrentViewMode() == EVIEWMODE_ONE_RVM && RearviewOn.
+bool MirrorShown() {
+    return ReadAt<int>(0x7FEE40) != 0 && ReadAt<char>(0x832DE0 + 3 * 0x70 + 8) != 0;
+}
+
+// Hud_RadarDetector::Update (0x566170; nfsmw FeRadarDetector.cpp RadarDetector::Update). NF9: with the mirror up
+// (0x982B3C == 2 = EVIEWMODE_ONE_RVM, option +0x39 = RearviewOn; U2: MirrorShown) MW hides the backing 839E7D77, shows
+// the mirror's frame 9EE06631 (Mirror_Backing_Radar, the radar strip under the mirror) and puts the detector group in
+// it (INIT while there is no pursuit or it is searching, else HIDE); otherwise the frame hides and the backing and
+// group show while there is no pursuit or it is searching. Pings faster the nearer the unit is.
 // MW's Snd0 ping (0x566170 ->0x65FAF0) uses the mapped native FX_Radar sample.
 void UpdateRadar(const State& s) {
     const bool on = s.radarOn, search = s.radarSearch;
-    Ensure(rAlt, HIDE);
-    if (!on || search) {
-        Ensure(rBack, APPEAR);
-        Ensure(rGroup, APPEAR);
+    const bool mirror = MirrorShown();
+    if (mirror) {
+        Ensure(rBack, HIDE);
+        Ensure(rGroup, !on || search ? INIT : HIDE);
+        Ensure(rAlt, APPEAR);
     } else {
-        if (mwfe::IsScript(rBack, INIT)) mwfe::SetScript(rBack, HIDE);
-        else if (!mwfe::IsScript(rBack, LEAVE) && !mwfe::IsScript(rBack, HIDE)) mwfe::SetScript(rBack, LEAVE);
-        if (mwfe::IsScript(rGroup, INIT)) mwfe::SetScript(rGroup, HIDE);
-        else if (!mwfe::IsScript(rGroup, LEAVE) && !mwfe::IsScript(rBack, HIDE)) mwfe::SetScript(rGroup, LEAVE);
+        Ensure(rAlt, HIDE);
+        if (!on || search) {
+            Ensure(rBack, APPEAR);
+            Ensure(rGroup, APPEAR);
+        } else {
+            if (mwfe::IsScript(rBack, INIT)) mwfe::SetScript(rBack, HIDE);
+            else if (!mwfe::IsScript(rBack, LEAVE) && !mwfe::IsScript(rBack, HIDE)) mwfe::SetScript(rBack, LEAVE);
+            if (mwfe::IsScript(rGroup, INIT)) mwfe::SetScript(rGroup, HIDE);
+            else if (!mwfe::IsScript(rGroup, LEAVE) && !mwfe::IsScript(rBack, HIDE)) mwfe::SetScript(rGroup, LEAVE);
+        }
     }
     if (s.radarDist <= 0.0f || (on && !search)) {
         g_rLast = 0;
@@ -376,6 +463,7 @@ void UpdateBoard(const State& s) {
 }
 
 }  // namespace
+bool MirrorOnScreen() { return MirrorShown(); }
 void OnScreenEvent(int pkg, uint32_t msg, uint32_t target);   // the screens' events for the game (defined with the results pages)
 
 bool Init(const char* mwDir) {
@@ -439,6 +527,8 @@ bool Init(const char* mwDir) {
     g_ticketPkg = mwfe::Load(mwDir, "Infractions.fng");
     for (int pk : {g_bustPkg, g_resPkg, g_rewardPkg, g_ticketPkg}) mwfe::SetActive(pk, false);   // until shown
     mwfe::LoadTexture(mwDir, "BUSTED_ENG");   // the ticket's stamp, which MW swaps in at runtime (GLOBAL\DYNTEX.BIN)
+    g_rvmTex = mwfe::LoadTexture(mwDir, "RVM");            // NF9 MW mirror (GLOBAL\InGameA.bun)
+    g_rvmMaskTex = mwfe::LoadTexture(mwDir, "RVM_MASK");
     int missing = 0;
     for (Obj* o : {iHeader, iShieldFx, iIcons, iTotal, iLines[0], iLines[1], iLines[2], iLines[3], mRoot, mText, mIcon}) if (!o) ++missing;
     for (Obj* o : {rGroup, rWaveL, rWaveR, rArrow, rIcon, rBack, rAlt}) if (!o) ++missing;
@@ -688,6 +778,7 @@ void SyncActive() {
 
 void Draw(const State& s, float dt) {
     if (!g_ready) return;
+    UpdateMirror();
     if (g_ticketOn) {
         SyncActive();
         mwfe::Update(dt);
@@ -771,10 +862,10 @@ void Draw(const State& s, float dt) {
     float ld[] = {123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f};
     if (!s.custom) mwfe::Draw(left, la, ld, 8);
     if (s.copRadar) {   // top centre, where MW has it (the board takes the place during a pursuit)
-        Obj* radar[] = {rBack, rGroup};
-        int ra[] = {0, 0};
-        float rd[] = {0, 0};
-        mwfe::Draw(radar, ra, rd, 2);
+        Obj* radar[] = {rBack, rAlt, rGroup};   // NF9: rAlt = the mirror's frame, under the detector group
+        int ra[] = {0, 0, 0};
+        float rd[] = {0, 0, 0};
+        mwfe::Draw(radar, ra, rd, 3);
     }
     // NF14: the mod's meter stands in for MW's arc in the gauge group, so it fades with MW's FADE_OUT / FADE_IN (600 ms,
     // the length of BCBFCC87 / 5B0D9106)

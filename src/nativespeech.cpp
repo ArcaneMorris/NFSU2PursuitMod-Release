@@ -1910,6 +1910,8 @@ void BullhornArrest(const Speaker* s) { if (VehicleTypeOK()) Request_("Arrest_Bu
 void SuspectOutrunLine(const Speaker* s) { SuspectOutrun(s); }   // vt+0xC8 0x718F80
 // EAXCop::SuspectRollover (PC 0x70A760): CollWorld_Flip {voice, intensity}; EAXCop::SuspectUTurn (PC 0x70A840):
 // SuspectUTurn {voice, IsHighIntensity ? High : Normal}.
+// EAXCop vt+0x18C: CollWorld_Air {voice, intensity}.
+void SuspectAir(const Speaker* s, uint32_t intensity) { Request_("AnytimeEvents_CollWorld_Air", {uint32_t(s->voice), intensity}, s); }
 void SuspectRollover(const Speaker* s, uint32_t intensity) { Request_("AnytimeEvents_CollWorld_Flip", {uint32_t(s->voice), intensity}, s); }
 void SuspectUTurn(const Speaker* s) { Request_("AnytimeEvents_SuspectUTurn", {uint32_t(s->voice), Intensity()}, s); }
 // nfsmw Observer::AssessFlippage: with units seeing (NumCopsWithLOS), the suspect upside down (rigid body up vector
@@ -1917,6 +1919,16 @@ void SuspectUTurn(const Speaker* s) { Request_("AnytimeEvents_SuspectUTurn", {ui
 // true) = 0x708390(1, 1)) says CollWorld_Flip, High above SpeedThreshFlyFlipIntensity (100 mph), else Normal. (Asked on
 // each Observer update while it lasts, as MW; the sequence's Interval / expiry gates repeat it.)
 double g_tFlipped = 0;   // Observer mT_flipped
+// Observer::NotifyAirborne (0x70A6E0): with units seeing (+0x148), the predicted height at MinHeightAirborne (speechtune
+// +0x84, 0.5 m) or more and the air time at HangTimeForCommentary (+0x3C, 0.9 s) or more -> the closest speaker with LOS
+// (0x708390(1, 1)) says CollWorld_Air (vt+0x18C), High (2) from SpeedThreshFlyFlipIntensity (+0x70, 100 mph) up, else 1.
+// MW calls it from the jump trigger 0x479F80 while an Observer exists ([0x993CC8] +0x204): the mod's pursuit speech.
+void AirborneNotice(float maxHeight, float airTime) {
+    Log("speech: Observer airborne: height %.2f m, air time %.2f s, %d units seeing, %.0f mph", maxHeight, airTime, g_unitsLOS,
+        g_world.speedMph);
+    if (g_unitsLOS <= 0 || maxHeight < mwspeech::kMinHeightAirborne || airTime < mwspeech::kHangTimeForCommentary) return;
+    if (Speaker* c = NearestSeeing()) SuspectAir(c, g_world.speedMph < mwspeech::kSpeedThreshFlyFlipIntensity ? 1u : 2u);
+}
 void AssessFlippage() {
     if (g_unitsLOS <= 0) return;
     const bool flipped = g_world.playerUpZ < 0.0f;   // (MW: upVec.y < 0, y up)
@@ -2080,9 +2092,9 @@ void OutrunEvent() {
 // vt+0xB0, ported 2026-11-12); 0x71A770; without flag 0x40: 0x715250, CollWorld_Flip (nfsmw Observer::AssessFlippage),
 // SuspectUTurn (Assess180), 0x71AE40 ported in the decompilation's order (AssessLOS, AssessFlippage, Assess180,
 // AssessOutcome, AssessBraking, AssessOutrun, AssessOffroad); SuspectBrake (AssessBraking, 2026-11-11); the outcome lines
-// 0x71A940 with 0x71EA00's outcome flags (2026-11-12). Not ported: CollWorld_Air from the jump camera's trigger 0x479F80
-// (Observer::NotifyAirborne 0x70A6E0 with MW's jump prediction 0x471CD0), OffroadMoment 0x70AB30
-// (MW's offroad zone ids, GetPlayerOffroadID / GetSPAMLocation: MW map data U2 lacks), CallForEV 0x707F90 (gas station).
+// 0x71A940 with 0x71EA00's outcome flags (2026-11-12); CollWorld_Air (NotifyAirborne, 2026-12-13, TECHNICAL §7.29). Not
+// ported: OffroadMoment 0x70AB30
+// (MW's offroad zone ids, GetPlayerOffroadID / GetSPAMLocation: MW map data U2 lacks), CallForEV 0x707F90 (gas station explosions, none in U2).
 // ---- the Observer's event list (Observer +0x18, entries {type +8, time +0xC, force +0x10, speaker id +0x14}) ----
 // 0x7131C0 (Observer::Observe, posted by the collision callback 0x71B990): with a pursuit (+0x130) and +0x138 not 1 /
 // 999, an entry of the same type is refreshed (time, speaker, force = the larger) else one is appended; +0x24 = the type.
@@ -2127,7 +2139,7 @@ void SpeakerCollision(Speaker* s, int type, float force) {   // 0x7004D0
         case 12: ImpactWorld(s, 8u); break;
         case 14: chatter::StopAll(); ClearRequests(); ImpactWorld(s, 0x20u); break;
         case 15: Request_("AnytimeEvents_CollWorld_Spin", {uint32_t(s->voice), intensity}, s); break;   // vt+0x190
-        case 16: Request_("AnytimeEvents_CollWorld_Air", {uint32_t(s->voice), intensity}, s); break;    // vt+0x18C
+        case 16: SuspectAir(s, intensity); break;                                                      // vt+0x18C
         case 17: SuspectRollover(s, intensity); break;                                                 // vt+0x188
         default: break;
     }
@@ -2395,6 +2407,11 @@ void PlayerCrash(float speedBefore, float speedAfter, double now, int other, flo
 }
 // 0x7132A0 (SoundAI::MessageTireBlown, the "TireBlown" game-play moment): the roadblock flow's 0x700B50(0x10) inline and
 // the nearest unit seeing the suspect (0x708390(1, 1)) observes 14 with force 1.
+void NotifyAirborne(float maxHeight, float airTime) {
+    if (!g_ready) return;
+    AirborneNotice(maxHeight, airTime);
+}
+
 void TireBlown(double now) {
     if (!g_ready) return;
     g_now = now;

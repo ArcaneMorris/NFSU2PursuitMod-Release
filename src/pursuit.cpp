@@ -98,6 +98,12 @@ struct Cop {
     bool fleeing = false;      // ordered off (AIGoalFleePursuit): driven away, no longer a pursuit unit
     mwai::V3 fleeGoal{};       // AIActionRace +0x68 while fleeing
     bool fleeGoalSet = false;
+    // P13: IInput controls fNOS (EngineRacer::DoNos fires the bottle while set; mwchassis) and AIActionPursuitOffRoad's
+    // mNOSCountDown (+0xB8, ctor -1) / mUserNOSLastTime (+0xBC)
+    bool nosReq = false;
+    float offNosCountDown = -1.0f;
+    bool offUserNosLast = false;
+    float raceNosTimer = 0.0f;   // AIActionRace mNOSTimer (+0xB8; ctor / BeginAction 0)
     float unseenFor = 99.0f;   // MW AIVehiclePursuit +0x798 (IPursuitAI vt+0x74): time since it last saw the suspect
     const char* typeName;
     int slot;
@@ -1189,6 +1195,31 @@ bool PlayerNosEngaged() {
         const int t = *reinterpret_cast<const int*>(static_cast<const BYTE*>(g_playerCar) + 0x40 + 0x420);
         return t != 0 && t != 0x7FFFFFFF;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// P13: the player's side of AIActionRace's NosTor (ComputePotentials 0x428450: Boost = max(Physics::Info::NosBoost(nos,
+// tunings) - 1, 0), the lowest over the players). U2 adaptation: U2's NOS torque is the engine's 0x594300: torque x (1 +
+// handling +0x2AC x the stage factor 0x7A1798[0x59FA30's stage]: 1.0 at a normal fill, 1.4 / 1.7 only for overfill), and
+// U2's NOS parts add to +0x2AC (0x5997E0 +0x2B8), so Boost = +0x2AC of the player's own handling block (car+0x20, as
+// PlayerPerf); 0 without a bottle (engine part car+0x40 +0x414 = 0 / 0x7FFFFFFF, U2's capacity read 0x5925B0), as MW's
+// NosBoost of a car without NOS. -racenosboost=X (hidden tests: the harness car has no NOS) overrides it.
+static float ForcedPlayerNosBoost() {
+    const char* a = strstr(GetCommandLineA(), "-racenosboost=");
+    return bgtest::On() && a ? float(atof(a + 14)) : -1.0f;
+}
+static float ReadPlayerNosBoost() {
+    __try {
+        const BYTE* car = static_cast<const BYTE*>(g_playerCar);
+        const int bottle = *reinterpret_cast<const int*>(car + 0x40 + 0x414);
+        if (bottle == 0 || bottle == 0x7FFFFFFF) return 0.0f;
+        const BYTE* blk = *reinterpret_cast<const BYTE* const*>(car + 0x20);
+        const float b = blk ? *reinterpret_cast<const float*>(blk + 0x2AC) : 0.0f;
+        return b > 0.0f ? b : 0.0f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0.0f; }
+}
+float PlayerNosBoost() {
+    static const float forced = ForcedPlayerNosBoost();
+    if (forced >= 0.0f) return forced;
+    return g_playerCar ? ReadPlayerNosBoost() : 0.0f;
 }
 bool FillPerfSafe(Perf& p, const BYTE* e) {
     __try { return FillPerf(p, e); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -2424,6 +2455,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 c.raceAccF = 0.0f;
                 c.raceThinkT = 0.0f;
                 c.raceThinkV = spd;
+                c.raceNosTimer = 0.0f;   // BeginAction: mNOSTimer = 0
                 c.raceBegun = true;
                 // 0x42EF90's navigator part: type 2, lane mask 0, path buffer on and restarted (0x774230), then
                 // ResetDriveToNav(2) (0x422610: back on the road at the car, its search dropped)
@@ -2468,8 +2500,17 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             // lowers it in free roam (entries whose vt+0xAC is null are skipped). The min with the player's AccelTor planned
             // 2.5-4.5x less and held far cops near 20 km/h with a slow player car. -raceplayerclamp (hidden A/B) keeps it.
             static const bool playerClamp = bgtest::On() && strstr(GetCommandLineA(), "-raceplayerclamp");
+            // P13 (AIActionRace NOS): ComputePotentials' NosTor - mNosCapability = Lerp(lowest over the players starting
+            // from the unit's own Boost, own, mPerformanceBias.Acceleration 0 in free roam) = min(own TORQUE_BOOST, player);
+            // pursuit / flee: mUsableNOS 1, mBottleTime = own NOS_CAPACITY. was_nos = fNOS && GetNOSCapacity() > 0;
+            // GetPotentialAcceleration x (mNosCapability + 1) while it is on (the ramp's acceleration too).
+            float nosCapSecs = 0.0f, nosOwnBoost = 0.0f, nosBottle = 0.0f;
+            const bool nosUnit = mwchassis::NosAttributes(rb, &nosCapSecs, &nosOwnBoost) && mwchassis::NosState(rb, &nosBottle, nullptr);
+            const float nosCapability = nosUnit ? std::min(std::max(nosOwnBoost, 0.0f), PlayerNosBoost()) : 0.0f;
+            const bool wasNos = nosUnit && c.nosReq && nosBottle > 0.0f;
             float acc = mwai::RaceAccel(*pot.cop, raceV, kCopSkill, playerClamp && g_playerCar && sp.ok && !own ? AccelTor(sp, raceV) : -1.0f,
-                                        (own ? 1.05f : CopAccelMult(ci)) * (g_jerk.on ? 1.5f : 1.0f), own ? 0.0f : fr[2]);
+                                        (own ? 1.05f : CopAccelMult(ci)) * (g_jerk.on ? 1.5f : 1.0f) * (wasNos ? nosCapability + 1.0f : 1.0f),
+                                        own ? 0.0f : fr[2]);
             // (B69's brake-pedal hold on the pull-down's input, a stand-in for U2's tyres, was removed with B91: MW's tyres
             // and drivetrain answer the pedals as MW's car does, so MW 0x428D14's input is used as MW reads it.)
             // U2 adaptation (B69): the measured acceleration is low-passed over 0.1 s. MW measures it inside its
@@ -2526,7 +2567,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             want = c.raceS;
             float vl3 = sqrtf(vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]);
             float nx = tx - pos[0], ny = ty - pos[1], nz = tz - pos[2], nl = sqrtf(nx * nx + ny * ny + nz * nz);
-            if (vl3 > 11.111112f && nx * vel[0] + ny * vel[1] + nz * vel[2] < nl * vl3 * -0.3f) {
+            const bool turnAround = vl3 > 11.111112f && nx * vel[0] + ny * vel[1] + nz * vel[2] < nl * vl3 * -0.3f;
+            if (turnAround) {
                 // MW AIActionRace (nfsmw :1013, mTurnAroundActive): drive speed 0 and the drive target =
                 // GetAI()->GetFutureRoad()->GetPosition(): IVehicleAI vt+0xB8 (0x442A90) runs the unit's road tracking
                 // 0x442420 (UpdateRoads: road matcher 0x441C80 every 0.33 s or 20 m off, else both navs follow the car)
@@ -2549,6 +2591,50 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                         Log("Race turn-around unit %d: future road %.0f m ahead at %.0f deg off the velocity (segment %d), %d matches / %d misses",
                             c.unit, sl, acosf(Clamp((sx * vel[0] + sy * vel[1]) / (sl * std::max(hypotf(vel[0], vel[1]), 0.01f)), -1.0f, 1.0f)) * 57.29578f,
                             int(c.roadTrack->ahead.seg), c.roadTrack->matches, c.roadTrack->misses);
+                    }
+                }
+            }
+            if (rampThink && nosUnit) {
+                // P13: AIActionRace::Update's NOS block (nfsmw AIActionRace.cpp; after the ramp and the turn-around, on the
+                // think tick as the ramp). GetPotentialNOS: 0 under fMinSpeedForNOS 10 m/s or at / over the ramp (fSpeedLimit),
+                // else useable = mUsableNOS 1 x Lerp(0.33, 1, skill 1) = 1, needed = (was on ? 0 : 1 x Lerp(0.5, 0.3, skill)
+                // = 0.3), (bottle - needed) x mBottleTime when the bottle is above it. can_nos = !mTurnAroundActive &&
+                // !need_to_stop && !is_staging && potential > 0 (need_to_stop = IsDestroyed: wrecked units don't drive here;
+                // no staging in pursuit). skill_scale = AiNosScaleTable(1) = 1 (no speed traps in pursuit). Off: on after
+                // mNOSTimer < -Lerp(20, 4, 1) = -4 s, the nav not occluded (WRoadNav::IsOccluded = cookie trail &&
+                // occlusion: hasBuffer && (sideL || sideR)), speed gap (fPotentialSpeed - speed) > 15 m/s and acceleration gap
+                // (potential - actual) > 0.5 x potential. On: stays on until mNOSTimer > Lerp(2, 4, 1) = 4 s and (speed gap < 5
+                // or acceleration gap < 0.15 x potential). Timer: max(t + dT, 0) while wanted, min(t - dT, 0) while not.
+                constexpr float kSkill = 1.0f;
+                float potentialNos = 0.0f;
+                if (spd >= 10.0f && spd < c.raceS && nosCapability > 0.0f) {
+                    const float needed = wasNos ? 0.0f : 1.0f * (0.5f + (0.3f - 0.5f) * kSkill);
+                    if (nosBottle > needed) potentialNos = (nosBottle - needed) * nosCapSecs;
+                }
+                const bool occluded = c.nav && c.nav->hasBuffer && (c.nav->sideL || c.nav->sideR);
+                const bool canNos = !turnAround && potentialNos > 0.0f;
+                bool wantNos = false;
+                if (canNos) {
+                    const float speedGap = wantRace - spd, accelGap = acc - rampAccelNow;
+                    if (!wasNos) {
+                        if (c.raceNosTimer < -(20.0f + (4.0f - 20.0f) * kSkill) && !occluded && speedGap > 15.0f && accelGap > acc * 0.5f) wantNos = true;
+                    } else {
+                        wantNos = true;
+                        if (c.raceNosTimer > 2.0f + (4.0f - 2.0f) * kSkill && (speedGap < 5.0f || accelGap < acc * 0.15f)) wantNos = false;
+                    }
+                }
+                c.raceNosTimer = wantNos ? std::max(c.raceNosTimer + rdt, 0.0f) : std::min(c.raceNosTimer - rdt, 0.0f);
+                c.nosReq = wantNos;
+                {   // diagnostic: how often each gate holds for Race NOS units, every 10 s
+                    static double s_at = 0; static int s_n, s_pot, s_timer, s_occ, s_gap, s_acc, s_on;
+                    ++s_n; s_pot += potentialNos > 0.0f; s_timer += c.raceNosTimer < -4.0f || wasNos; s_occ += occluded;
+                    s_gap += wantRace - spd > 15.0f; s_acc += acc - rampAccelNow > acc * 0.5f; s_on += wantNos;
+                    if (g_now - s_at > 10.0) {
+                        if (s_n) Log("P13 Race NOS gates (think updates %d, capability %.2f = min(own, player %.2f; U2 +0x2AC read %.3f)): potential > 0 %d, "
+                                     "timer %d, occluded %d, speed gap > 15 m/s %d, accel gap > half %d, on %d", s_n, nosCapability, PlayerNosBoost(),
+                                     g_playerCar ? ReadPlayerNosBoost() : -1.0f,
+                                     s_pot, s_timer, s_occ, s_gap, s_acc, s_on);
+                        s_at = g_now; s_n = s_pot = s_timer = s_occ = s_gap = s_acc = s_on = 0;
                     }
                 }
             }
@@ -2641,7 +2727,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             // <car>, L32); then the turn limit 125 - (1 - cos)/|travel| x speed x 263.9, at least 11.1 m/s
             // (0x8915F8/0x8915FC/0x8915F4). Seek = position + travel, wanted speed = |travel|. Avoidance: below
             // (WallAvoidance / CarAvoidance / RoadEdgeAvoidance). The suspect's NOS (0x404020 vt+0x20) takes the acceleration x0.2
-            // (PlayerNosEngaged). Not ported: the cop's own NOS (DoNOS, nfsmw AIVehicle::DoNOS; MW's COPSPORTHENCH has nos/cops).
+            // (PlayerNosEngaged). The cop's own NOS (P13): AIVehicle::DoNOS 0x414DB0 at the end of this branch.
             using mwai::V3;
             c.offHist.Add(sqrtf(g_vel.x * g_vel.x + g_vel.y * g_vel.y + g_vel.z * g_vel.z), dt);
             float reacted = c.offHist.Get(mwai::kSpeedReactionTime[Clamp(g_heat, 1, 5) - 1]);
@@ -2700,6 +2786,41 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             float sl = hypotf(travel.x, travel.y);
             if (sl > 0.01f) { dx = travel.x / sl; dy = travel.y / sl; seekDist = sl; }
             want = tl;
+            // P13, end of 0x427040: the suspect's NOS input starting (and the unit's own off) holds the unit's NOS off for
+            // kNOSDelay 1.5 s (+0xB8 = 0x3FC00000; while > 0: -dt, SetControlNOS(false)); else IVehicleAI vt+0x30 =
+            // AIVehicle::DoNOS 0x414DB0. U2 adaptation: the suspect's fNOS input = U2's NOS engaged (PlayerNosEngaged).
+            {
+                const bool userLast = c.offUserNosLast;
+                c.offUserNosLast = PlayerNosEngaged();
+                if (c.offNosCountDown > 0.0f) { c.offNosCountDown -= dt; c.nosReq = false; }
+                else if (!c.nosReq && c.offUserNosLast && !userLast) c.offNosCountDown = 1.5f;
+                else {
+                    // DoNOS (0x414DB0), hysteresis on the current fNOS: wanted speed (+0x38) > 33.33 / 25 m/s on, speed
+                    // (IVehicle vt+0x90) > 22.22 / 13.89, wanted - speed > 16.67 / 2.78 (0x8910DC..0x89103C), and the
+                    // velocity (rigid body vt+0x24) along the direction to the seek (+0x3C) > 0.95 / 0.8 x speed.
+                    const bool on = c.nosReq;
+                    bool nos = false;
+                    if (want > (on ? 25.000002f : 33.333336f) && spd > (on ? 13.888889f : 22.222223f) &&
+                        want - spd > (on ? 2.7777779f : 16.666668f)) {
+                        const float l = mwai::Len(travel);
+                        if (l > 1e-6f) {
+                            const float along = (travel.x * vel[0] + travel.y * vel[1] + travel.z * vel[2]) / l;
+                            nos = along > (on ? 0.8f : 0.95f) * spd;
+                        }
+                    }
+                    c.nosReq = nos;
+                    // diagnostic: how close the off-road units with MW NOS come to DoNOS's gates (10 s summary)
+                    static int s_n = 0, s_want = 0, s_spd = 0, s_gap = 0, s_on = 0;
+                    static double s_at = 0;
+                    if (mwchassis::NosState(rb, nullptr, nullptr)) {
+                        ++s_n; s_want += want > 33.333336f; s_spd += spd > 22.222223f; s_gap += want - spd > 16.666668f; s_on += nos;
+                    }
+                    if (g_now - s_at > 10.0) {
+                        if (s_n) Log("P13 DoNOS gates (NOS units, off-road updates %d): wanted > 120 km/h %d, speed > 80 km/h %d, wanted - speed > 60 km/h %d, on %d", s_n, s_want, s_spd, s_gap, s_on);
+                        s_at = g_now; s_n = s_want = s_spd = s_gap = s_on = 0;
+                    }
+                }
+            }
         }
         {   // test diagnostic: a unit 8-30 m ahead of the suspect, in the chase camera's view (screenshots)
             static double s_aheadLog = 0;
@@ -2927,7 +3048,10 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                     brake, c.mw.gasState, c.mw.speed.Integral(), c.mw.speed.de.mean, frac, c.dbgTl0, c.dbgTlAv, c.dbgLim, c.avCars, c.avWall, c.avEdge, c.headOnRam ? "headonram" : c.ramming ? "ram" : direct ? "direct" : "route", c.goal, int(ramHold), g_playerSlip, g_playerAcc);
         }
         if (c.car == g_pitCar) { gas = brake = frac = 0.0f; }   // -dbpittest: the trial's unit coasts (no AI recovery)
-        if (c.airAction) { gas = brake = frac = 0.0f; ramHold = false; }   // MW AIActionAirborne Execute 0x4070F0
+        if (c.airAction) { gas = brake = frac = 0.0f; ramHold = false; c.nosReq = false; }   // MW AIActionAirborne Execute 0x4070F0 (NOS 0 too)
+        // P13: AIActionRace::Update ends with SetControlNOS(want_nos) (its NOS block above, on the think tick; the control
+        // holds between thinks). Ram / HeadOnRam / Traffic leave the control as it was (MW: they never set it).
+        mwchassis::SetNosRequest(rb, c.nosReq);
         {   // -stepprobe (hidden test tool, B91): U2's response delay to a control step. One unit at a time at >= 20 m/s:
             // gas 1 for 0.5 s, brake 0.5 (raw U2 input) for 0.5 s, gas 1 for 0.5 s; every frame logged (time from the
             // step, sim ticks, speed, the inputs written), then 4 s of its own driving.
@@ -5501,6 +5625,129 @@ void PlayerCarWords(nativespeech::World& w) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
+// P9 CollWorld_Air: MW's jump trigger. The vehicle update 0x686060 posts an event (0x623B90) on the update the car's
+// wheels on the ground (+0xF0 vt+0x4C) go from some to none; the event's handler 0x63A7F0 runs 0x479F80 for the player:
+// speed (|velocity|) >= 10 m/s [0x89481C] -> the prediction 0x471CD0(car, 3 s) -> average height < 20.1, max height < 20.1
+// [0x895014], air time < 3.1 [0x895010] and average height > 1 [0x89096C] -> (the jump camera and its MomentStrm sound,
+// then) Observer::NotifyAirborne(max height, air time) while an Observer exists.
+// 0x471CD0: steps = round(speed x horizon x 1/3) [0x894C30], dt = horizon / steps; start = the average of the wheels'
+// bottoms (wheel position - up x radius, x 0.25); height h0 = start - ground (>= 0); the path start + v t + a t^2 / 2 with
+// a = gravity - downforce / mass at the current speed; a world ray start -> start + v x 0.5 that hits ends it (0); else
+// for steps 1..n-1 (t = i dt, + dt when h0 > 0) the ground under each point (normal up >= 0.5 [0x894594]): height <= 0 ->
+// landed; else summed and maxed. Out: max height, air time = the last step's t; returns sum / steps taken.
+// U2 adaptations: wheels = PhysMov's four Wheel objects (mover [car+0x34] +0x38..+0x44; grounded = Wheel +0x11C, the
+// flag 0x59D160 sets; centre +0xA0, radius [[+0x14]+0x10]), checked once a frame (MW: each vehicle update); gravity =
+// the body's +0x160 (9.8, set at 0x5B03B3); downforce / mass = speedbreaker's measured per-m/s value (B69) x speed;
+// ground = a vertical worldray from 2 m above the point to 40 m below (as breakerpieces), its polygon normal for MW's
+// up >= 0.5 test; MW's event flag +0x140 and the camera gates (0x469E30, 0x4677F0, replay) are not modelled.
+namespace {
+int g_airWheelsPrev = -1;
+bool GroundBelow(const Vec3& p, float* z, float* upN) {
+    Vec3 hit{}, n{};
+    if (!worldray::HitSurface({p.x, p.y, p.z + 2.0f}, {p.x, p.y, p.z - 40.0f}, worldray::CAT_ALL, &hit, &n)) return false;
+    *z = hit.z;
+    *upN = n.z;
+    return true;
+}
+}  // namespace
+
+float PredictAir(const BYTE* car, float horizon, float* maxHeight, float* airTime) {
+    const BYTE* mover = ReadAt<const BYTE*>(car, kCarPhysics);
+    const BYTE* rb = mover ? ReadAt<const BYTE*>(mover, 0x20) : nullptr;
+    const BYTE* body = ReadAt<const BYTE*>(car, kCarBody);
+    if (!rb || !body) return 0.0f;
+    const Vec3 v = *reinterpret_cast<const Vec3*>(rb + kRbVelocity);
+    const float speed = sqrtf(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (speed < 10.0f) return 0.0f;
+    const int n = int(lroundf(speed * horizon * (1.0f / 3.0f)));
+    if (n < 1) return 0.0f;
+    const Vec3 up = *reinterpret_cast<const Vec3*>(body + 0x90);
+    Vec3 start{0, 0, 0};
+    for (int i = 0; i < 4; ++i) {
+        const BYTE* wheel = ReadAt<const BYTE*>(mover, 0x38 + 4 * i);
+        const BYTE* arm = wheel ? ReadAt<const BYTE*>(wheel, 0x14) : nullptr;
+        if (!arm) return 0.0f;
+        const Vec3 c = *reinterpret_cast<const Vec3*>(wheel + 0xA0);
+        start = start + (c - up * ReadAt<float>(arm, 0x10)) * 0.25f;
+    }
+    float gz = 0.0f, gn = 0.0f, h0 = 0.0f;
+    if (GroundBelow(start, &gz, &gn)) h0 = std::max(0.0f, start.z - gz);
+    const float dt = horizon / float(n);
+    const float tOff = h0 > 0.0f ? dt : 0.0f;
+    float maxH = h0, sum = h0, air = tOff;
+    const Vec3 a{0.0f, 0.0f, -(ReadAt<float>(rb, 0x160) + speedbreaker::PlayerDownforcePerMps() * speed)};
+    if (worldray::Hit(start, start + v * 0.5f, worldray::CAT_ALL)) return 0.0f;
+    int i = 1;
+    for (; i < n; ++i) {
+        const float t = float(i) * dt + tOff;
+        air = t;
+        const Vec3 p = start + v * t + a * (0.5f * t * t);
+        if (!GroundBelow(p, &gz, &gn) || gn < 0.5f) continue;
+        const float h = p.z - gz;
+        if (h <= 0.0f) break;
+        sum += h;
+        maxH = std::max(maxH, h);
+    }
+    if (maxHeight) *maxHeight = maxH;
+    if (airTime) *airTime = air;
+    return sum / float(i);
+}
+
+// -dbair (hidden test aid): 40 s into a pursuit, at 25 m/s or more on four wheels, the car is thrown up at 9 m/s
+void DbAirThrow(const BYTE* mover, int grounded) {
+    static const bool t = bgtest::On() && strstr(GetCommandLineA(), "-dbair");
+    static double next = 0;
+    if (!t) return;
+    BYTE* rb = ReadAt<BYTE*>(mover, 0x20);
+    if (rb && g_mode != Mode::Idle && grounded == 4 && g_now - g_stats.start > 40.0 && g_now > next) {
+        const Vec3 v = *reinterpret_cast<const Vec3*>(rb + kRbVelocity);
+        const float im = ReadAt<float>(rb, kRbInvMass);
+        if (v.x * v.x + v.y * v.y > 625.0f && im > 0.0f) {
+            next = g_now + 20.0;
+            reinterpret_cast<float*>(rb + kRbMomentum)[2] += 9.0f / im;
+            Log("DBAIR: car thrown up at %.0f m/s", sqrtf(v.x * v.x + v.y * v.y));
+        }
+    }
+}
+
+void JumpTrigger() {
+    const BYTE* car = static_cast<const BYTE*>(g_playerCar);
+    if (!car) { g_airWheelsPrev = -1; return; }
+    __try {
+        const BYTE* mover = ReadAt<const BYTE*>(car, kCarPhysics);
+        if (!mover) return;
+        int grounded = 0;
+        for (int i = 0; i < 4; ++i) {
+            const BYTE* wheel = ReadAt<const BYTE*>(mover, 0x38 + 4 * i);
+            if (!wheel) return;
+            grounded += ReadAt<char>(wheel, 0x11C) != 0;
+        }
+        static bool s_geomLogged = false;
+        if (!s_geomLogged) {   // check of the layout: wheel centres around the body position, radius ~0.3 m
+            s_geomLogged = true;
+            const BYTE* body = ReadAt<const BYTE*>(car, kCarBody);
+            const BYTE* w0 = ReadAt<const BYTE*>(mover, 0x38);
+            const BYTE* w3 = ReadAt<const BYTE*>(mover, 0x44);
+            const Vec3 bp = *reinterpret_cast<const Vec3*>(body + 0xB0);
+            const Vec3 c0 = *reinterpret_cast<const Vec3*>(w0 + 0xA0), c3 = *reinterpret_cast<const Vec3*>(w3 + 0xA0);
+            Log("P9 jump trigger: body %.2f %.2f %.2f, wheel 0 %.2f %.2f %.2f r %.3f, wheel 3 %.2f %.2f %.2f, gravity %.2f, %d grounded",
+                bp.x, bp.y, bp.z, c0.x, c0.y, c0.z, ReadAt<float>(ReadAt<const BYTE*>(w0, 0x14), 0x10), c3.x, c3.y, c3.z,
+                ReadAt<float>(ReadAt<const BYTE*>(mover, 0x20), 0x160), grounded);
+        }
+        DbAirThrow(mover, grounded);
+        const int prev = g_airWheelsPrev;
+        g_airWheelsPrev = grounded;
+        if (!(prev > 0 && grounded == 0)) return;
+        float maxH = 0.0f, air = 0.0f;
+        const float avg = PredictAir(car, 3.0f, &maxH, &air);
+        const bool jump = avg < 20.1f && maxH < 20.1f && air < 3.1f && avg > 1.0f;
+        Log("P9 jump trigger: wheels left the ground, prediction avg %.2f m, max %.2f m, air %.2f s (gravity %.2f, downforce %.3f/mps)%s",
+            avg, maxH, air, ReadAt<float>(ReadAt<const BYTE*>(mover, 0x20), 0x160), speedbreaker::PlayerDownforcePerMps(),
+            jump ? " -> NotifyAirborne" : "");
+        if (jump) nativespeech::NotifyAirborne(maxH, air);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { g_airWheelsPrev = -1; }
+}
+
 void UpdateNativeSpeech() {
     if (!g_cfg.chatter || !nativespeech::Ready()) return;
     nativespeech::World w;
@@ -5645,6 +5892,7 @@ void UpdateNativeSpeech() {
         }
     }
     nativespeech::Update(w, g_now);
+    JumpTrigger();
 }
 
 // MW AIRoadBlock upkeep, from the cop manager every frame: the roadblock update 0x439EE0 (deleted with no cars left;
@@ -7013,9 +7261,9 @@ void UpdateCopManager(float dt) {
                 wc, wi->pos.x, wi->pos.y, wi->pos.z, wi->dist, (d.x * fwd.x + d.y * fwd.y + d.z * fwd.z) / l, int(off),
                 ReadAt<int>(wc, kCarSimMode), ReadAt<void*>(wc, kCarBody), RigidBody(wc), int(wc[kCarPhysicsAllowed]), wi->model);
         }
-        // Interim for the user's wreck corpses (MW damage import parked): a wreck stays in the world as a dead car (AI
-        // off, lights off: DestroyCop) and goes only off-screen; on-screen removal left the player beside a vanishing
-        // car (live test 4).
+        // MW's rule (0x4314C0 at 0x4316AA, checked 2026-12-13): IVehicle vt+0x7C destroyed -> unspawned only when off
+        // screen with unspawn permission (0x419E20 / IVehicleAI vt+0x90 = 0x408A20) and destroyed time vt+0x60 > 3.0 s
+        // ([0x890604]); until then the wreck stays as a dead car (DestroyCop: AIActionTooDamaged, lights off).
         if (!allowed || (off && UnspawnAllowed(*v, off) && g_wrecks[i].destroyedFor > 3.0f)) {
             Log("unspawn: wreck %p (%.0f s after it was destroyed)", g_wrecks[i].car, g_wrecks[i].destroyedFor);
             UnspawnCar(g_wrecks[i].car);

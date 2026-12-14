@@ -39,6 +39,9 @@ void Textf(float x, float y, float px, DWORD color, Align align, const char* fmt
 // mip level: A8R8G8B8 rows, or DXT blocks. Returns an id > 0, or 0 on bad input.
 enum TexFormat { TEX_ARGB8, TEX_DXT1, TEX_DXT3, TEX_DXT5 };
 int CreateTexture(int w, int h, TexFormat fmt, const void* data, size_t size);
+// The texture as created on the game's device (once the overlay has drawn on it), for handing to the game's own
+// renderer (NF9 mirror); nullptr before that or on bad input.
+IDirect3DTexture9* GameTexture(int id);
 // A textured quad: corners in screen pixels (top-left, top-right, bottom-right, bottom-left) with their texture
 // coordinates, tinted by `color`. `mask` (optional) multiplies the alpha by a second texture at `uv2`.
 struct QuadUV { float u, v; };

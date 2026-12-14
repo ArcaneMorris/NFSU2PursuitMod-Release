@@ -12,7 +12,8 @@ import sys
 
 base = sys.argv[1]
 mxb = open(base + '.mxb', 'rb').read()
-dyn = open(base + '.dyn', 'rb').read()
+import os
+dyn = open(base + '.dyn', 'rb').read() if os.path.exists(base + '.dyn') else b''   # U2 ships no .dyn: unnamed
 I = lambda o: struct.unpack_from('<i', mxb, o)[0]
 U = lambda o: struct.unpack_from('<I', mxb, o)[0]
 mixmap_id, nstates, state_table, _ = struct.unpack_from('<4i', mxb, 0)   # stMixMapHeader
@@ -93,6 +94,10 @@ for t in sys.argv[2:]:
         total, parts = reach(ch['ins'], (trig,))
         if total:
             print('  %-16s %-28s %+7.2f  %s' % (sname(n), ch['name'], total / 100, ' '.join(parts)))
-    others = sorted({(sname(n), ch['name'], ch['type']) for (n, i), ch in MST.items() if ch['type'] and reach(ch['ins'], (trig,))[0]})
-    for s, nm, ty in others:
-        print('  (%s %s: %s channel, not a volume)' % (s, nm, 'pitch' if ty == 1 else 'filter'))
+    for (n, i), ch in sorted(MST.items()):
+        if ch['type'] == 0:
+            continue
+        total, parts = reach(ch['ins'], (trig,))
+        if total:
+            print('  (%s %s: %s channel %+7.2f  %s)' % (sname(n), ch['name'], 'pitch' if ch['type'] == 1 else 'filter',
+                                                         total / 100, ' '.join(parts)))

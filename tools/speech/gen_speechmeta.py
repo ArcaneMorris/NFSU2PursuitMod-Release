@@ -39,7 +39,7 @@ SEQUENCES = [   # EVT name -> attributes collection (lower case)
     'Interrupts_InterruptRam', 'Interrupts_InterruptRamHigh', 'Interrupts_InterruptRam_RE', 'Interrupts_InterruptRam_HO',
     'Interrupts_InterruptRam_SS', 'Interrupts_InterruptRam_TB', 'Arrest_BullhornArrest',
     # P9 Observer events (nfsmw Observer::AssessFlippage / Assess180)
-    'AnytimeEvents_CollWorld_Flip', 'AnytimeEvents_SuspectUTurn',
+    'AnytimeEvents_CollWorld_Flip', 'AnytimeEvents_CollWorld_Air', 'AnytimeEvents_SuspectUTurn',
     # P9 Observer::AssessBraking (EAXCop::SuspectBrake)
     'AnytimeEvents_SuspectBrake',
     # P9 the Observer's event list (0x7131C0 from the collision callback 0x71B990 -> EAXCop::Collision 0x7004D0) and
@@ -121,6 +121,9 @@ def main():
             '// P9 Observer (nfsmw Observer.cpp AssessFlippage / Assess180)',
             'constexpr float kFlipTimeForCommentary = %s;' % fl(tune['FlipTimeForCommentary']),
             'constexpr float kSpeedThreshFlyFlipIntensity = %s;  // mph' % fl(tune['SpeedThreshFlyFlipIntensity']),
+            '// P9 Observer::NotifyAirborne (0x70A6E0)',
+            'constexpr float kMinHeightAirborne = %s;  // +0x84' % fl(tune['MinHeightAirborne']),
+            'constexpr float kHangTimeForCommentary = %s;  // +0x3C' % fl(tune['HangTimeForCommentary']),
             'constexpr int kMinContigFramesFor180 = %d;' % tune['MinContigFramesFor180'],
             'constexpr float kMaxRangeFor180 = %s;' % fl(tune['MaxRangeFor180']),
             'constexpr float kMaxTimeFor180 = %s;' % fl(tune['MaxTimeFor180']),

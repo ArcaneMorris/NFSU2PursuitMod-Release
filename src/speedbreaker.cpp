@@ -475,12 +475,22 @@ void __fastcall PhysSteerHook(unsigned char* self, void*, unsigned angle) {
 // brake: U2's brake pass 0x5A4D80 writes wheel +0x178 = 2 x bias x brake input (front 1 - bias, rear bias; bias =
 // [[mover +0x54] +0x27C], input [[mover +4] +0x214]) and the e-brake +0x17C; so +0x178 = that at input 1, +0x17C = 0
 // (its low-speed rear branch, speed x constant, isn't used here).
+// NF14 steering drag: MW SuspensionRacer::OnTaskSimulate steerdrag_reduction = Lerp(Tweak_SteerDragReduction 0.15, 1.0,
+// mGameBreaker) -> Tire::UpdateLoaded: above 1 m/s forward, longitudinal force -= sin(slip angle) x lateral force x it /
+// GRIP_SCALE. U2's PhysMov wheel finish 0x59D600 (called only by this pass, 0x5ABDF0's last loop) has the same term
+// after its friction circle: |forward velocity| > 1 -> +0x124 -= sin(slip angle) x +0x128 x [0x7844F0] = 0.15 (fmul at
+// 0x59D884; U2's lateral force has no GRIP_SCALE). The fmul is pointed at g_steerDrag (dllmain): 0.15, and 1.0 for the
+// player's pass while the Speedbreaker is on (user 2026-12-13: only the Speedbreaker's extra, U2's base 0.15 already is MW's).
+float g_steerDrag = 0.15f;
+float* SteerDragAddr() { return &g_steerDrag; }
+static int g_steerDragPasses = 0;
 void __fastcall PhysWheelsHook(unsigned char* self) {
     float* load[4] = {};
     float saved[4] = {};
     bool sb = false;
     __try {
         if (PlayerBodyIs(*reinterpret_cast<BYTE**>(self + 0x20))) {
+            if (g_in) { g_steerDrag = 1.0f; ++g_steerDragPasses; }
             float boost[4] = {1, 1, 1, 1};
             if (g_in) {
                 float input = 0.0f, raw = 0.0f;
@@ -520,6 +530,7 @@ void __fastcall PhysWheelsHook(unsigned char* self) {
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { for (auto& l : load) l = nullptr; sb = false; }
     reinterpret_cast<void(__fastcall*)(unsigned char*)>(g_origPhysWheels)(self);
+    g_steerDrag = 0.15f;
     __try {
         for (int i = 0; i < 4; ++i) if (load[i]) *load[i] = saved[i];
         if (!sb) return;
@@ -702,9 +713,9 @@ void Tick(bool allowed, bool nis) {
         static DWORD statAt = 0;
         if (now - statAt > 1000) {
             statAt = now;
-            Log("NF14 physics: %d mode 3 tyre passes, %d mode 1 wheel passes, %d aero calls in the last second (player sim mode %d, steer calls %d, last angle in %d)", g_tyreCalls, g_physWheelCalls, g_aeroCalls, game::ReadAt<int>(game::PlayerCar(), game::kCarSimMode), g_physSteerCalls, g_physSteerAngle);
+            Log("NF14 physics: %d mode 3 tyre passes, %d mode 1 wheel passes (%d with steering drag 1.0), %d aero calls in the last second (player sim mode %d, steer calls %d, last angle in %d)", g_tyreCalls, g_physWheelCalls, g_steerDragPasses, g_aeroCalls, game::ReadAt<int>(game::PlayerCar(), game::kCarSimMode), g_physSteerCalls, g_physSteerAngle);
             g_physSteerCalls = 0;
-            g_tyreCalls = g_physWheelCalls = g_aeroCalls = 0;
+            g_tyreCalls = g_physWheelCalls = g_aeroCalls = g_steerDragPasses = 0;
         }
     }
 

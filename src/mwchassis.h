@@ -13,6 +13,12 @@ bool TyrePass(unsigned char* wheels, unsigned char* nav, const mwdrive::CopDrive
 // Chassis::DoAerodynamics for a cop body, called instead of U2's 0x59E620 (aero object: +4 rigid body).
 void Aerodynamics(unsigned char* body, const mwdrive::CopDrivetrain& d);
 void Forget(const unsigned char* body);   // a body left the cop list
+// P13: IInput::SetControlNOS for a cop body (EngineRacer::DoNos reads it each step)
+void SetNosRequest(const unsigned char* body, bool on);
+// EngineRacer GetNOSCapacity / IsNOSEngaged; false when the body has no MW NOS (HasNOS)
+bool NosState(const unsigned char* body, float* capacity, bool* engaged);
+// The unit's MW nos attributes (NOS_CAPACITY s, TORQUE_BOOST): AIActionRace's NosTor for the cop (P13).
+bool NosAttributes(const unsigned char* body, float* capacitySecs, float* torqueBoost);
 // after the tyre pass and the mod's YAW_SPEED counter-yaw: the drift damper's torque (MW resolves it separately)
 void AfterYaw(unsigned char* body);
 // -stepprobe: one line of the body's MW state (engine, gear, wheels)

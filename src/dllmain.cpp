@@ -562,6 +562,17 @@ void Init(HMODULE self) {
     if (Detour(0x59DEF0, reinterpret_cast<void*>(&speedbreaker::PhysSteerHook), 6, speedbreaker::PhysSteerOriginal()) &&
         Detour(0x5ABDF0, reinterpret_cast<void*>(&speedbreaker::PhysWheelsHook), 6, speedbreaker::PhysWheelsOriginal()))
         Log("PhysMov steering and wheel pass hooked: NF14 Speedbreaker handling on the player's simulator");
+    {   // NF14 steering drag: 0x59D884 fmul dword [0x7844F0] (0.15, MW's Tweak_SteerDragReduction) -> speedbreaker's factor
+        BYTE* op = reinterpret_cast<BYTE*>(0x59D884);
+        DWORD prot;
+        if (op[0] == 0xD8 && op[1] == 0x0D && *reinterpret_cast<DWORD*>(op + 2) == 0x7844F0 &&
+            VirtualProtect(op + 2, 4, PAGE_EXECUTE_READWRITE, &prot)) {
+            *reinterpret_cast<DWORD*>(op + 2) = reinterpret_cast<DWORD>(speedbreaker::SteerDragAddr());
+            VirtualProtect(op + 2, 4, prot, &prot);
+            FlushInstructionCache(GetCurrentProcess(), op, 6);
+            Log("wheel finish steering drag redirected: NF14 Speedbreaker steering drag 1.0");
+        } else Log("NF14 steering drag: 0x59D884 not the expected fmul, left as is");
+    }
     if (Detour(0x5AB990, reinterpret_cast<void*>(&pursuit::PhysMovControlsHook), 6, pursuit::PhysMovControlsOriginal()))
         Log("PhysMov controls hooked: the mod's drivers on mode 1 cars");
     if (Detour(0x5A38E0, reinterpret_cast<void*>(&pursuit::TyreForcesHook), 6, pursuit::TyreForcesOriginal()))

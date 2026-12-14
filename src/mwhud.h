@@ -69,6 +69,7 @@ bool MessageShowing();   // the generic message (Message / CopDestroyed) is stil
 const char* MessageText();
 // NF21: the message is MW's unit-destroyed one (CopDestroyed): the custom HUD keeps MW's animated widget for it.
 bool MessageIsCopDestroyed();
+bool MirrorOnScreen();   // NF9: U2's rear-view mirror is on screen this frame
 float MessageAge();
 // NF21: B104's Cost to State notification as MW's widget has it: shown (CTS_GROUP between APPEAR and LEAVE), the value,
 // and seconds since it appeared / left.

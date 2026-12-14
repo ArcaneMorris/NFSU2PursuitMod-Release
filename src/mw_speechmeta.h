@@ -91,6 +91,7 @@ const SequenceMeta kSequences[] = {
     {"Interrupts_InterruptRam_TB", 209, 80, 2.0f, 20.0f, 0.5f, 0.0f, 1.0f, 30.0f, 550.0f, 0, 10, -1, 300.0f, true, true, false, false, true},
     {"Arrest_BullhornArrest", 222, 97, 5.0f, 5.0f, 0.0f, 0.0f, 2.0f, 0.0f, 30.0f, 0, 10, -1, 35.0f, true, true, false, false, false},
     {"AnytimeEvents_CollWorld_Flip", 213, 90, 3.0f, 300.0f, 1.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, -1, 300.0f, true, true, true, false, false},
+    {"AnytimeEvents_CollWorld_Air", 212, 80, 3.0f, 300.0f, 0.5f, 0.0f, 2.0f, 20.0f, 550.0f, 0, 10, -1, 100.0f, true, false, false, true, false},
     {"AnytimeEvents_SuspectUTurn", 104, 50, 3.0f, 60.0f, 0.0f, 0.0f, 2.0f, 20.0f, 550.0f, 0, 10, -1, 300.0f, false, false, false, false, false},
     {"AnytimeEvents_SuspectBrake", 217, 60, 5.0f, 60.0f, 1.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, -1, 300.0f, false, true, true, true, false},
     {"AnytimeEvents_CollisionWorld", 98, 98, 2.0f, 20.0f, 1.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, -1, 1000.0f, true, true, false, false, false},
@@ -128,6 +129,9 @@ constexpr float kPursuitInactivityTimer1 = 150.0f;  // +0x1C (PursuitInactivityT
 // P9 Observer (nfsmw Observer.cpp AssessFlippage / Assess180)
 constexpr float kFlipTimeForCommentary = 1.0f;
 constexpr float kSpeedThreshFlyFlipIntensity = 100.0f;  // mph
+// P9 Observer::NotifyAirborne (0x70A6E0)
+constexpr float kMinHeightAirborne = 0.5f;  // +0x84
+constexpr float kHangTimeForCommentary = 0.9f;  // +0x3C
 constexpr int kMinContigFramesFor180 = 12;
 constexpr float kMaxRangeFor180 = 50.0f;
 constexpr float kMaxTimeFor180 = 5.0f;
