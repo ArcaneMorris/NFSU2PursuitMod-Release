@@ -85,6 +85,18 @@ void Thousands(char* b, size_t n, int v) {
     b[o] = 0;
 }
 
+void ThousandsLL(char* b, size_t n, long long v) {
+    char raw[32];
+    sprintf_s(raw, "%lld", v < 0 ? -v : v);
+    size_t len = strlen(raw), o = 0;
+    if (v < 0) b[o++] = '-';
+    for (size_t i = 0; i < len && o + 2 < n; ++i) {
+        b[o++] = raw[i];
+        if ((len - i - 1) % 3 == 0 && i + 1 < len) b[o++] = ',';
+    }
+    b[o] = 0;
+}
+
 // An MW icon tinted (MW's own art, from the user's MW install), or a plain mark if it isn't loaded.
 void Icon(const char* tex, float cx, float cy, float size, DWORD c) {
     const int id = mwfe::TextureId(tex);
@@ -308,6 +320,53 @@ void Infractions() {
 }
 
 }  // namespace
+
+// NF23 (user 2026-12-14, option A "HUD text"; live81 2026-12-15: U2 terms, no Blacklist, two pages of 5 s): the career
+// stage, the total bounty, the heat limit and a line that shows what the next stage needs for 5 s, then the progress
+// towards it for 5 s (MW's Milestone board swaps its goal every 5 s), in this HUD's palette and font under U2's Bank box.
+void DrawCareerStatus(const CareerStatus& b, float alpha, float age) {
+    g_a = alpha;
+    g_k = u2hud::ScaleY() * kSize;
+    if (g_a <= 0.0f) return;
+    const float k = g_k;
+    const float right = u2hud::X(u2hud::kBankRight, u2hud::BANK);
+    const float w = fmaxf(150 * k, fmaxf(TW(b.need, 5.5f), TW(b.progress, 5.5f)) + 4 * k), left = right - w;
+    float y = u2hud::Y(u2hud::kBankBottom + 8.0f, u2hud::BANK);
+    overlay::Rect(left - 6 * k, y - 4 * k, w + 10 * k, 60 * k, A(RGBA(0, 0, 0, 120), 1));
+    char v[40];
+    T(left, y + 4.5f * k, 5.0f, A(kSilver, 1), overlay::LEFT, "STAGE");
+    if (b.stage <= 0) strcpy_s(v, "OPENING");
+    else if (b.stage > 5) strcpy_s(v, "COMPLETE");
+    else sprintf_s(v, "%d", b.stage);
+    T(right, y + 2.5f * k, 9.0f, A(kLime, 1), overlay::RIGHT, v);
+    y += 15 * k;
+    T(left, y + 2.0f * k, 5.0f, A(kSilver, 1), overlay::LEFT, "BOUNTY");
+    ThousandsLL(v, sizeof(v), b.bounty);
+    T(right, y + 1.0f * k, 6.5f, A(kWhite, 1), overlay::RIGHT, v);
+    y += 12 * k;
+    T(left, y + 2.0f * k, 5.0f, A(kSilver, 1), overlay::LEFT, "HEAT LIMIT");
+    sprintf_s(v, "%d", b.heatCap);
+    T(right, y + 1.0f * k, 6.5f, A(kLime, 1), overlay::RIGHT, v);
+    y += 14 * k;
+    const bool second = age >= 5.0f;
+    const float edge = second ? age - 5.0f : 5.0f - age;   // 0.25 s fade on each side of the swap
+    const float fade = fminf(1.0f, fmaxf(0.0f, edge / 0.25f));
+    T(left, y, 5.5f, A(kOrange, fade), overlay::LEFT,
+      second ? b.progress : b.need);
+    // -bgtest -shots: one frame of each page (2 s and 7 s after it appears)
+    static int shots = 0;
+    static float lastAge = 99.0f;
+    for (float at : {2.0f, 7.0f}) {
+        if (shots < 4 && lastAge < at && age >= at && strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-shots")) {
+            char path[48];
+            sprintf_s(path, "scripts\\shot_career_%02d.bmp", shots++);
+            overlay::RequestShot(path);
+            Log("NF23 career status shot %s: stage %d heat limit %d bounty %lld, %s", path, b.stage, b.heatCap, b.bounty,
+                second ? b.progress : b.need);
+        }
+    }
+    lastAge = age;
+}
 
 void Draw(const mwhud::State& s) {
     g_a = mwhud::HudAlpha();

@@ -478,6 +478,61 @@ void PlayerDumpTick() {
         wsprintfA(path, "scripts\\shot_arrest_%02d.bmp", arrestShots++);
         overlay::RequestShot(path);
     }
+    // -careerdump (NF23 research): 10 s into the world, U2's career stage [0x862838], its 0x104-byte block at
+    // 0x8620A4 + stage x 0x104, the stage record ([block +0x74], 0x48 bytes) and the race list entries (count [0x838420],
+    // 0x18 bytes each at [0x838424]) of every stage: +4 stage, +6 state, +7 unlock counter, +0x14 type.
+    static bool careerDumped = false;
+    if (in && !careerDumped && now - g_worldAt > 10000 && strstr(GetCommandLineA(), "-careerdump")) {
+        careerDumped = true;
+        const int stage = game::Read<int>(0x862838);
+        Log("careerdump: stage %d, [0x85B948] %d, [0x86347D] %d, [0x86347E] %d", stage, game::Read<int>(0x85B948),
+            game::Read<BYTE>(0x86347D), game::Read<BYTE>(0x86347E));
+        // NF23 per-car heat: the career car handle 0x528600 picks ([0x863480] when [0x850078] == 1, else [0x83AAB8]) and
+        // the stable (0x503510 on 0x83AD90: car pointers at +0x9BD8, 0x5B of them; +8 handle, +0x10, +0x14 flags)
+        Log("careerdump: mode [0x850078] %d, [0x863480] %08X, [0x83AAB8] %08X", game::Read<int>(0x850078),
+            game::Read<DWORD>(0x863480), game::Read<DWORD>(0x83AAB8));
+        for (int i = 0; i < 0x5B; ++i) {
+            const BYTE* c = game::Read<const BYTE*>(0x83AD90 + 0x9BD8 + i * 4);
+            if (!c || IsBadReadPtr(c, 0x40)) continue;
+            char line[400];
+            int o = sprintf_s(line, "careerdump: stable %2d %p:", i, c);
+            for (int j = 0; j < 0x40; j += 4) o += sprintf_s(line + o, sizeof(line) - o, " %08X", *reinterpret_cast<const DWORD*>(c + j));
+            Log("%s", line);
+        }
+        for (int s = 0; s <= 6; ++s) {
+            const BYTE* b = reinterpret_cast<const BYTE*>(0x8620A4 + s * 0x104);
+            char line[1024];
+            int o = sprintf_s(line, "careerdump: block %d:", s);
+            for (int i = 0; i < 0x104; i += 4) o += sprintf_s(line + o, sizeof(line) - o, " %X", *reinterpret_cast<const DWORD*>(b + i));
+            Log("%s", line);
+            const BYTE* rec = *reinterpret_cast<BYTE* const*>(b + 0x74);
+            if (rec && !IsBadReadPtr(rec, 0x48)) {
+                o = sprintf_s(line, "careerdump: record %d:", s);
+                for (int i = 0; i < 0x48; ++i) o += sprintf_s(line + o, sizeof(line) - o, " %02X", rec[i]);
+                Log("%s", line);
+            }
+        }
+        // career database chunk 0x34A11 (0x5105xx loader: base [0x8383E0], count [0x8383E4], 0x88 bytes each): the events
+        {
+            const int ne = game::Read<int>(0x8383E4);
+            const BYTE* ev = game::Read<BYTE*>(0x8383E0);
+            Log("careerdump: chunk 34A11: %d records", ne);
+            for (int i = 0; ev && i < ne && i < 400; ++i) {
+                char line[700];
+                int o = sprintf_s(line, "careerdump: event %3d:", i);
+                for (int j = 0; j < 0x88; ++j) o += sprintf_s(line + o, sizeof(line) - o, " %02X", ev[i * 0x88 + j]);
+                Log("%s", line);
+            }
+        }
+        const int n = game::Read<int>(0x838420);
+        const BYTE* list = game::Read<BYTE*>(0x838424);
+        for (int i = 0; list && i < n && i < 400; ++i) {
+            const BYTE* e = list + i * 0x18;
+            Log("careerdump: race %3d: stage %d state %d unlock %d type %d id %08X +8 %08X +C %08X +10 %08X", i,
+                *reinterpret_cast<const short*>(e + 4), e[6], char(e[7]), e[0x14], *reinterpret_cast<const DWORD*>(e),
+                *reinterpret_cast<const DWORD*>(e + 8), *reinterpret_cast<const DWORD*>(e + 0xC), *reinterpret_cast<const DWORD*>(e + 0x10));
+        }
+    }
     // -rearview (NF9 research): from 15 s on, U2's own rear-view mirror option on ([0x83AA18], GORearview 0x49AE00) and
     // the player's camera on the bumper view ([0x83AA74] = 0, the views U2's HUD 0x600090 shows the mirror in), a frame
     // every 8 s: scripts\shot_mirror_NN.bmp, 4 per game

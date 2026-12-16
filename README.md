@@ -113,7 +113,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | Setting | Default | What it does |
 |---|---|---|
 | `MaxHeat` | 5 | Highest heat level: 5 = Most Wanted, 6 = Black Edition |
-| `BlacklistRank` | 1 | How fast the heat rises, as in Most Wanted's career: 15 = start (slow) to 1 = endgame (fast) |
+| `FixedBlacklistRank` | 0 | 0 = your Most Wanted Blacklist rank follows your career (U2 stage and total bounty): early on the heat rises slowly and stops at 2, late in the career it rises fast up to 5. 1-15 = always that rank (1 = endgame) |
 | `HeatEscalationScale` | 1.0 | Multiplies the time per heat level |
 | `LightBar` | 1 | Flashing roof lights on pursuit units |
 | `CopEngine` | 1 | Most Wanted's cop engine sound |
@@ -173,7 +173,8 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 ### NFSU2PursuitStats.ini
 
 `[Stats]`: `TotalBounty`, `Heat`, `HeatProgress` (the share towards the next heat level), `UnservedFines` and
-`UnservedInfractions` (fines you didn't pay when busted). The mod writes it after every pursuit; you don't need to
+`UnservedInfractions` (fines you didn't pay when busted). `[CarHeat]` keeps each of your career cars' own heat and
+`[CarParts]` their looks, so new parts can cool a car down. The mod writes it after every pursuit; you don't need to
 edit it.
 
 ### NFSU2Breakers.ini and NFSU2HidingSpots.ini

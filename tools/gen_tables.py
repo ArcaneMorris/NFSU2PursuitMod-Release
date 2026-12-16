@@ -1,6 +1,7 @@
 """Generate src/mw_tables.h from Most Wanted's attribute vault.
 
 usage: python gen_tables.py <MW GLOBAL/attributes.bin> <out header>
+(also reads GLOBAL/gameplay.lzc next to it for the Blacklist bins, NF23)
 Every number in the header comes from MW's pursuitlevels / pursuitsupport / infractions / aivehicle
 classes; nothing is hand-tuned here.
 """
@@ -151,6 +152,25 @@ def main():
     for k in sorted(inf):
         w('    {"%s", "%s", %d},' % (k, disp.get(k, k.upper()), inf[k]))
     w('};\n')
+    # NF23: the Blacklist bins of MW's gameplay vault (GLOBAL/gameplay.lzc, gpcore race_bin_01..15)
+    import os
+    import dump_gameplay
+    bn = dump_gameplay.bins(dump_gameplay.load(os.path.dirname(os.path.dirname(os.path.abspath(sys.argv[1])))))
+    w('// Blacklist bins (gameplay vault gpcore race_bin_01..15), index = rank (1 = #1, 15 = #15; 0 unused). MaxOpenWorldHeat:')
+    w('// the free-roam heat cap (AIPursuit mMaximumHeat); RequiredBounty: bounty needed to challenge that rank\'s rival.')
+    w('inline const int kMaxOpenWorldHeat[16] = {0, %s};' % ', '.join('%d' % bn[b]['MaxOpenWorldHeat'] for b in range(1, 16)))
+    w('inline const int kRequiredBounty[16] = {0, %s};' % ', '.join('%d' % bn[b]['RequiredBounty'] for b in range(1, 16)))
+    # NF23: fecooling/default, the car heat multiplier per new visual part (CarCustomizeManager::UpdateHeatOnVehicle)
+    fc = v.values(v.collections[(hash32('fecooling'), hash32('default'))])
+    w('// fecooling/default: car heat x this when a new visual part is bought (FECareerRecord::AdjustHeatOn*Applied)')
+    w('struct FeCooling { %s };' % ' '.join('float %s;' % k for k in sorted(fc)))
+    w('inline const FeCooling kFeCooling = {%s};' % ', '.join('%gf' % fc[k] for k in sorted(fc)))
+    # NF23: pursuitlevels/default, every stable car's heat x this (FECareerRecord::AdjustHeatOn*, AdjustStableHeat_*)
+    pl = v.values(v.collections[(hash32('pursuitlevels'), hash32('default'))])
+    w('// pursuitlevels/default: every car\'s heat x this after a career race win / an evaded pursuit / a milestone')
+    for k in ('EventWinHeatAdjust', 'EvadeSuccessHeatAdjust', 'MilestoneCompleteHeatAdjust'):
+        w('inline const float k%s = %gf;' % (k, pl[k]))
+    w('')
     w('}  // namespace mw')
     open(sys.argv[2], 'w', encoding='utf-8', newline='\n').write('\n'.join(out) + '\n')
     print('wrote', sys.argv[2], len(heats), 'heat levels,', len(inf), 'infractions')

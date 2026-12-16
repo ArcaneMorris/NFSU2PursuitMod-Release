@@ -37,6 +37,11 @@ struct State {
 };
 
 bool Init(const char* mwDir);   // loads HUD_SingleRace.fng from MW; false if MW's files are not there
+// NF23 (user live81 2026-12-15): MW's customize heat meter for U2's shops (CustomizeMeter, nfsmw CarCustomize.cpp:212-300;
+// group F2492598 of MW's CustomizeParts.fng). current / preview: MW's GetActualHeat / GetCartHeat (MW's Init(1, 5) range).
+// MW's point (pivotX, pivotY) of its 640x480 screen goes to (x, y) in back-buffer pixels; scale 1 = MW's size at H / 480.
+void DrawShopHeat(float current, float preview, float pivotX, float pivotY, float x, float y, float scale, float dt);
+bool ShopHeatReady();
 bool Ready();
 void Draw(const State& s, float dt);
 

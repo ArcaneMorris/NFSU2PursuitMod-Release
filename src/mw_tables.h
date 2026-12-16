@@ -131,4 +131,16 @@ inline const Infraction kInfractions[INFRACTION_COUNT] = {
     {"speeding", "SPEEDING", 150},
 };
 
+// Blacklist bins (gameplay vault gpcore race_bin_01..15), index = rank (1 = #1, 15 = #15; 0 unused). MaxOpenWorldHeat:
+// the free-roam heat cap (AIPursuit mMaximumHeat); RequiredBounty: bounty needed to challenge that rank's rival.
+inline const int kMaxOpenWorldHeat[16] = {0, 5, 5, 5, 5, 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2};
+inline const int kRequiredBounty[16] = {0, 10000000, 7550000, 5550000, 4050000, 3050000, 2300000, 1680000, 1180000, 790000, 500000, 300000, 180000, 100000, 50000, 20000};
+// fecooling/default: car heat x this when a new visual part is bought (FECareerRecord::AdjustHeatOn*Applied)
+struct FeCooling { float NewBodyKit; float NewDecal; float NewHood; float NewNumbers; float NewPaint; float NewRim; float NewRimPaint; float NewRoofScoop; float NewSpoiler; float NewVinyl; float NewWindowTint; };
+inline const FeCooling kFeCooling = {0.69f, 0.98f, 0.9f, 0.97f, 0.7f, 0.95f, 0.97f, 0.97f, 0.9f, 0.75f, 0.99f};
+// pursuitlevels/default: every car's heat x this after a career race win / an evaded pursuit / a milestone
+inline const float kEventWinHeatAdjust = 0.94f;
+inline const float kEvadeSuccessHeatAdjust = 0.95f;
+inline const float kMilestoneCompleteHeatAdjust = 0.93f;
+
 }  // namespace mw

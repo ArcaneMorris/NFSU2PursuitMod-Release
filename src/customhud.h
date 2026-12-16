@@ -11,5 +11,9 @@
 namespace customhud {
 
 void Draw(const mwhud::State& s);
+// NF23 (user 2026-12-14, "A, HUD text"; live81: U2 terms, two pages): the career status under U2's Bank box in career
+// free roam; the last line shows `need` for 5 s, then `progress` for 5 s.
+struct CareerStatus { int stage = 0, heatCap = 2; long long bounty = 0; char need[112] = {}, progress[112] = {}; };
+void DrawCareerStatus(const CareerStatus& b, float alpha, float age);
 
 }  // namespace customhud

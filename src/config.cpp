@@ -54,7 +54,8 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.maxHeat = I("Pursuit", "MaxHeat", c.maxHeat);
     if (c.maxHeat < 1) c.maxHeat = 1;
     if (c.maxHeat > 10) c.maxHeat = 10;
-    c.blacklistRank = I("Pursuit", "BlacklistRank", c.blacklistRank);
+    c.fixedBlacklistRank = I("Pursuit", "FixedBlacklistRank", c.fixedBlacklistRank);
+    if (c.fixedBlacklistRank < 0 || c.fixedBlacklistRank > 15) c.fixedBlacklistRank = 0;
     c.heatEscalationScale = F("Pursuit", "HeatEscalationScale", c.heatEscalationScale);
     c.recruitRacers = B("Pursuit", "UseRacersAsCops", c.recruitRacers);
     if (Str("Pursuit", "CopModel", c.copModel, buf, sizeof(buf))) {
@@ -156,8 +157,8 @@ const char kDefaultIni[] =
     "\n[Pursuit]\n"
     "; Heat levels, cop rosters, line of sight, bust and evade rules are Most Wanted's own,\n"
     "; extracted from MW's GLOBAL\\attributes.bin.\n"
-    "MaxHeat = 5                  ; 5 = Most Wanted, 6 = Black Edition\n"
-    "BlacklistRank = 1            ; MW heat escalation bin: 15 = start of career (slow), 1 = endgame (fast)\n"
+    "MaxHeat = 5                  ; highest heat: 5 = Most Wanted, 6 = Black Edition (your Blacklist rank may cap it lower)\n"
+    "FixedBlacklistRank = 0       ; 0 = MW's Blacklist rank follows your career (U2 stage + bounty): heat cap and heat rise; 1-15 = always that rank\n"
     "HeatEscalationScale = 1.0    ; multiplies MW's time per heat level\n"
     "LightBar = 1                 ; MW's flashing roof lights on the units of a pursuit\n"
     "CopEngine = 1                ; MW's cop engine sound (copied from Most Wanted's SOUND\\ENGINE)\n"
@@ -203,6 +204,7 @@ const char* const kRetired[][2] = {
     {"Pursuit", "HeatChangeWait"},  // B75 reverted to MW
     {"HUD", "ShowCivilians"},
     {"Test", "AutopilotKey"},       // now [Hotkeys] Autopilot (F6)
+    {"Pursuit", "BlacklistRank"},   // NF23: the rank follows the career; FixedBlacklistRank overrides
 };
 
 namespace {

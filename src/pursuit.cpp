@@ -718,8 +718,379 @@ void AddInfraction(mw::InfractionId id) {
     Log("infraction: %s ($%d)", mw::kInfractions[id].display, mw::kInfractions[id].fine);
 }
 
+// NF23 (user 2026-12-14, "option 1 + A"): MW's Blacklist rank from U2's career. MW gives a free-roam pursuit two values
+// by rank: the heat cap (gameplay vault race_bin_NN MaxOpenWorldHeat -> AIPursuit mMaximumHeat, nfsmw AIPursuit.cpp:
+// 618-631) and the heat rise (pursuitlevels escalation[bin], the heat clock 0x443BA0 reading the career's Blacklist byte).
+// U2 adaptation (U2 has no Blacklist; the mapping is the user's choice): the rank is the slower (higher number) of
+//  (1) the career rank: U2's stage [0x862838] (0 = opening stage, 1-5, > 5 finished); stage s covers 3 ranks from
+//      15 - 3(s - 1) down, stepping with the stage's races won (block 0x8620A4 + s x 0x104, +0x58: live80 2026-12-14,
+//      0 -> 2 after the user's two stage-2 wins; 5 in the finished stage 1) against the stage record's required wins
+//      ([block +0x74] +0x40: 5 / 10 / 15 / 20 / 20; user: "Keep required wins"); opening stage #15, finished #1;
+//  (2) the bounty rank, MW's RequiredBounty gate: bin N is left for N - 1 once the total bounty reaches
+//      RequiredBounty[N] (mw::kRequiredBounty). MW's third gate (milestones) has no counterpart.
+// [Pursuit] FixedBlacklistRank 1-15 replaces both.
+struct CareerRankInfo { int stage = 0, counter = 0, required = 0, career = 15, bounty = 15, rank = 15; };
+CareerRankInfo ReadCareerRank() {
+    CareerRankInfo c;
+    for (c.bounty = 15; c.bounty > 1 && g_totalBounty >= mw::kRequiredBounty[c.bounty]; --c.bounty) {}
+    c.stage = Read<int>(0x862838);
+    if (c.stage <= 0) c.career = 15;
+    else if (c.stage > 5) c.career = 1;
+    else {
+        const BYTE* block = reinterpret_cast<const BYTE*>(0x8620A4 + c.stage * 0x104);
+        c.counter = *reinterpret_cast<const int*>(block + 0x58);   // races won in the stage
+        const BYTE* rec = *reinterpret_cast<BYTE* const*>(block + 0x74);
+        c.required = rec && !IsBadReadPtr(rec, 0x41) ? int(static_cast<signed char>(rec[0x40])) : 0;
+        const int step = c.required > 0 ? Clamp(c.counter * 3 / c.required, 0, 2) : 0;
+        c.career = 15 - 3 * (c.stage - 1) - step;
+    }
+    c.rank = std::max(c.career, c.bounty);
+    return c;
+}
+int BlacklistRank() {
+    if (g_cfg.fixedBlacklistRank >= 1) return Clamp(g_cfg.fixedBlacklistRank, 1, 15);
+    const CareerRankInfo c = ReadCareerRank();
+    static int logged = 0;
+    if (c.rank != logged) {
+        logged = c.rank;
+        Log("NF23 Blacklist rank #%d (career #%d: stage %d, counter %d of %d; bounty #%d: %lld): heat cap %d, heat 1 rise %.0f s",
+            c.rank, c.career, c.stage, c.counter, c.required, c.bounty, g_totalBounty, mw::kMaxOpenWorldHeat[c.rank],
+            mw::kHeat[0].escalation[std::min(c.rank, 14)] * mw::kHeat[0].timePerHeatLevel);
+    }
+    return c.rank;
+}
+// NF23 career text (user live81 2026-12-15: U2 terms, no Blacklist; "Two pages, 5 s each"): page 1 what the next U2
+// stage needs, page 2 the progress towards it. MW basis for the swap: its Milestone board shows the next goal every 5 s
+// (nfsmw FeMilestoneBoard.cpp, mScrollTimer >= 5.0). The next stage needs (1) the stage's required wins (stage record
+// +0x40, U2's own unlock) and (2) MW's bounty gate for the next stage's first rank R = 15 - 3 x stage: total bounty >=
+// RequiredBounty[R + 1] (ReadCareerRank's loop); stage 5's next is the career's end (rank 1, RequiredBounty[2]).
+std::string Thousands(long long v) {
+    std::string t = std::to_string(v);
+    for (int i = int(t.size()) - 3; i > 0; i -= 3) t.insert(size_t(i), ",");
+    return t;
+}
+void StageTexts(const CareerRankInfo& c, char* need, size_t needN, char* progress, size_t progressN) {
+    if (c.stage > 5) { strcpy_s(need, needN, "CAREER COMPLETE"); strcpy_s(progress, progressN, "CAREER COMPLETE"); return; }
+    int counter = c.counter, required = c.required;
+    if (c.stage <= 0) {   // the opening stage: its own block (stage 0) when U2 has a record for it
+        counter = Read<int>(0x8620A4 + 0x58);
+        const BYTE* rec = Read<const BYTE*>(0x8620A4 + 0x74);
+        required = rec && !IsBadReadPtr(rec, 0x41) ? int(static_cast<signed char>(rec[0x40])) : 0;
+    }
+    const int nextRank = std::max(1, 15 - 3 * std::max(c.stage, 0));
+    const long long bounty = nextRank < 15 ? mw::kRequiredBounty[nextRank + 1] : 0;
+    const std::string next = c.stage >= 5 ? std::string("CAREER END") : "STAGE " + std::to_string(c.stage + 1);
+    const std::string wins = c.stage <= 0 ? std::string("OPENING") : "STAGE " + std::to_string(c.stage);
+    std::string n = next + " NEEDS: ", p = "PROGRESS: ";
+    if (required > 0) {
+        n += std::to_string(required) + " " + wins + " WINS";
+        p += std::to_string(std::min(counter, required)) + " / " + std::to_string(required) + " WINS";
+    } else {
+        n += "THE " + wins + " RACES";
+        p += std::to_string(counter) + " WINS";
+    }
+    if (bounty > 0) {
+        n += ", BOUNTY " + Thousands(bounty);
+        p += ", BOUNTY " + Thousands(std::min<long long>(g_totalBounty, 999999999LL));
+    }
+    strcpy_s(need, needN, n.c_str());
+    strcpy_s(progress, progressN, p.c_str());
+}
+// The heat cap: MW's MaxOpenWorldHeat for the rank, never above [Pursuit] MaxHeat. The debug menu's career copy and
+// hidden tests (they set their own heat) keep MaxHeat alone; a hidden test with -careercap uses the career's cap.
+// NF23 per-car heat (user 2026-12-14: "personalizing your car and changing your car should imply in a Heat change, like
+// how MW does it"). MW keeps the heat per car (FECareerRecord::VehicleHeat, a float, nfsmw VehicleDB.hpp:407; a new car's
+// record starts at 0, FECareerRecord::Default) and, for each new visual part bought in the career, multiplies it by that
+// part's fecooling/default value (CarCustomizeManager::Checkout -> UpdateHeatOnVehicle, nfsmw CustomizeManager.cpp:494;
+// speed.exe 0x7AF330; mw::kFeCooling). Performance parts don't count. U2 adaptations:
+// - the car = the handle U2's 0x528600 builds the player's ride from: [0x863480] in the career ([0x850078] == 1), else
+//   [0x83AAB8] (hidden tests run in mode 2); 0x503510 on the stable 0x83AD90 finds the car whose +8 is it (stable dump
+//   2026-12-14: career garage slots 319A8CA1..A5 flag 4, quick-race cars flag 2). Its heat is kept in the mod's Stats
+//   [CarHeat] (one Stats per install, as the rest). A slot now holding another model (sold, another bought) is a new car;
+// - U2's shops are front-end screens, so a bought part is seen on entering career free roam: the car's part in one of
+//   MW's slots (RideInfo +0x590 + slot x 4, the part's first DWORD) differs from the last time ([CarParts]); one change
+//   per slot = one part bought;
+// - MW's slots by name in U2's CarSlotID (NFSU2Unlimiter CarSlotID.h); MW's back-room x 0.75 (Blacklist markers) has no
+//   U2 counterpart (x 1.0);
+// - heat below 1 (a car never chased, or cooled below 1) starts a pursuit at heat 1, as MW's lowest heat level;
+// - the first car seen after this arrived takes the install's saved heat ([Stats] Heat + HeatProgress); later new cars 0.
+// Hidden tests use a copy of the Stats file (NFSU2PursuitStats.bgtest.ini, kept between runs), never the career's.
+struct CoolSlot { int slot; float mw::FeCooling::* f; };
+const CoolSlot kCoolSlots[] = {
+    {12, &mw::FeCooling::NewSpoiler}, {9, &mw::FeCooling::NewHood}, {7, &mw::FeCooling::NewRoofScoop},   // ROOF
+    {29, &mw::FeCooling::NewRim}, {153, &mw::FeCooling::NewWindowTint}, {63, &mw::FeCooling::NewPaint},
+    {73, &mw::FeCooling::NewRimPaint}, {64, &mw::FeCooling::NewVinyl}, {5, &mw::FeCooling::NewBodyKit},
+    {127, &mw::FeCooling::NewBodyKit},   // MW: DECAL_LEFT_DOOR_LNUMBER (U2 DECAL_LEFT_DOOR_TEX6) shares the body kit case
+    {105, &mw::FeCooling::NewDecal}, {113, &mw::FeCooling::NewDecal},   // FRONT / REAR_WINDOW_TEX0
+    {121, &mw::FeCooling::NewDecal}, {122, &mw::FeCooling::NewDecal}, {123, &mw::FeCooling::NewDecal},   // LEFT_DOOR_TEX0-5
+    {124, &mw::FeCooling::NewDecal}, {125, &mw::FeCooling::NewDecal}, {126, &mw::FeCooling::NewDecal},
+    {129, &mw::FeCooling::NewDecal}, {130, &mw::FeCooling::NewDecal}, {131, &mw::FeCooling::NewDecal},   // RIGHT_DOOR_TEX0-5
+    {132, &mw::FeCooling::NewDecal}, {133, &mw::FeCooling::NewDecal}, {134, &mw::FeCooling::NewDecal},
+    {137, &mw::FeCooling::NewDecal}, {145, &mw::FeCooling::NewDecal}};   // LEFT / RIGHT_QUARTER_TEX0
+int g_carHandle = 0;     // the career car whose heat g_heat / g_heatFraction hold (0 = none yet)
+float g_carHeat = 0;     // MW's VehicleHeat of that car
+
+const char* CarStatsPath() {
+    if (!bgtest::On()) return g_statsPath;
+    static char path[MAX_PATH] = {};
+    if (!path[0]) {
+        strcpy_s(path, g_statsPath);
+        if (char* dot = strrchr(path, '.')) *dot = 0;
+        strcat_s(path, ".bgtest.ini");
+        CopyFileA(g_statsPath, path, TRUE);   // kept between hidden runs (delete it to start again from the career's)
+    }
+    return path;
+}
+void CarHeatToLevels(float h) {
+    g_carHeat = h;
+    g_heat = h >= 1.0f ? Clamp(int(h), 1, 6) : 1;
+    g_heatFraction = h >= 1.0f ? Clamp(h - float(int(h)), 0.0f, 0.999f) : 0.0f;
+}
+float LevelsToCarHeat() {   // a car below heat 1 keeps its value until a pursuit raises it
+    if (g_heat == 1 && g_heatFraction == 0.0f && g_carHeat < 1.0f) return g_carHeat;
+    return float(g_heat) + g_heatFraction;
+}
+void SaveCarHeat() {
+    if (!g_carHandle || g_test.active) return;
+    g_carHeat = LevelsToCarHeat();
+    char key[16], buf[32];
+    sprintf_s(key, "%08X", unsigned(g_carHandle));
+    sprintf_s(buf, "%.6f", g_carHeat);
+    WritePrivateProfileStringA("CarHeat", key, buf, CarStatsPath());
+}
+// NF23 (user 2026-12-14: "Yes, port them"): MW's heat cuts for every car in the stable (AdjustStableHeat_EventWin /
+// _EvadePursuit, nfsmw VehicleDB.cpp; FECareerRecord::AdjustHeatOnEventWin / OnEvadePursuit x pursuitlevels/default
+// EventWinHeatAdjust 0.94 / EvadeSuccessHeatAdjust 0.95, mw_tables.h). Callers (speed.exe): the stable loops 0x590260
+// (event win, layout +0x84) from the race-result handler 0x611850 (0x611C17) and 0x590160 (evade, +0xA8) from
+// AICopManager::PursuitIsEvaded (0x411211; nfsmw AICopManager.cpp:1699). The driven car: MW's evade cut changes its
+// record, but ~AIVehicleHuman (nfsmw AIVehicle.cpp:214-236) writes the live perpetrator heat over the record when the car
+// leaves the world, so the evade cut stays on the other cars only; the race-win cut reaches the car it was won with (it
+// starts free roam from its record). MilestoneComplete (loop 0x5901E0, no caller found) has no U2 counterpart.
+// U2 adaptations: the stable = the cars in [CarHeat]; a career race win = U2's races won in stages 1-5 (stage blocks
+// +0x58, NF23) rising between two free-roam entries, one cut per win.
+void CutStableHeat(float f, int times, bool current, const char* why) {
+    if (g_test.active || times <= 0) return;
+    const char* path = CarStatsPath();
+    static char sect[16384];
+    if (!GetPrivateProfileSectionA("CarHeat", sect, sizeof(sect), path)) sect[0] = sect[1] = 0;
+    std::vector<std::pair<std::string, float>> cars;
+    for (const char* e = sect; *e; e += strlen(e) + 1)
+        if (const char* eq = strchr(e, '=')) cars.push_back({std::string(e, eq), float(atof(eq + 1))});
+    char cur[16];
+    sprintf_s(cur, "%08X", unsigned(g_carHandle));
+    const float m = powf(f, float(times));
+    int n = 0;
+    for (const auto& c : cars) {
+        if (g_carHandle && c.first == cur) continue;
+        char buf[32];
+        sprintf_s(buf, "%.6f", c.second * m);
+        WritePrivateProfileStringA("CarHeat", c.first.c_str(), buf, path);
+        ++n;
+    }
+    float was = 0, now = 0;
+    if (current && g_carHandle) {
+        was = LevelsToCarHeat();
+        CarHeatToLevels(was * m);
+        SaveCarHeat();
+        now = g_carHeat;
+    }
+    Log("NF23 stable heat cut (%s): x %.2f ^ %d = x %.3f on %d other car(s)%s; driven car %s %.3f -> %.3f", why, f, times, m, n,
+        current ? "" : " (driven car kept: MW writes its live heat back)", cur, was, now);
+}
+int CareerStageWins() {
+    int w = 0;
+    for (int s = 1; s <= 5; ++s) w += Read<int>(0x8620A4 + s * 0x104 + 0x58);
+    return w;
+}
+// On entering career free roam: the car's own heat, MW's race-win cuts, then MW's cooling for each part changed.
+void CarHeatOnEnter() {
+    if (g_test.active || Read<int>(kRaceType) != 0 || g_mode != Mode::Idle || !g_playerCar) return;
+    const int handle = Read<int>(Read<int>(0x850078) == 1 ? 0x863480 : 0x83AAB8);   // as 0x528600
+    const BYTE* ride = ReadAt<const BYTE*>(g_playerCar, 0x10);
+    if (!handle || !ride || IsBadReadPtr(ride + 0x590, 154 * 4)) return;
+    const char* path = CarStatsPath();
+    char key[16], buf[2048];
+    sprintf_s(key, "%08X", unsigned(handle));
+    const int model = *reinterpret_cast<const int*>(ride);   // U2 car type
+    char tagModel[24];
+    sprintf_s(tagModel, "T:%d;", model);
+    GetPrivateProfileStringA("CarParts", key, "", buf, sizeof(buf), path);
+    const bool otherModel = buf[0] && strncmp(buf, tagModel, strlen(tagModel)) != 0;
+    if (handle != g_carHandle || otherModel) {
+        if (handle != g_carHandle) SaveCarHeat();
+        float h = 0.0f;
+        const char* from = otherModel ? "another model in this garage slot: new car (MW: 0)" : "new car (MW: 0)";
+        char sect[64];
+        if (otherModel) WritePrivateProfileStringA("CarParts", key, nullptr, path);
+        else if (GetPrivateProfileStringA("CarHeat", key, "", buf, sizeof(buf), path) > 0) { h = float(atof(buf)); from = "saved"; }
+        else if (!g_carHandle && GetPrivateProfileSectionA("CarHeat", sect, sizeof(sect), path) == 0) {
+            h = float(g_heat) + g_heatFraction; from = "the install's heat (first car)";
+        }
+        g_carHandle = handle;
+        CarHeatToLevels(h);
+        SaveCarHeat();
+        Log("NF23 car heat: car %s heat %.3f (%s) -> pursuit heat %d + %.3f", key, h, from, g_heat, g_heatFraction);
+    }
+    {   // MW's race-win cut: U2's career race wins since the last free-roam entry (-dbcarwin: one more, hidden tests)
+        const int wins = CareerStageWins() + (bgtest::On() && strstr(GetCommandLineA(), "-dbcarwin") ? 1 : 0);
+        const int saved = GetPrivateProfileIntA("Stats", "CareerRaceWins", -1, path);
+        if (saved >= 0 && wins > saved && wins - saved <= 20) CutStableHeat(mw::kEventWinHeatAdjust, wins - saved, true, "career race win");
+        if (wins != saved) {
+            sprintf_s(buf, "%d", wins);
+            WritePrivateProfileStringA("Stats", "CareerRaceWins", buf, path);
+            Log("NF23 career race wins %d (was %d)", wins, saved);
+        }
+    }
+    // -dbcarpart SLOT (hidden tests): the stored part of SLOT reads as another, as if a new part were bought there
+    int forced = -1;
+    if (const char* a = strstr(GetCommandLineA(), "-dbcarpart ")) if (bgtest::On()) forced = atoi(a + 11);
+    const DWORD* const* slots = reinterpret_cast<const DWORD* const*>(ride + 0x590);
+    std::string now = tagModel;
+    for (const auto& c : kCoolSlots) {
+        char e[32];
+        sprintf_s(e, "%d:%08X;", c.slot, unsigned(slots[c.slot] ? slots[c.slot][0] : 0u));
+        now += e;
+    }
+    const bool known = GetPrivateProfileStringA("CarParts", key, "", buf, sizeof(buf), path) > 0;
+    if (known) {
+        float h = LevelsToCarHeat();
+        const float before = h;
+        int changed = 0;
+        for (const auto& c : kCoolSlots) {
+            char tag[8];
+            sprintf_s(tag, "%d:", c.slot);
+            const char* o = strstr(buf, tag);
+            const char* n = strstr(now.c_str(), tag);
+            if (o && (o == buf || o[-1] == ';') && n && (strncmp(o, n, strlen(tag) + 8) || c.slot == forced)) {
+                h *= mw::kFeCooling.*c.f;
+                ++changed;
+                Log("NF23 car heat: new part in slot %d (%.8s -> %.8s) x %.2f", c.slot, o + strlen(tag), n + strlen(tag), mw::kFeCooling.*c.f);
+            }
+        }
+        if (changed) {
+            CarHeatToLevels(h);
+            SaveCarHeat();
+            Log("NF23 car heat: %d new part(s): %.3f -> %.3f, pursuit heat %d + %.3f", changed, before, h, g_heat, g_heatFraction);
+        }
+    }
+    WritePrivateProfileStringA("CarParts", key, now.c_str(), path);
+}
+// NF23 shop heat meter (user live81 2026-12-15: "The heat reduction does not display in the garage like in MW"). MW: the
+// customize screens show CustomizeMeter with current = GetActualHeat (the car record's heat) and preview = GetCartHeat
+// (the record's heat x fecooling of the highlighted part when it differs from the installed one and of every cart item,
+// nfsmw CustomizeManager.cpp), only in the career (0x9EA22E0B hidden otherwise). U2 (speed2.exe): a shop visit fills
+// two RideInfos from the career car [0x863480] (0x520420): 0x8392C0 = the installed car (a purchase sets the part
+// there, copies it to the other and commits it to the car record, 0x503950; e.g. rims 0x567BAD) and 0x8389D0 = the
+// preview (the installed car + the highlighted part, the one on display); U2's Visual Rating meter
+// (UI_Menu_Asset_Reputation.fng, 0x55B1A0) rates exactly these two. U2 adaptations: U2 buys a part at once, so
+// current = the car's saved heat x MW's fecooling for each MW slot changed since the car last entered free roam
+// ([CarParts], what CarHeatOnEnter will cut there), preview = current x fecooling for each MW slot where the preview
+// differs from the installed car (the highlighted part, U2's counterpart of MW's selected part + cart).
+struct ShopHeat { float current = 0, preview = 0; int bought = 0, previewed = 0; };
+DWORD ShopPart(const BYTE* ride, int slot) {
+    const DWORD* p = *reinterpret_cast<const DWORD* const*>(ride + 0x590 + slot * 4);
+    return p && !IsBadReadPtr(p, 4) ? p[0] : 0u;
+}
+bool ReadShopHeat(ShopHeat& out) {
+    const int handle = Read<int>(0x863480);
+    const BYTE* installed = reinterpret_cast<const BYTE*>(0x8392C0);
+    const BYTE* preview = reinterpret_cast<const BYTE*>(0x8389D0);
+    if (!handle) return false;
+    static unsigned long long lastSig = 0;
+    static ShopHeat last;
+    unsigned long long sig = 1469598103934665603ULL ^ unsigned(handle) ^ (unsigned long long)(unsigned(*reinterpret_cast<const int*>(installed))) << 32;
+    for (const auto& c : kCoolSlots) {
+        sig = (sig ^ ShopPart(installed, c.slot)) * 1099511628211ULL;
+        sig = (sig ^ ShopPart(preview, c.slot)) * 1099511628211ULL;
+    }
+    sig ^= (unsigned long long)(g_carHandle == handle ? unsigned(LevelsToCarHeat() * 1000.0f) : 0u) << 20;
+    if (sig == lastSig) { out = last; return true; }
+    lastSig = sig;
+    const char* path = CarStatsPath();
+    char key[16], buf[2048], tagModel[24], sect[64];
+    sprintf_s(key, "%08X", unsigned(handle));
+    sprintf_s(tagModel, "T:%d;", *reinterpret_cast<const int*>(installed));
+    GetPrivateProfileStringA("CarParts", key, "", buf, sizeof(buf), path);
+    const bool otherModel = buf[0] && strncmp(buf, tagModel, strlen(tagModel)) != 0;
+    float h = 0.0f;   // as CarHeatOnEnter takes the car's heat
+    if (otherModel) h = 0.0f;
+    else if (handle == g_carHandle) h = LevelsToCarHeat();
+    else if (GetPrivateProfileStringA("CarHeat", key, "", sect, sizeof(sect), path) > 0) h = float(atof(sect));
+    else if (!g_carHandle && GetPrivateProfileSectionA("CarHeat", sect, sizeof(sect), path) == 0) h = float(g_heat) + g_heatFraction;
+    ShopHeat r;
+    const float saved = h;
+    if (buf[0] && !otherModel)
+        for (const auto& c : kCoolSlots) {
+            char tag[8], now[12];
+            sprintf_s(tag, "%d:", c.slot);
+            sprintf_s(now, "%08X", unsigned(ShopPart(installed, c.slot)));
+            const char* o = strstr(buf, tag);
+            if (o && (o == buf || o[-1] == ';') && strncmp(o + strlen(tag), now, 8)) { h *= mw::kFeCooling.*c.f; ++r.bought; }
+        }
+    r.current = h;
+    for (const auto& c : kCoolSlots)
+        if (ShopPart(preview, c.slot) != ShopPart(installed, c.slot)) { h *= mw::kFeCooling.*c.f; ++r.previewed; }
+    r.preview = h;
+    if (r.bought != last.bought || r.previewed != last.previewed || r.current != last.current || r.preview != last.preview)
+        Log("NF23 shop heat meter: car %s heat %.3f%s, %d part(s) bought since free roam -> current %.3f; %d previewed -> %.3f",
+        key, saved, otherModel ? " (another model: new car)" : "", r.bought, r.current, r.previewed, r.preview);
+    out = last = r;
+    return true;
+}
+void DrawShopHeatMeter() {
+    static DWORD lastTick = GetTickCount();
+    const DWORD now = GetTickCount();
+    const float dt = std::min(0.1f, float(now - lastTick) / 1000.0f);
+    lastTick = now;
+    if (!g_cfg.enabled || !MwHud() || !mwhud::ShopHeatReady()) return;
+    // -bgtest -dbshopheat: the meter in career free roam with set values (current 2.55, then a 2.20 preview), -shots
+    const bool test = bgtest::On() && strstr(GetCommandLineA(), "-dbshopheat") && Read<int>(kGameFlowManager) == 6 && g_active;
+    ShopHeat h;
+    static double testFrom = -1.0;
+    if (test) {
+        if (testFrom < 0) testFrom = g_now;
+        const double t = g_now - testFrom;
+        h.current = 2.55f;
+        h.preview = t < 4.0 ? 2.55f : t < 8.0 ? 2.20f : 1.75f;
+        static int shots = 0;
+        static const double at[] = {3.0, 6.0, 10.0};
+        if (shots < 3 && t >= at[shots] && strstr(GetCommandLineA(), "-shots")) {
+            char path[48];
+            sprintf_s(path, "scripts\\shot_shopheat_%02d.bmp", shots++);
+            overlay::RequestShot(path);
+            Log("NF23 shop heat meter test shot %s: current %.2f preview %.2f", path, h.current, h.preview);
+        }
+    } else {
+        if (Read<int>(kGameFlowManager) == 6 || Read<int>(0x850078) != 1) return;   // MW: career only
+        const auto shown = reinterpret_cast<char(__cdecl*)(const char*)>(0x52CF60);
+        if (!shown("UI_Menu_Asset_Reputation.fng")) return;
+        // live82 (user: "The icon overlaps the menus"): the overlay draws over U2's screens, so it steps aside while one
+        // of U2's dialogs (FrontB's dialog packages) is up, as the meter would sit under it in MW
+        for (const char* d : {"GenericDialog.fng", "GenericDialog_SMALL.fng", "GenericDialog_MED.fng", "GenericDialog_LARGE.fng",
+                              "GenericDialog_Animate_SMALL.fng", "GenericDialog_Animate_MED.fng", "GenericDialog_Animate_LARGE.fng",
+                              "GenericDialog_ThreeButton.fng", "HelpDialog_SMALL.fng", "HelpDialog_MED.fng", "HelpDialog_LARGE.fng",
+                              // live83 (user: it still covered the Save/Load overwrite question): U2's memory card screens
+                              // and its remaining dialog packages (names from SPEED2_DEV.EXE)
+                              "MC_Background.fng", "MC_Main.fng", "MC_List.fng", "MC_Bootup.fng", "GenericDialog_Small.fng",
+                              "GenericerDialog.fng", "MU_UG_InGameDialogBox.fng", "UI_SponsorPopup.fng"})
+            if (shown(d)) return;
+        if (!ReadShopHeat(h)) return;
+    }
+    // placement (U2 adaptation; live82: under the panel it covered U2's own items): MW's ring (centre 220,-58 of its
+    // 640x480 screen) with its "x" plate (right edge 304) at 75 %, in the empty space left of U2's Visual Rating panel
+    // (U2 FE 180..291 x -87..-38, rows at -78 / -51), the plate ending at FE 172. U2's front end is 4:3, centred.
+    const float scale = 0.75f, right = 172.0f, rowY = -62.0f;
+    mwhud::DrawShopHeat(h.current, h.preview, 241.0f, -58.0f,
+                        overlay::Width() * 0.5f + (right - (304.0f - 241.0f) * scale) * u2hud::ScaleX(),
+                        overlay::Height() * 0.5f + rowY * u2hud::ScaleY(), scale, dt);
+}
+int MaxHeat() {
+    if (g_test.active || (bgtest::On() && !strstr(GetCommandLineA(), "-careercap"))) return g_cfg.maxHeat;
+    return std::max(1, std::min(g_cfg.maxHeat, mw::kMaxOpenWorldHeat[BlacklistRank()]));
+}
+
 float EscalationTime() {
-    int bin = Clamp(g_cfg.blacklistRank, 1, 15);
+    int bin = BlacklistRank();
     const mw::HeatLevel& h = H();
     return h.escalation[std::min(bin, 14)] * h.timePerHeatLevel * g_cfg.heatEscalationScale;
 }
@@ -3508,6 +3879,7 @@ bool MwImpactDamage(Cop& c, const Vec3& dvWorld, const void* other, const Vec3& 
 // record as unserved infractions and is billed again on the next ticket (MW would add an impound strike).
 int g_ticketFine = 0, g_ticketCount = 0, g_unservedFines = 0, g_unservedCount = 0;
 void SaveTotals();
+void SaveCarHeat();
 void PayTicket() {
     int* wallet = reinterpret_cast<int*>(kCareerCash);
     int total = g_ticketFine + g_unservedFines;
@@ -3525,15 +3897,19 @@ void SaveTotals() {
         Log("DB1 session: mod Stats persistence suppressed (sandbox remains active)");
         return;
     }
+    // hidden tests write the Stats copy (CarStatsPath), never the career's (2026-12-14: a forced escape had set the
+    // user's saved heat 3 to 2)
+    const char* statsPath = CarStatsPath();
     char buf[32];
     sprintf_s(buf, "%lld", g_totalBounty);
-    WritePrivateProfileStringA("Stats", "TotalBounty", buf, g_statsPath);
+    WritePrivateProfileStringA("Stats", "TotalBounty", buf, statsPath);
     sprintf_s(buf, "%d", g_heat);
-    WritePrivateProfileStringA("Stats", "Heat", buf, g_statsPath);
+    WritePrivateProfileStringA("Stats", "Heat", buf, statsPath);
     // P10: MW keeps the car's heat as a float in the career record (FECareerRecord::SetVehicleHeat(float), nfsmw
     // VehicleDB.hpp:383), so the fraction towards the next level survives a reload. U2 adaptation: the mod's Stats.
     sprintf_s(buf, "%.6f", g_heatFraction);
-    WritePrivateProfileStringA("Stats", "HeatProgress", buf, g_statsPath);
+    WritePrivateProfileStringA("Stats", "HeatProgress", buf, statsPath);
+    SaveCarHeat();   // NF23: the car's own heat
     sprintf_s(buf, "%d", g_unservedFines);
     WritePrivateProfileStringA("Stats", "UnservedFines", buf, g_statsPath);
     sprintf_s(buf, "%d", g_unservedCount);
@@ -3599,7 +3975,7 @@ void StartPursuit(int infraction, const CarInfo* spotter) {
     g_cts = CostCounters{};   // P12: AIPursuit ctor (cost-to-state counters 0)
     g_stats.start = g_now;
     g_pursuitTime = 0;   // AIPursuit ctor (nfsmw AIPursuit.cpp:610)
-    g_heat = Clamp(g_heat, 1, g_cfg.maxHeat);
+    g_heat = Clamp(g_heat, 1, MaxHeat());   // NF23: MW's AIPursuit clamps the heat to mMaximumHeat (:1687)
     g_bustTimer = g_loseSight = 0;
     g_hiddenZoneTime = g_hzTimer = 0; g_hzWasIn = g_hidden = false;
     g_sinceSeen = -5.0f;   // MW AIPursuit ctor 0x442D00: +0x168 = -5 (P10)
@@ -3745,6 +4121,7 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
         Radio("DISPATCH: ALL UNITS, CALL OFF THE SEARCH. SUSPECT HAS ESCAPED.");
         Voice(chatter::EVADED);
         g_totalBounty += g_stats.bounty;
+        if (Read<int>(kRaceType) == 0) CutStableHeat(mw::kEvadeSuccessHeatAdjust, 1, false, "evaded pursuit");   // NF23
         if (g_cfg.bountyCashPercent > 0) {
             int cash = g_stats.bounty * g_cfg.bountyCashPercent / 100;
             *reinterpret_cast<int*>(kCareerCash) += cash;
@@ -8200,15 +8577,19 @@ void UpdatePursuit(float dt) {
 
     UpdateHiding(dt, holdTimers);
 
+    // NF23: MW's AIPursuit::Update clamps the heat between its base and mMaximumHeat every update (nfsmw AIPursuit.cpp:1687)
+    if (g_mode != Mode::Idle && g_heat > MaxHeat()) { g_heat = MaxHeat(); g_heatFraction = 0; }
+
     if (g_mode == Mode::Pursuit) {
         g_evadeMeter = 0;   // (outside search mode)
         const int previousHeat = g_heat;
         const float previousFraction = g_heatFraction, heatPeriod = std::max(EscalationTime(), 0.001f);
         // MW 0x443CAB excludes search; 0x443DB3 adds dt / (TimePerHeatLevel * bin multiplier)
         // to the car heat float. Carry the fraction across integer rises and subsequent pursuits.
-        if (g_heat < g_cfg.maxHeat && (!g_test.active || !g_test.heatLock))
+        const int maxHeat = MaxHeat();   // NF23
+        if (g_heat < maxHeat && (!g_test.active || !g_test.heatLock))
             g_heatFraction += dt / heatPeriod;
-        while (g_heat < g_cfg.maxHeat && g_heatFraction >= 1.0f) {
+        while (g_heat < maxHeat && g_heatFraction >= 1.0f) {
             g_heat++;
             g_heatFraction -= 1.0f;
             ResetEngagement();   // 0x42EBF0: a heat rise resets the pursuit's pool (IPursuit vt+0x138)
@@ -8217,7 +8598,7 @@ void UpdatePursuit(float dt) {
             // (P9: the heat jump line is MW's, from the native speech director's 0x71D080 reading g_heat + fraction)
             Log("heat %d, next level in %.0f s", g_heat, EscalationTime());
         }
-        if (g_heat >= g_cfg.maxHeat) g_heatFraction = 0;
+        if (g_heat >= maxHeat) g_heatFraction = 0;
         if (g_heat != previousHeat) Log("P10 heat advance: before=%d+%.8f dt=%.8f period=%.3f after=%d+%.8f",
             previousHeat, previousFraction, dt, heatPeriod, g_heat, g_heatFraction);
         const mw::HeatLevel& h = H();
@@ -9573,9 +9954,11 @@ void Tick(bool logic) {
         g_lastSim = -1;
         return;
     }
-    if (!g_active) { Log("entered gameplay, race type %d", Read<int>(kRaceType)); g_logTableSoon = true; }
+    static bool carHeatPending = false;   // NF23: the career car's own heat, once per entry
+    if (!g_active) { Log("entered gameplay, race type %d", Read<int>(kRaceType)); g_logTableSoon = true; carHeatPending = true; }
     g_active = true;
     if (player != g_playerCar) { g_playerCar = player; g_havePlayerSample = false; g_test.triggerArmed = 0; }
+    if (carHeatPending) { carHeatPending = false; CarHeatOnEnter(); }
     UpdateStopShort();   // the units of a bust (MW AIGoalStopShort)
     if (TickDebugPreview()) return; // service loader/fades even while its owned pause holds simulation
     // Arrest preparation owns a world pause: service it from real/render frames before
@@ -10912,7 +11295,7 @@ void DrawMostWantedHud() {
     mwhud::State st{};
     st.show = true;
     st.pursuit = g_mode != Mode::Idle;
-    float progress = g_heat < g_cfg.maxHeat ? Clamp(g_heatFraction, 0.0f, 0.999f) : 0.0f;
+    float progress = g_heat < MaxHeat() ? Clamp(g_heatFraction, 0.0f, 0.999f) : 0.0f;
     st.heat = float(g_heat) + progress;
     if (g_mode == Mode::Cooldown) {
         st.meter = -1.0f;
@@ -11000,6 +11383,40 @@ void DrawMostWantedHud() {
     if (st.custom && !mwhud::ShowingResults()) customhud::Draw(st);   // NF21: the user's own layout over MW's state
 }
 
+// NF23 (user 2026-12-14, "A, HUD text"; live81 2026-12-15: U2 terms, two pages of 5 s): the career status for 10 s
+// in career free roam on entering it, after a pursuit (once its results are gone) and when the rank changes
+// (customhud::DrawCareerStatus).
+void DrawCareerStatus() {
+    static bool wasFree = false;
+    static int lastRank = 0;
+    static double from = -100.0;
+    const bool free = g_mode == Mode::Idle && Read<int>(kRaceType) == 0 && !g_pendingShop.active &&
+                      !(MwHud() && mwhud::ResultsWaiting()) && !(g_summary.show && g_now <= g_summary.until);
+    const int rank = BlacklistRank();
+    if (free && (!wasFree || rank != lastRank)) from = g_now;
+    wasFree = free;
+    if (free) lastRank = rank;
+    const double age = g_now - from;
+    if (!free || age > 10.0) return;
+    const CareerRankInfo c = ReadCareerRank();
+    customhud::CareerStatus b;
+    b.stage = c.stage;
+    b.heatCap = std::max(1, std::min(g_cfg.maxHeat, mw::kMaxOpenWorldHeat[rank]));
+    b.bounty = g_totalBounty;
+    if (g_cfg.fixedBlacklistRank >= 1) {
+        strcpy_s(b.need, "FIXED HEAT RANK (FixedBlacklistRank)");
+        strcpy_s(b.progress, b.need);
+    } else StageTexts(c, b.need, sizeof(b.need), b.progress, sizeof(b.progress));
+    static double logged = -1.0;
+    if (logged != from) {
+        logged = from;
+        Log("NF23 career status: stage %d (rank #%d), heat limit %d, bounty %lld | %s | %s", b.stage, rank, b.heatCap, b.bounty,
+            b.need, b.progress);
+    }
+    const float a = float(Clamp(age / 0.3, 0.0, 1.0) * Clamp((10.0 - age) / 0.6, 0.0, 1.0));
+    customhud::DrawCareerStatus(b, a, float(age));
+}
+
 void DrawGame() {
     // Quit-to-Crib can free the world between this frame's Tick and Present. Do not
     // read cached car/body pointers during our native pause/garage transition.
@@ -11034,6 +11451,7 @@ void DrawGame() {
     if (g_cfg.minimap && !pursuitcam::HudHeld()) DrawMinimap(s);   // NF14: U2's minimap is hidden with its HUD
     if (g_cfg.mwHud && mwhud::Ready()) DrawMostWantedHud();
     else if (g_mode != Mode::Idle) DrawPursuitBoard(s);
+    DrawCareerStatus();
     DrawMessages(s);
     DrawSummary(s);
     arrest::DrawTransition();
@@ -11288,6 +11706,7 @@ void Draw() {
     if (g_cfg.enabled) DrawMwIcons();
     if (g_cfg.enabled) DrawMwParticles();
     DrawGame();
+    __try { DrawShopHeatMeter(); } __except (EXCEPTION_EXECUTE_HANDLER) {}   // NF23: MW's heat meter in U2's shops
     photomode::Draw();   // NF17: "not available" note after a refused photo mode key
     DrawTestControls(UiScale() * g_cfg.hudScale);
     if (GetTickCount() < g_entryBlockedUntil)

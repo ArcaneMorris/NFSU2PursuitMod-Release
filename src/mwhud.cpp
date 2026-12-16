@@ -97,6 +97,7 @@ std::vector<InfrLog> g_infrLog;
 Obj* BarAt(int i) { Obj* b[6] = {barA0, barA4, pulseA8, barAC, barB0, barCool}; return i >= 0 && i < 6 ? b[i] : nullptr; }
 // bust camera and results page
 int g_bustPkg = -1, g_resPkg = -1, g_ticketPkg = -1, g_rewardPkg = -1;
+int g_shopPkg = -1;   // NF23: MW's CustomizeParts.fng (its heat meter only)
 bool g_rewardsOn = false, g_resInfractions = false;
 int g_rewardItem = -1, g_rewardSum = 0, g_timeBounty = 0, g_copsBounty = 0;
 uint32_t g_rewardPos = 0;   // the flying icon's POS script for the current item
@@ -526,6 +527,16 @@ bool Init(const char* mwDir) {
     mwfe::SetEventSink(OnScreenEvent);
     g_ticketPkg = mwfe::Load(mwDir, "Infractions.fng");
     for (int pk : {g_bustPkg, g_resPkg, g_rewardPkg, g_ticketPkg}) mwfe::SetActive(pk, false);   // until shown
+    // NF23: MW's customize heat meter (DrawShopHeat); its "HEAT_X%.0f" textures (MW swaps them at runtime)
+    g_shopPkg = mwfe::Load(mwDir, "CustomizeParts.fng");
+    if (g_shopPkg >= 0) {
+        mwfe::SetActive(g_shopPkg, false);   // runs only while U2's shop screen is up
+        for (int i = 1; i <= 5; ++i) {
+            char t[16];
+            sprintf_s(t, "HEAT_X%d", i);
+            mwfe::LoadTexture(mwDir, t);
+        }
+    }
     mwfe::LoadTexture(mwDir, "BUSTED_ENG");   // the ticket's stamp, which MW swaps in at runtime (GLOBAL\DYNTEX.BIN)
     g_rvmTex = mwfe::LoadTexture(mwDir, "RVM");            // NF9 MW mirror (GLOBAL\InGameA.bun)
     g_rvmMaskTex = mwfe::LoadTexture(mwDir, "RVM_MASK");
@@ -554,6 +565,60 @@ bool Init(const char* mwDir) {
     }
     g_ready = true;
     return true;
+}
+
+// NF23 (user live81 2026-12-15, "The heat reduction does not display in the garage like in MW"): MW's
+// CustomizeMeter::Draw (nfsmw CarCustomize.cpp:252, speed.exe 0x7A5AA0) on MW's own meter objects: the heat icon shows
+// "HEAT_X%.0f" of the stage holding the preview heat (stage size 1 from MW's Min 1, at most x5), the zoom copy plays
+// 0x209C24 when the preview changes, and the ten HEAT_BASE_LED_n cover the preview's stage in tenths: OFF (0xCCFA) at or
+// above the current heat, COOL (0x13FF6C) between the preview and the current heat (what the part takes off), ON (0x63C)
+// below the preview. MW sets the scripts on each Draw (called when the values change); here when a LED's state changes.
+void SyncActive();
+bool ShopHeatReady() { return g_ready && g_shopPkg >= 0 && mwfe::Find(g_shopPkg, 0xF2492598); }
+void DrawShopHeat(float current, float preview, float pivotX, float pivotY, float x, float y, float scale, float dt) {
+    if (!ShopHeatReady()) return;
+    static Obj *group = nullptr, *multiplier = nullptr, *zoom = nullptr, *leds[10] = {};
+    static float previousPreview = -1.0f;
+    if (!group) {
+        group = mwfe::Find(g_shopPkg, 0xF2492598);
+        multiplier = mwfe::Find(g_shopPkg, 0x5FFEE1D8);   // FEObj_HeatX
+        zoom = mwfe::Find(g_shopPkg, 0xE637955C);         // FEObj_HeatXZOOM
+        int found = 0;
+        for (int i = 0; i < 10; ++i) {
+            char n[32];
+            sprintf_s(n, "HEAT_BASE_LED_%d", i + 1);
+            leds[i] = mwfe::Find(g_shopPkg, mwfe::Hash(n));
+            found += leds[i] != nullptr;
+        }
+        Log("NF23 shop heat meter: MW CustomizeParts.fng group %p, HEAT_X %p / zoom %p, %d of 10 LEDs", static_cast<void*>(group),
+            static_cast<void*>(multiplier), static_cast<void*>(zoom), found);
+    }
+    current = fminf(fmaxf(current, 1.0f), 5.0f);   // MW: SetCurrent / SetPreview clamp to [Min, Max]
+    preview = fminf(fmaxf(preview, 1.0f), 5.0f);
+    float stageBottom = 1.0f, stage = 1.0f;
+    while (preview - stageBottom >= 1.0f) { stage += 1.0f; stageBottom += 1.0f; }
+    stage = fminf(stage, 5.0f);
+    char tex[16];
+    sprintf_s(tex, "HEAT_X%.0f", stage);
+    mwfe::SetTexture(multiplier, tex);
+    mwfe::SetTexture(zoom, tex);
+    if (preview != previousPreview && previousPreview >= 0.0f) mwfe::SetScript(zoom, 0x209C24);
+    previousPreview = preview;
+    for (int i = 0; i < 10; ++i) {
+        const float segment = stageBottom + 0.1f * float(i);
+        const uint32_t script = segment + 0.0005f >= current ? 0xCCFAu : segment + 0.0005f >= preview ? 0x13FF6Cu : 0x63Cu;
+        if (leds[i] && !mwfe::IsScript(leds[i], script)) mwfe::SetScript(leds[i], script);
+    }
+    // only this screen runs: the in-game ones keep their state while a shop is up
+    mwfe::SetActive(g_hud, false);
+    for (int pk : {g_bustPkg, g_resPkg, g_rewardPkg, g_ticketPkg}) mwfe::SetActive(pk, false);
+    mwfe::SetActive(g_shopPkg, true);
+    mwfe::Update(dt);
+    mwfe::SetActive(g_shopPkg, false);
+    mwfe::SetActive(g_hud, true);
+    SyncActive();
+    Obj* roots[] = {group};
+    mwfe::DrawPlaced(roots, 1, pivotX, pivotY, x, y, scale);
 }
 
 bool Ready() { return g_ready; }
