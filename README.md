@@ -5,25 +5,31 @@ Need for Speed: Most Wanted (2005) police pursuits in Need for Speed: Undergroun
 The mod ports Most Wanted's pursuit system into Underground 2 PC v1.2. Where possible it ports Most Wanted's own
 code and data directly; every place where Underground 2 needs an adaptation is named in the source.
 
-**Status: work in progress.** Releases are playtested, but expect bugs; each release's notes say what changed and
-what hasn't been playtested yet. The latest version is on the [Releases](../../releases) page.
+**Status: work in progress.** Expect bugs. Most of the mod is playtested; each release's notes say what changed and
+what hasn't been fully playtested yet. The latest version is on the [Releases](../../releases) page.
 
 ## Features
 
 - Most Wanted's cop cars with their drivers and cabins, heat levels and cop AI, including Rhino SUVs. At heat 6, late
-  in the career, federal Corvettes, supercharged K-9 SUVs and Sergeant Cross join the chase.
+  in the career, federal Corvettes, supercharged K-9 SUVs and Sergeant Cross join the chase. Corvette units use nitrous.
+- Heat that follows your Underground 2 career: it tops out at 2 in stage 1 and at 6 in stage 5. In free roam, the text
+  under the Bank box shows your stage, bounty and heat limit, and what the next stage needs.
+- Each car keeps its own heat. New visual parts cool a car down, and so do race wins and escapes in another car. The
+  shops show Most Wanted's heat meter with your heat before and after the parts you're looking at.
 - Police light bars, sirens and flashing headlights. Damaged cop cars smoke from the engine; wrecks smoke heavily.
 - The police are Bayview's: BPD shield and lettering on the cop cars, the arrest-scene officers, the ticket and the
   texts.
 - Roadblocks and spike strips, and Most Wanted's support strategies (Rhino rams, heavy roadblocks).
-- Pursuit breakers: ram their supports to drop them on the cops behind you; the loose pieces block cars.
-- Hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
+- 19 pursuit breakers around Bayview: ram their supports to drop them on the cops behind you; the loose pieces block
+  cars.
+- 17 hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
 - Most Wanted's bust and evade rules, infractions, bounty and fines, with the arrest scene and the results screens.
 - Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install. The radio describes your car
   by colour and make. An optional pursuit HUD of the mod's own (`MW_HUD = 0`) lays it out Carbon-style in Underground
   2's colours.
 - Most Wanted's screen effects: the flash when a chase starts or the heat rises, and the Speedbreaker's look.
-- Most Wanted's Speedbreaker and radar detector.
+- Most Wanted's Speedbreaker, which also slows down and deepens the sounds around you, and its radar detector.
+- Most Wanted's curved rear-view mirror in bumper and hood view (turn on Rearview in Underground 2's options).
 - Photo mode: the world stops, the HUD hides and a free camera flies around your car.
 - Optional upscaled UI pack (separate download): Underground 2's HUD, menus, minimap and world map, AI-upscaled.
 
@@ -36,7 +42,11 @@ what hasn't been playtested yet. The latest version is on the [Releases](../../r
 | ![Chase through an underpass](screenshots/chase-underpass.jpg) | ![A cop formation seen from above in photo mode](screenshots/formation-from-above.jpg) |
 | ![Spike strip roadblock in town](screenshots/spike-strip-roadblock.jpg) | ![Cop roadblock with the chase closing in](screenshots/roadblock-closing-in.jpg) |
 
-All taken in game with the mod's photo mode.
+All taken in game with the mod's photo mode. Below, the mod's own HUD (`MW_HUD = 0`) and the rear-view mirror:
+
+| | |
+|---|---|
+| ![The mod's own pursuit HUD](screenshots/custom-hud.jpg) | ![Most Wanted's rear-view mirror in hood view](screenshots/rearview-mirror.jpg) |
 
 ## Requirements
 
@@ -172,7 +182,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 |---|---|---|
 | `DebugMenu` | 0 | 1 = the F7 debug menu. The game then runs on a throwaway copy of your career that is not saved; set 0 to play normally |
 
-### NFSU2PursuitStats_<profile>.ini
+### `NFSU2PursuitStats_<profile>.ini`
 
 `[Stats]`: `TotalBounty`, `Heat`, `HeatProgress` (the share towards the next heat level), `UnservedFines` and
 `UnservedInfractions` (fines you didn't pay when busted). `[CarHeat]` keeps each of your career cars' own heat and
@@ -191,17 +201,20 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 
 ## Known limitations
 
-- No police helicopter and no Sergeant Cross yet.
+- No police helicopter yet.
 - The results screens show bounty and infractions, but no Blacklist milestones.
-- Some police radio lines are missing: jumps, location and off-road call-outs, and helicopter
+- Some police radio lines are missing: location and off-road call-outs, gas station explosions and helicopter
   lines. They need Most Wanted map data or features that Underground 2 doesn't have.
 - Most Wanted's radio has no word for some makes (Honda, Acura, Toyota except the Supra, Ford Focus, Hyundai, Infiniti,
   Peugeot, Hummer, Lincoln). Those cars are called a "sports car", as Most Wanted does for its own such cars.
-- A few Most Wanted pursuit breakers aren't in yet (gas station roof, drive-in, fishing house).
+- A few Most Wanted pursuit breakers are missing (gas station roof, drive-in, fishing house, strip mall sign). Some that
+  are in, such as the Hinkley sign, the sailboat and the amphitheatre light truss, have no spot in Bayview yet: you can
+  place them yourself with the debug menu.
 - The arrest scene plays where you were busted. Most Wanted moves it to a set spot on its own map, and Underground 2's
   map has no such spots. Arrest scene police vehicles that interact with the player or cop are buggy.
 - Pursuit units often hit each other and traffic.
-- Rhino rams end almost at once and are rare, a Most Wanted bug the mod keeps.
+- Rhino rams end almost at once, a Most Wanted bug the mod keeps. Rhinos can also start from side streets, as in Most
+  Wanted, and may hit a wall now and then.
 - A roadblock can stay where it is after the pursuit ends until you drive out of view, as in Most Wanted.
 
 ## Troubleshooting
@@ -222,7 +235,7 @@ right after the problem. Its first line names the mod version and build.
 | Mod | Status |
 |---|---|
 | [WidescreenFix](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/nfsu2) | used during development; the pursuit HUD follows its HUD layout and field of view |
-| FusionFix (the successor of WidescreenFix, by the same author) | supported since v0.8.1; the pursuit HUD follows its layout and its HUD aspect ratio option |
+| [FusionFix](https://github.com/ThirteenAG/WidescreenFixesPack) (the successor of WidescreenFix, by the same author) | supported since v0.8.1; the pursuit HUD follows its layout and its HUD aspect ratio option |
 | [NFSU2 Extra Options](https://github.com/ExOptsTeam/NFSU2ExOpts) | used during development |
 | NFSU2Fix | used during development |
 | Other mods | not tested; mods that change cops, traffic or the HUD may conflict |
