@@ -12,5 +12,6 @@ struct CopyMaterial { const char* source; unsigned int sourceHash; const char* c
 inline const CopyMaterial kCopMaterials[] = {
     {"HEADLIGHTREFLECTOR", 0xB51B3ACFu, "MW_HEADLIGHTREFLECTOR", 0x568D6452u, {2.0f, 1.0f, 1.0f, 1.0f, 2.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.200000018f, 1.0f, 1.0f, 1.0f, 0.200000018f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f}},   // MW +0xA0 0 1 dropped
     {"HEADLIGHTGLASS", 0xA6348EE3u, "MW_HEADLIGHTGLASS", 0x44806EE6u, {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.350000024f, 2.5f, 0.0f, 1.0f, 1.0f, 1.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f, 3.0f, 1.0f, 1.0f, 1.0f, 3.0f, 1.0f, 1.0f, 1.0f}},   // MW +0xA0 0 1 dropped
+    {"PLAINNOTHING", 0x010CB64Au, "MW_PLAINNOTHING", 0xF7CAB98Du, {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}},   // MW +0xA0 0 1 dropped
 };
 }  // namespace mwlightmats

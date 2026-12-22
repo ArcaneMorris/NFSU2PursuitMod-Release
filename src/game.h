@@ -10,7 +10,7 @@ namespace game {
 constexpr DWORD kGameFlowManager = 0x8654A4;  // int: 3 = frontend, 4/5 = loading, 6 = in game
 constexpr DWORD kPlayersByNumber = 0x8900AC;  // Player*[]; Player+4 = Car*
 constexpr DWORD kCarTable        = 0x89CCF8;  // Car*[22], filled by CarManager rebuild (0x5F0D20); moved by carpool.cpp
-constexpr int   kMaxCars         = 32;        // the car pool's limit (U2's own: 22)
+constexpr int   kMaxCars         = 64;        // the car pool's limit (U2's own: 22; P7: 32 -> 64)
 // The car table in use: carpool.cpp moves it to a 32-entry array when the car pool is on.
 extern void** g_carTable;
 // Non-zero freezes the simulation (the frame loop at 0x5813xx steps with dt 0 while it is set; U2's pause uses it).

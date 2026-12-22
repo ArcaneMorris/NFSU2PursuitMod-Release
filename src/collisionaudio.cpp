@@ -29,7 +29,9 @@
 //    0..10. cSampleWarpper::Play (PC 0x4C7A00): localVol = Volume - Random(RND_Vol), vol = (localVol x Params.Vol) >> 15;
 //    localPitch = Pitch - Random(|RND_Pitch|), pitch = localPitch x (4096 - DMix pitch) / 4096 (0x4C7AC2);
 //    Csis::AEMS_StichCollision(type, SampleIndex, vol, pitch, az, Offset, 0x7FFF, reverb, 25000, 0) (ctor 0x4AD8A0 clamps
-//    vol 0..0x7FFF, pitch 0..0x2000, az 0..0x10000, offset 0..4000). Update: vol = (localVol x Params.Vol) >> 15 each frame.
+//    vol 0..0x7FFF, pitch 0..0x2000, az 0..0x10000, offset 0..4000). Update (PC 0x4CAC10), each frame: vol = (localVol x
+//    Params.Vol) >> 15, pitch = localPitch clamped to 0..0x2000: the mixer's pitch only counts in the creation call, so
+//    the Speedbreaker doesn't slow these samples in MW. The pitch member is the sample player's rate, 0x1000 = x1.
 // The mixer (Dynamic_Mixer/NFSMixMap.cpp, SOUND\MixMaps\MAPOUTPUT.mxb state 7 eMM_COLLISION, read with tools/mixmap.py):
 // eVOL_COLLISION_SMOKABLE_WORLD = master channel 4 (MixData -7.00 dB) + its preset -1.77 dB + the 3D control 0x90070001
 // (camera distance and azimuth: quadrant 0 min 10 m / max 60 m, quadrants 1-3 10 / 25 m, SHAPE_DWN_ONE_MIN_EQPWR, silent
@@ -39,16 +41,15 @@
 //
 // U2 adaptations (missing information or U2 differences, named):
 // - AEMS_StichCollision is a native DSP patch (x86 code in Stich_Collision_MB.abk calling speed.exe's synth library);
-//   its pitch, offset, azimuth and reverb parameters are not decoded. Samples play at their recorded rate (MW's pitch
-//   parameter is 0 in normal play: DMix pitch 0 cents = 4096), the Offset is taken as a start delay in ms (the data sits
-//   on a 1/30 s grid: 0, 33, 67, 100 ... 400), mono, no reverb; resampled linearly onto one 44.1 kHz waveOut stream.
+//   its offset, azimuth and reverb parameters are not decoded. Samples play at Update's pitch from the start (the
+//   creation pitch, 0 in normal play, lasts until the first Update), the Offset is taken as a start delay in ms (the data
+//   sits on a 1/30 s grid: 0, 33, 67, 100 ... 400), mono, no reverb; resampled linearly onto one 44.1 kHz waveOut stream.
 // - No MW surfaces: only the "default" EffectLinkageRecord is used. The view is U2's player camera (eViews[1]), its
 //   forward stands in for SndCamera's averaged camera direction; U2's camera view index ([0x83AA74]: 0 bumper, 1 hood,
 //   2+ chase) stands in for MW's POV, unsmoothed.
 // - MW's MasterVol / SoundEffectsVol = U2's Master Volume and the player's Sound Effects Volume (mwmix).
 // - Mixer events on this channel not modelled: main events 10 Speech_Duck_Sml, 14 Cell-call ducker, 22 SndState-SFX,
-//   29 FlowState-Fade Out (the mod's speech and flow states are outside MW's mixer); Speedbreaker's pitch event only
-//   changes the (not applied) AEMS pitch.
+//   29 FlowState-Fade Out (the mod's speech and flow states are outside MW's mixer).
 // - Random(n) = a uniform integer in [0, n) (EAXSound::Random's generator not ported).
 #include "collisionaudio.h"
 #include "mw_collisionaudio.h"
@@ -92,7 +93,7 @@ struct Event {           // Sound::CollisionEvent + its CSTATE_Collision / SFXOb
 Event g_states[10];
 
 struct Voice {           // cSampleWarpper
-    int state = -1, sample = 0, priority = 0, localVol = 0, mwPitch = 0;
+    int state = -1, sample = 0, priority = 0, localVol = 0, pitch = 0x1000;
     int status = 0;      // 0 off, 1 queued, 2 playing
     float delay = 0;     // Offset (s) still to wait
     double pos = 0;      // read position in source frames
@@ -250,7 +251,7 @@ void FillBuffer(int16_t* out) {
         for (Voice& v : g_voices) {
             if (v.status == 0 || v.state < 0) continue;
             const std::vector<int16_t>& pcm = g_pcm[v.sample];
-            const double step = double(g_rate[v.sample]) / kOutRate;
+            const double step = double(g_rate[v.sample]) / kOutRate * v.pitch / 4096.0;
             const int vol = (v.localVol * g_states[v.state].paramsVol) >> 15;   // cSampleWarpper::Update
             const float gain = std::max(0, std::min(0x7FFF, vol)) / 32767.0f;
             for (int i = 0; i < kBufFrames; ++i) {
@@ -394,18 +395,18 @@ void Hit(const char* smackable, int action, uint32_t actor, uint32_t actee, floa
         v.state = s; v.sample = r.sample; v.priority = r.priority; v.status = 1;
         v.localVol = r.rndVol ? int(r.vol) - Random(r.rndVol) : int(r.vol);
         const int localPitch = r.rndPitch ? int(r.pitch) - Random(abs(r.rndPitch)) : int(r.pitch);
-        v.mwPitch = int(float(localPitch) * float(4096 - 4096) * (1.0f / 4096.0f));   // DMix pitch 0 cents -> 4096
+        v.pitch = std::max(0, std::min(0x2000, localPitch));   // cSampleWarpper::Update
         v.delay = std::min(4000, int(r.offset)) * 0.001f;
         if (g_pcm[v.sample].size() < 2) continue;
         g_voices.push_back(v);
-        if (at < 360) at += sprintf_s(list + at, sizeof list - at, " %d@%dms/v%d/p%d", r.sample, int(r.offset), (v.localVol * e.paramsVol) >> 15, v.mwPitch);
+        if (at < 360) at += sprintf_s(list + at, sizeof list - at, " %d@%dms/v%d/p%d", r.sample, int(r.offset), (v.localVol * e.paramsVol) >> 15, v.pitch);
     }
     Prune();
     LeaveCriticalSection(&g_lock);
     ++g_played;
     if (g_now - g_logWindow >= 1.0) { g_logWindow = g_now; g_logged = 0; }
     if (++g_logged <= 8) Log("NF16 hit: %s: %s level %d/%d stitch %d (0x%08X) mVolume %d, state %d; mix 3D %.2f SFX %.2f POV %.2f base -7.00 preset "
-        "-1.77 = %.2f dB (Q15 %d) -> stitch vol %d; samples (index@offset/vol/MW AEMS pitch):%s", what, ai.name, level, levels, e.stitch, st.hash,
+        "-1.77 = %.2f dB (Q15 %d) -> stitch vol %d; samples (index@offset/vol/pitch):%s", what, ai.name, level, levels, e.stitch, st.hash,
         e.volume, s, m.db3d / 100.0f, m.dbSfx / 100.0f, m.dbPov / 100.0f, m.total / 100.0f, m.q15, e.paramsVol, list);
     OpenOutput();
 }

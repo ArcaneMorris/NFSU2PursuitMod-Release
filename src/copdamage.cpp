@@ -1103,7 +1103,7 @@ int __cdecl LightMaterialLoaderHook(DWORD* chunk) {
     if (copyIndex >= 0) {
         reinterpret_cast<int(__cdecl*)(DWORD*)>(g_lightMaterialTrampoline)(reinterpret_cast<DWORD*>(&g_copyChunks[copyIndex]));
         g_copyLoaded[copyIndex] = true;
-        Log("B101: light material %s registered (MW's %s values, cop lamps)", mwlightmats::kCopMaterials[copyIndex].copy,
+        Log("B101: light material %s registered (MW's %s values, cop models)", mwlightmats::kCopMaterials[copyIndex].copy,
             mwlightmats::kCopMaterials[copyIndex].source);
     }
     return result;

@@ -10,8 +10,8 @@ what hasn't been playtested yet. The latest version is on the [Releases](../../r
 
 ## Features
 
-- Most Wanted's cop cars with their drivers and cabins, heat levels and cop AI, including Rhino SUVs. Heat 6 (Black
-  Edition) is optional.
+- Most Wanted's cop cars with their drivers and cabins, heat levels and cop AI, including Rhino SUVs. At heat 6, late
+  in the career, federal Corvettes, supercharged K-9 SUVs and Sergeant Cross join the chase.
 - Police light bars, sirens and flashing headlights. Damaged cop cars smoke from the engine; wrecks smoke heavily.
 - The police are Bayview's: BPD shield and lettering on the cop cars, the arrest-scene officers, the ticket and the
   texts.
@@ -70,14 +70,16 @@ The mod uses four ini files, all in your Underground 2 `scripts` folder. Edit th
 | File | What it holds | Made by |
 |---|---|---|
 | `NFSU2Pursuit.ini` | Every setting, each with a comment | The mod, on the first start |
-| `NFSU2PursuitStats.ini` | Your pursuit career: heat, bounty, unpaid fines | The mod, on the first start |
+| `NFSU2PursuitStats_<profile>.ini` | Each U2 profile's pursuit career: heat, bounty, unpaid fines | The mod, when it first sees the profile |
 | `NFSU2Breakers.ini` | Where the pursuit breakers stand | The release zip (the author's spots) |
 | `NFSU2HidingSpots.ini` | Where the hiding spots are | The release zip (the author's spots) |
 
 - **Updating the mod:** your `NFSU2Pursuit.ini` keeps your values; new options are added with their defaults and
   options the mod no longer uses are removed.
-- **Starting over:** deleting `NFSU2Pursuit.ini` resets the settings only. Deleting `NFSU2PursuitStats.ini` resets
-  your heat, bounty and fines.
+- **Starting over:** deleting `NFSU2Pursuit.ini` resets the settings only. Deleting a profile's
+  `NFSU2PursuitStats_<profile>.ini` resets that career's heat, bounty and fines. A new U2 profile starts from nothing,
+  like a new career in Most Wanted.
+- Coming from a build with one `NFSU2PursuitStats.ini` for everything: the first profile you load takes it over.
 - Coming from an older build that kept the career block (`[Stats]`) inside `NFSU2Pursuit.ini`: the first start
   moves it to `NFSU2PursuitStats.ini`.
 
@@ -112,8 +114,8 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 
 | Setting | Default | What it does |
 |---|---|---|
-| `MaxHeat` | 5 | Highest heat level: 5 = Most Wanted, 6 = Black Edition |
-| `FixedBlacklistRank` | 0 | 0 = your Most Wanted Blacklist rank follows your career (U2 stage and total bounty): early on the heat rises slowly and stops at 2, late in the career it rises fast up to 5. 1-15 = always that rank (1 = endgame) |
+| `MaxHeat` | 6 | Highest heat level, 1-6; your career stage can cap it lower (see `FixedBlacklistRank`) |
+| `FixedBlacklistRank` | 0 | 0 = your Most Wanted Blacklist rank follows your career (U2 stage and total bounty): early on the heat rises slowly and stops at 2, late in the career it rises fast up to 6. 1-15 = always that rank (1 = endgame) |
 | `HeatEscalationScale` | 1.0 | Multiplies the time per heat level |
 | `LightBar` | 1 | Flashing roof lights on pursuit units |
 | `CopEngine` | 1 | Most Wanted's cop engine sound |
@@ -170,7 +172,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 |---|---|---|
 | `DebugMenu` | 0 | 1 = the F7 debug menu. The game then runs on a throwaway copy of your career that is not saved; set 0 to play normally |
 
-### NFSU2PursuitStats.ini
+### NFSU2PursuitStats_<profile>.ini
 
 `[Stats]`: `TotalBounty`, `Heat`, `HeatProgress` (the share towards the next heat level), `UnservedFines` and
 `UnservedInfractions` (fines you didn't pay when busted). `[CarHeat]` keeps each of your career cars' own heat and

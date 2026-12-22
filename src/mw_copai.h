@@ -214,8 +214,8 @@ struct SpeedHistory {
     }
 };
 
-// pursuitlevels SpeedReactionTime, heat_01..heat_05 (attributes.bin)
-constexpr float kSpeedReactionTime[5] = {1.75f, 1.5f, 0.75f, 0.5f, 0.1f};
+// pursuitlevels SpeedReactionTime, heat_01..heat_10 (attributes.bin)
+constexpr float kSpeedReactionTime[10] = {1.75f, 1.5f, 0.75f, 0.5f, 0.1f, 0.1f, 0.5f, 0.0f, 0.0f, 0.0f};
 
 struct V3 { float x, y, z; };
 inline V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }

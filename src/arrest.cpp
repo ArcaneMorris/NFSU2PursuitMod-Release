@@ -803,7 +803,7 @@ void __fastcall SceneCarDriveHook(void* scene, void*, int slot, void* anim) {
     __try {
         const int idx = *reinterpret_cast<const int*>(0x827BA8 + 0x14 * slot);
         BYTE* list = game::Read<BYTE*>(0x890080);
-        if (list && idx >= 0) car = *reinterpret_cast<void**>(list + 0x1C + idx * 4);
+        if (list && idx >= 0) car = *reinterpret_cast<void**>(list + carpool::WorldCarsOffset() + idx * 4);
     } __except (EXCEPTION_EXECUTE_HANDLER) { car = nullptr; }
     if (g_mo.phase == 2 && g_mo.aiDrive && car && car == game::PlayerCar()) { ++g_mo.skipped; return; }
     reinterpret_cast<void(__thiscall*)(void*, int, void*)>(g_origSceneCarDrive)(scene, slot, anim);

@@ -688,7 +688,7 @@ void Objects(Body& a, Body* b, const Car* c, const WBox* carBox, std::vector<WBo
 
 }  // namespace
 
-void Spawn(int breaker, const mw::BreakerModel& md, const Vec3& spot, float headingDeg) {
+void Spawn(int breaker, const mw::BreakerModel& md, const Vec3& spot, float headingDeg, int support) {
     SpawnPieces(breaker, md.pieceFirst, md.pieces, md.lo[2], spot, headingDeg, md.solid);
     // the script's ESpawnExplosion events (mw::kBreakerExplosions), in the same transition as its ESpawnFragment
     const float a = headingDeg * (3.14159265f / 180.0f), ca = cosf(a), sa = sinf(a);
@@ -696,6 +696,7 @@ void Spawn(int breaker, const mw::BreakerModel& md, const Vec3& spot, float head
     for (int i = 0; i < mw::kBreakerExplosionCount; ++i) {
         const mw::BreakerExplosion& x = mw::kBreakerExplosions[i];
         if (strcmp(x.solid, md.solid)) continue;
+        if (x.support >= 0 && x.support != support) continue;   // another support part's script (MW: not the firing object)
         Explosion e;
         e.pos = Row(Vec3{x.pos[0], x.pos[1], x.pos[2] - md.lo[2]}, rz) + spot;
         e.speed = x.speed; e.maxRadius = x.radius; e.radius = std::max(0.01f, x.start);   // ctor: start radius at least 0.01
@@ -739,7 +740,7 @@ void SpawnPieces(int group, int first, int count, float loZ, const Vec3& spot, f
 // 0x488F70); the same overlap resolves the contact, so the knocked-out support takes the car's impulse before
 // EBecomeAICar (0x640120) turns the player's object collisions off for the moment. U2 adaptation: the intact model is
 // no rigid body here, so its pieces' boxes in the intact pose stand in for the support's collision primitives.
-bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt) {
+bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt, const char** smackable) {
     if (md.pieces <= 0) return false;
     const float a = headingDeg * (3.14159265f / 180.0f), ca = cosf(a), sa = sinf(a);
     const float rz[9] = {ca, sa, 0, -sa, ca, 0, 0, 0, 1};
@@ -759,7 +760,8 @@ bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, 
         if (Len(c.pos - b.CgWorld()) > p.radius + 4.0f) continue;
         Boxes(b, boxes);
         Hit hit;
-        for (const WBox& w : boxes) if (Uses(w, kBoxObjects) && BoxBox(w, cb, &hit)) return true;
+        for (const WBox& w : boxes)
+            if (Uses(w, kBoxObjects) && BoxBox(w, cb, &hit)) { if (smackable) *smackable = p.smackable; return true; }
     }
     return false;
 }
@@ -1012,7 +1014,10 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
             Walls(b, ba);   // DoWorldCollisions (barriers)
             Ground(b, ba);
             Drag(b);
-            if (Len(b.v) + Len(b.w) * b.p->radius < b.p->sleepVelocity && b.contacts > 2) b.state = 1;   // ShouldSleep
+            // ShouldSleep (PC 0x699D60): |v| + |w| radius < SLEEP_VELOCITY ([specs +0xF8]) and the contact count (+0x50
+            // vt+0x7C 0x671030 = volatile +0x5C) above 2; that count is written only by the ground gather 0x6BA510 (box
+            // corners vs the world ground, at most 16), so a piece resting on other pieces stays awake, as in MW.
+            if (Len(b.v) + Len(b.w) * b.p->radius < b.p->sleepVelocity && b.contacts > 2) b.state = 1;
             static double lastFast = -10;   // B96 check: a runaway piece (energy gain)
             if (Len(b.v) > 30.0f && g_time - lastFast > 0.5) {
                 lastFast = g_time;

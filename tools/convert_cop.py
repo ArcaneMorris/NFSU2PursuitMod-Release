@@ -74,8 +74,11 @@ U2_LIGHTMATS.update({n: h for h, n in MW_LAMP.items()})
 # (tail lamps user-confirmed live59).
 from gen_lightmats import COPIES as COP_COPIES, COP_COPY_PREFIX  # noqa: E402  (one list for both tools)
 for _n in COP_COPIES:
-    MW_LAMP[bhash(_n)] = COP_COPY_PREFIX + _n
+    if _n != 'PLAINNOTHING':   # (its copy: classify() below, after the rules that move MW's PLAINNOTHING meshes elsewhere)
+        MW_LAMP[bhash(_n)] = COP_COPY_PREFIX + _n
     U2_LIGHTMATS[COP_COPY_PREFIX + _n] = bhash(COP_COPY_PREFIX + _n)
+DRIVER_COP = 0xBF19330C   # MW's police driver texture (CARS\TEXTURES.BIN, B93)
+FIX_SUV_DRIVER = '--mwsuvdriver' not in sys.argv
 TRAFFIC_GLASS = False   # --trafficglass: every window on U2's TRAFFICWINDOWS (the build before 2026-11-25)
 # MW texture hash -> U2 texture hash (U2 has no copy of these MW-global textures)
 TEXTURE_REMAP = {
@@ -111,6 +114,15 @@ LENS_ALIAS = {}
 
 
 def classify(matname, mw_lightmat=0, mw_flags=0x4180):
+    """(U2 light material, group flags) of an MW mesh. No cop mesh points to U2's PLAINNOTHING (user 2026-12-22): MW's own
+    PLAINNOTHING meshes name the copy MW_PLAINNOTHING (gen_lightmats.py COPIES)."""
+    lm, flags = classify_u2(matname, mw_lightmat, mw_flags)
+    if lm == 'PLAINNOTHING' and not PLAIN_FALLBACK:
+        lm = COP_COPY_PREFIX + lm
+    return lm, flags
+
+
+def classify_u2(matname, mw_lightmat=0, mw_flags=0x4180):
     n = matname.upper()
     # B101 lamps (playtest live58: lamps flat black): MW's lamp meshes (*_KIT00_BULB, GTO / sport *_KIT00_GLASS) use the
     # light materials HEADLIGHTREFLECTOR / BRAKELIGHT / HEADLIGHTGLASS, all three in U2's GLOBALB library under the same
@@ -226,7 +238,13 @@ class Merged:
             self.indices += [base + i for i in part]
             tex = solid.textures[mm.diffuse]
             tex = LENS_ALIAS.get(tex) or TEXTURE_REMAP.get(tex, tex)
-            lmname, flags = classify(getattr(mm, 'name', ''), solid.lightmats[mm.lightmat], getattr(mm, 'flags', 0x4180))
+            mmname = getattr(mm, 'name', '')
+            # Mod change (user 2026-12-22, live83 "The SUV driver is a grey texture"; not MW's): MW's COPSUV draws its driver
+            # with the body paint (COPSUV_SKIN1, material BODY). Same mesh and texture coordinates as the other cops' driver,
+            # so he gets theirs: DRIVER_COP with the DRIVER light material. --mwsuvdriver = MW's.
+            if FIX_SUV_DRIVER and re.match(r'COPSUV_KIT00_DRIVER_[A-E]$', solid.name):
+                tex, mmname = DRIVER_COP, 'DRIVER_COP'
+            lmname, flags = classify(mmname, solid.lightmats[mm.lightmat], getattr(mm, 'flags', 0x4180))
             self.groups.append((mm.bmin, mm.bmax, self._index(self.textures, tex),
                                 self._index(self.lightmats, U2_LIGHTMATS[lmname]), start, n, flags))
 
@@ -486,7 +504,7 @@ def main():
     lib = next((x.split('=', 1)[1] for x in sys.argv if x.startswith('--u2lib=')), U2_LIBRARY_PATH)
     if not PLAIN_FALLBACK:
         U2_LIBRARY.update(read_u2_library(lib))
-    sys.argv = [x for x in sys.argv if x not in ('--mw-tires', '--u2-tires', '--merged', '--trafficglass', '--u2driver',
+    sys.argv = [x for x in sys.argv if x not in ('--mwsuvdriver', '--mw-tires', '--u2-tires', '--merged', '--trafficglass', '--u2driver',
                                                  '--glasslenses', '--plainfallback', '--allow-plainnothing')
                 and not x.startswith('--u2lib=')]
     mw_dir, mw_name, u2_dir, out_dir = sys.argv[1:5]

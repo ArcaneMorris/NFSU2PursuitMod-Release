@@ -8,6 +8,8 @@
 //   event 3 "Uves"               ASR -21.55 dB, attack 83 ms DWN_LINEAR, hold 2783 ms, release 583 ms DWN_LINEAR (input 1)
 //   event 0 "Pursuit Breaker"    ATR -25.11 dB, attack / release 483 ms SHAPE_DWN_ONE_MIN_EQPWR                 (input 8)
 //   event 7 "Purs Break Lo Duck" ATR -4.66 dB, attack / release 383 ms DWN_LINEAR                               (input 8)
+//   event 2 "Pursuit Breaker Pitch" ATR -999 cents, event 11 "Purs Break Pitch Sml" ATR -629 cents: attack / release
+//     483 ms DWN_LINEAR (input 8), on pitch master channels: see InstallPitch
 // Volume master channels they reach (sub-channel outputs summed in dB; MixMasterChannels clamps to [-100 dB, 0]):
 //   eMM_PLAYERCAR @Engine  = Player Engine sub (Pursuit Breaker) + Engine <- Player Engine Sub (Uves) + Car Pos
 //   eMM_PLAYERCAR @Skids   = Car Pos + Tires sub (Uves) + Purs Break Lo Duck
@@ -23,13 +25,13 @@
 // Game Music Volume (+0xC) = @In Game (U2 rebuilds its buses from them every frame, 0x4714A0 / 0x45C0D0); the mod's own
 // MW sounds use the ini MusicVolume x Master Volume (+0x0), which stays untouched. MW's presets and the channels' other
 // controls are not modelled. Input 1 is a pulse (one Uves cycle per MMiscSound(1)): MW's reset of SFX_Common input 1
-// wasn't found. Not applied: input 8's pitch events ("Pursuit Breaker Pitch" -9.99, "Purs Break Pitch Sml" -6.29: U2 has
-// no bus pitch), its filter event (music low-pass is music.cpp's), "Purs Breaker Boost" +6.00 (car wind / skid reverb:
+// wasn't found. Not applied: input 8's filter event (music low-pass is music.cpp's), "Purs Breaker Boost" +6.00 (car wind / skid reverb:
 // no U2 slider) and "UVES for Spot Cop stream" -16.66 (the mod's own stinger).
 #include "mwmix.h"
 #include "mw_mixshape.h"
 #include "game.h"
 #include "bgtest.h"
+#include "carpool.h"
 #include <string.h>
 #include <windows.h>
 #include <math.h>
@@ -108,7 +110,8 @@ const Event kLoDuck{"Purs Break Lo Duck", ENV_ATR, -466, 0x8017, 0, 0x8017, 8};
 // The cop siren's (eMM_COPCAR @Siren volume / pitch, see SirenMix): main state events 4 and 2
 const Event kUvesBoost{"UVES boost", ENV_ASR, 466, 0x9005, 0x00B3, 0x9029, 1};
 const Event kPbPitch{"Pursuit Breaker Pitch", ENV_ATR, -999, 0x801D, 0, 0x801D, 8};
-Event g_uves = kUves, g_pb = kPursuitBreaker, g_loDuck = kLoDuck, g_uvesBoost = kUvesBoost, g_pbPitch = kPbPitch;
+const Event kPbPitchSml{"Purs Break Pitch Sml", ENV_ATR, -629, 0x801D, 0, 0x801D, 8};   // main state event 11
+Event g_uves = kUves, g_pb = kPursuitBreaker, g_loDuck = kLoDuck, g_uvesBoost = kUvesBoost, g_pbPitch = kPbPitch, g_pbPitchSml = kPbPitchSml;
 int g_input[16];   // the two objects' mixer inputs (0 / 0x7FFF): [1] SFX_Common, [8] SFXCTL_MasterVol
 
 float Stage(unsigned p) { return float(p & 0xFFF) * 16.66667f; }
@@ -292,6 +295,110 @@ void SirenMix(SirenVoice v[4]) {
     }
 }
 
+// ---- NF14: Speedbreaker pitch on U2's own sounds --------------------------------------------------------------------
+// MW: each sound class writes GetDMixOutput(n, DMX_PITCH) (= 4096 x 2^(cents / 1200)) into its Csis pitch member and
+// commits it. Master pitch channels the two events reach (tools/mixmap.py, trigger 60000008), by SFXOBJ:
+//   -999 cents: CARSFX_Nitrous, eMM_COPCAR engines, CARSFX_Siren (SirenMix), CARSFX_TrafficEngine / TrafficHorn /
+//               TrafficSkids, SFXObj_WorldObject, helicopter, truck sounds, collision @Crash / @Smackable
+//   -629 cents: CARSFX_Skids (player, racers, cops), collision @Scrape, @Drive By
+//   none:       the player's and the racers' engines (their pitch channels have no input 8 event)
+// The collision and drive-by channels have no effect in MW: cSampleWarpper::Update (PC 0x4CAC10) sends the sample's own
+// pitch again every frame, without the mixer's.
+// U2 runs the same Csis / AEMS library and its classes have the same members. 0x45E290 (thiscall(3D position, kind, n),
+// float) is its doppler multiplier, read where MW reads DMX_PITCH:
+//   0x4611C7 CARSFX_AIEngine (0x4610F0: (16000 + offset) x m - 16000, MW CARSFX_AEMSEngine's formula), police only
+//   0x462340 CARSFX_TrafficEngine (0x462240), 0x46256F CARSFX_TrafficHorn (0x462550), 0x462DE8 / 0x462EC5 SFXObj_Plane
+// Classes that write a fixed pitch are scaled at their commit (Csis::Class::SetMemberData 0x735580, thiscall(&data)):
+//   0x460FD0 CARSFX_Skids: data +0x20 / +0x24 / +0x28 (4096 from creation; the three pitches of FX_SKID's programs)
+//   0x46325B SFXObj_Train, 0x4638E2 SFXObj_Fountain: data +8
+// U2 adaptations: the events run in this module (U2's mixer has no pitch channels), as a multiplier beside U2's doppler
+// instead of a sum in cents (the same product). Not portable this way: U2's FX_NITROUS has no pitch member and its
+// FX_Scrape program doesn't read the one it has; U2 has no traffic skids. CARSFX_Stereo (cars' music) has no MW class.
+enum { P_COP, P_RACER, P_TRAFFIC, P_HORN, P_PLANE, P_SKIDS, P_TRAIN, P_FOUNTAIN, P_COUNT };
+unsigned g_pitchHits[P_COUNT];
+float PitchMult(const Event& e) { return e.output ? powf(2.0f, float(e.output) / 1200.0f) : 1.0f; }
+
+using PitchFn = float(__thiscall*)(void*, int, int);
+using CommitFn = int(__thiscall*)(void*, int*);
+constexpr DWORD kPitchFn = 0x45E290, kCommitFn = 0x735580;
+
+template <int P> float __fastcall PitchHook(void* pos, void*, int kind, int n) {
+    ++g_pitchHits[P];
+    return reinterpret_cast<PitchFn>(kPitchFn)(pos, kind, n) * PitchMult(g_pbPitch);
+}
+// CARSFX_AIEngine: its engine object (+0x9C) -> car slot (+0x74); racers keep their pitch, as in MW
+float __cdecl AiEnginePitch(void* pos, int kind, int n, const BYTE* sfx) {
+    const float m = reinterpret_cast<PitchFn>(kPitchFn)(pos, kind, n);
+    const BYTE* owner = *reinterpret_cast<const BYTE* const*>(sfx + 0x9C);
+    const BYTE* slot = owner ? *reinterpret_cast<const BYTE* const*>(owner + 0x74) : nullptr;
+    const bool cop = slot && carpool::IsPoliceSlotId(slot[1]);
+    ++g_pitchHits[cop ? P_COP : P_RACER];
+    return cop ? m * PitchMult(g_pbPitch) : m;
+}
+__declspec(naked) void AiEnginePitchHook() {   // ecx = position, esi = the CARSFX_AIEngine, two stack arguments
+    __asm {
+        push esi
+        push dword ptr [esp + 0Ch]
+        push dword ptr [esp + 0Ch]
+        push ecx
+        call AiEnginePitch
+        add esp, 10h
+        ret 8
+    }
+}
+int CommitScaled(void* inst, int* data, int first, int count, float m) {
+    int saved[3];
+    for (int i = 0; i < count; ++i) { saved[i] = data[first + i]; data[first + i] = int(float(saved[i]) * m); }
+    const int r = reinterpret_cast<CommitFn>(kCommitFn)(inst, data);
+    for (int i = 0; i < count; ++i) data[first + i] = saved[i];   // the object keeps U2's value (skids never rewrite theirs)
+    return r;
+}
+template <int P> int __fastcall WorldCommitHook(void* inst, void*, int* data) {
+    ++g_pitchHits[P];
+    return CommitScaled(inst, data, 2, 1, PitchMult(g_pbPitch));
+}
+int __fastcall SkidCommitHook(void* inst, void*, int* data) {
+    ++g_pitchHits[P_SKIDS];
+    return CommitScaled(inst, data, 8, 3, PitchMult(g_pbPitchSml));
+}
+
+bool InstallPitch(bool (*patchCall)(DWORD, void*, DWORD*)) {
+    const struct { DWORD site, target; void* fn; } hooks[] = {
+        {0x4611C7, kPitchFn, reinterpret_cast<void*>(&AiEnginePitchHook)},
+        {0x462340, kPitchFn, reinterpret_cast<void*>(&PitchHook<P_TRAFFIC>)},
+        {0x46256F, kPitchFn, reinterpret_cast<void*>(&PitchHook<P_HORN>)},
+        {0x462DE8, kPitchFn, reinterpret_cast<void*>(&PitchHook<P_PLANE>)},
+        {0x462EC5, kPitchFn, reinterpret_cast<void*>(&PitchHook<P_PLANE>)},
+        {0x460FD0, kCommitFn, reinterpret_cast<void*>(&SkidCommitHook)},
+        {0x46325B, kCommitFn, reinterpret_cast<void*>(&WorldCommitHook<P_TRAIN>)},
+        {0x4638E2, kCommitFn, reinterpret_cast<void*>(&WorldCommitHook<P_FOUNTAIN>)},
+    };
+    for (const auto& h : hooks)
+        if (*reinterpret_cast<const BYTE*>(h.site) != 0xE8 || h.site + 5 + *reinterpret_cast<const DWORD*>(h.site + 1) != h.target) {
+            Log("NF14 pitch: unexpected code at 0x%06X, U2's sounds keep their pitch in the Speedbreaker", h.site);
+            return false;
+        }
+    bool ok = true;
+    DWORD old;
+    for (const auto& h : hooks) ok &= patchCall(h.site, h.fn, &old);
+    Log("NF14 pitch: MW's Speedbreaker pitch on U2's cop engines, traffic, horns, skids and world objects%s", ok ? "" : ": hooks FAILED");
+    return ok;
+}
+
+namespace {
+void LogPitch() {   // every 0.25 s while an event runs
+    static double at = 0;
+    if (!g_pbPitch.output && !g_pbPitchSml.output) { memset(g_pitchHits, 0, sizeof g_pitchHits); return; }
+    const double now = GetTickCount() / 1000.0;
+    if (now < at) return;
+    at = now + 0.25;
+    Log("NF14 pitch: x%.3f / x%.3f (small); updates: cop engines %u, racers (unchanged) %u, traffic %u, horns %u, skids %u, plane %u, train %u, fountain %u",
+        PitchMult(g_pbPitch), PitchMult(g_pbPitchSml), g_pitchHits[P_COP], g_pitchHits[P_RACER], g_pitchHits[P_TRAFFIC],
+        g_pitchHits[P_HORN], g_pitchHits[P_SKIDS], g_pitchHits[P_PLANE], g_pitchHits[P_TRAIN], g_pitchHits[P_FOUNTAIN]);
+    memset(g_pitchHits, 0, sizeof g_pitchHits);
+}
+}  // namespace
+
 void TriggerUves() { g_input[1] = 0x7FFF; }
 
 // NF16: the player's own U2 Sound Effects Volume (the saved value while the events scale U2's slider)
@@ -312,7 +419,7 @@ void Restore() {
 
 void Reset() {
     Restore();
-    g_uves = kUves; g_pb = kPursuitBreaker; g_loDuck = kLoDuck; g_uvesBoost = kUvesBoost; g_pbPitch = kPbPitch;
+    g_uves = kUves; g_pb = kPursuitBreaker; g_loDuck = kLoDuck; g_uvesBoost = kUvesBoost; g_pbPitch = kPbPitch; g_pbPitchSml = kPbPitchSml;
     for (int& v : g_input) v = 0;
     g_shot = false;
     g_lastInput8 = 0;
@@ -347,6 +454,8 @@ void Update(bool inWorld, bool pursuitBreaker, float realDt, bool paused) {
     UpdateEvent(g_loDuck, msDelta);
     UpdateEvent(g_uvesBoost, msDelta);   // (the cop siren's: SirenMix)
     UpdateEvent(g_pbPitch, msDelta);
+    UpdateEvent(g_pbPitchSml, msDelta);
+    LogPitch();
     g_input[1] = 0;   // (a pulse: see the header)
     const int carPos = g_shot ? CarPosHundredthsDb(g_camToCar) : 0;
     const int db[4] = {

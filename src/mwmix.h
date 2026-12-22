@@ -40,6 +40,9 @@ struct SirenVoice {
 };
 void SirenMix(SirenVoice v[4]);   // once per frame, after Update
 
+// NF14: MW's Speedbreaker pitch events on U2's own sound classes (call sites of 0x45E290 / 0x735580; mwmix.cpp).
+bool InstallPitch(bool (*patchCall)(unsigned long site, void* fn, unsigned long* oldTarget));
+
 void Restore();   // U2's sliders back to their own values (envelopes keep running)
 void Reset();     // Restore + every envelope idle (world exit, mod off)
 

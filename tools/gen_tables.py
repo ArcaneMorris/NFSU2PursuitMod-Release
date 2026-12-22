@@ -37,8 +37,11 @@ def main():
     w('// pursuitsupport HeavySupportOptions record: strategy (1 E_BRAKE, 2 COORDINATED_E_BRAKE, 3 RAM, 4 HEAVY_ROADBLOCK),')
     w('// chance %, duration s, heavy chance % (0x41F130: rand(100) < it -> copsuv, else copsuvl).')
     w('struct HeavyOption { int strategy; int chance; float duration; int heavyChance; };')
+    w('// pursuitsupport LeaderSupportOptions record: strategy (5 CROSS_FOLLOW, 6 CROSS_BRAKE, 7 CROSS_PLUS_V_BLOCK), chance %,')
+    w('// duration s, priority chance %, priority time s (0x419680 / nfsmw AIPursuit::RequestGroundSupport).')
+    w('struct LeaderOption { int strategy; int chance; float duration; int priorityChance; float priorityTime; };')
     w('struct Support { float minimumDelay; int airStrategy; float airChance; int heavyStrategy; float heavyChance;')
-    w('                 int numHeavy; HeavyOption heavy[4]; };')
+    w('                 int numHeavy; HeavyOption heavy[4]; int numLeader; LeaderOption leader[2]; };')
     w('struct HeatLevel {')
     fields = [
         ('float', 'escalation[15]', '0x80deb840', 'seconds to the next heat level, by Blacklist bin (x timePerHeatLevel)'),
@@ -129,19 +132,24 @@ def main():
         for r in (sv.get('HeavySupportOptions') or [])[:4]:
             st, ch, du, hc = _st.unpack_from('<IIfI', bytes.fromhex(r), 0)
             heavies.append('{%d, %d, %s, %d}' % (st, ch, num('float', du), hc))
+        leaders = []
+        for r in (sv.get('LeaderSupportOptions') or [])[:2]:
+            st, ch, du, pc, pt = _st.unpack_from('<IIfIf', bytes.fromhex(r), 0)
+            leaders.append('{%d, %d, %s, %d, %s}' % (st, ch, num('float', du), pc, num('float', pt)))
         w('    // %s' % h)
         w('    {%s,\n     %d, {%s},\n     %d, {%s},\n     {%s, %d, %s, %d, %s}},' % (
             ', '.join(parts), len(cops), ', '.join(cops) or '{}', len(forms), ', '.join(forms) or '{}',
             num('float', sv['MinimumSupportDelay']), air, num('float', airc), hvy, num('float', hvyc) +
-            ', %d, {%s}' % (len(heavies), ', '.join(heavies) or '{}')))
+            ', %d, {%s}, %d, {%s}' % (len(heavies), ', '.join(heavies) or '{}', len(leaders), ', '.join(leaders) or '{}')))
     w('};\n')
     # The HeavySupport vehicles (0x41F130: copsuv / copsuvl), which no free-roam roster lists: count and chance 0.
-    w('// HeavySupport vehicles (pursuitsupport strategies 3 / 4, 0x41F130), not in the rosters')
+    w('// HeavySupport vehicles (pursuitsupport strategies 3 / 4, 0x41F130) and the LeaderSupport car (0x41F480: copcross),')
+    w('// not in the rosters')
     sup_cops = []
-    for name in ('copsuv', 'copsuvl'):
+    for name in ('copsuv', 'copsuvl', 'copcross'):
         b10 = (ai.get(name, {}).get('RepPointsForDestroying', [0] * 10) + [0] * 10)[:10]
         sup_cops.append('{"%s", "%s", 0, 0, {%s}}' % (name, COP_DISPLAY[name], ', '.join(str(x) for x in b10)))
-    w('inline const CopType kSupportCops[2] = {%s};' % ', '.join(sup_cops) + chr(10))
+    w('inline const CopType kSupportCops[3] = {%s};' % ', '.join(sup_cops) + chr(10))
     w('// infractions.amount: fines charged when busted')
     w('struct Infraction { const char* key; const char* display; int fine; };')
     disp = {'speeding': 'SPEEDING', 'reckless_driving': 'RECKLESS DRIVING', 'hit_and_run': 'HIT AND RUN',

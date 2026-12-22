@@ -16,7 +16,8 @@ container 0x8003410B, one 0x3410C record per compound: {root solid hash, node co
 frag solid hashes). Water tower = XO_ROSEWATERTOWERB_1B_DW_00 (frags RWTOWERB_FRAG*, watertowersupport_seq); scaffold
 wall XS_SCAFFOLD_2B_LR_00 (SCAFFOLD_2B_FRAG*) and beach scaffold XO_BEACHSCAFFOLD_1B_00 (BEACHSCAFFOLD_FRAG*) for
 scaffoldsupport_seq / woodenscaffold_seq. 2026-10-31 (all standing breakers): radio tower (removed 2026-11-03, below), greenhouse XB_GREENHOUSEA_1B_CK_00,
-gazebo XO_OBJ_GAZEBO_1B_00, Hinkley sign XS_HICKLEY_SIGNUPPER_1B_0 (hinkleybase_seq), sailboat XO_SAILBOATC_CK_1B_00,
+gazebo XO_OBJ_GAZEBO_1B_00, Hinkley sign XS_HICKLEY_SIGNLOWER_1B_00 (hinkleybase_seq; 2026-12-21: was the upper sign,
+which MW places 18.5 m above the lower one, now its part), sailboat XO_SAILBOATC_CK_1B_00,
 rolling donut XB_ROLLINGDONUT_1B_BK_00 (donut_seq; next to the donut shop roof in MW's world). The pairing of a script
 to its model is by name (the smackable -> script link is data: vault smackable EventSequencer RefSpec, third dword =
 the script's hash; the model -> smackable link is not decoded). Not imported: gasstationroof and the drive-in screen (model starts 2.7 m up, its posts
@@ -32,7 +33,8 @@ kBreakerExplosions (2026-11-10): each model's script ESpawnExplosion static data
 fStartRadius, fEffectThis, fDoesDamage, fIncludePlayers, fExcludeVehicles, fExcludeSmackables} (nfsmw
 ESpawnExplosion.hpp); fPosition = the name of a marker node (flags 0x60) in the model's collision bounds, its centre in
 the model frame. Part models' scripts (e.g. woodenscaffold_seq) aren't included; markers outside the model's own
-bounds (water tower, concrete slab, Hinkley: their support / fragment models) are skipped.
+bounds and its parts' bounds are skipped, as MW's handler 0x63B120 fires none (water tower, concrete slab: those markers
+are in other objects' bounds; the Hinkley marker is in the lower sign, now the root).
 """
 import os
 import struct
@@ -48,18 +50,21 @@ MODELS = (('XO_ROSEWATERTOWERB_1B_DW_00', 'watertowersupport_seq'),
           ('XO_RADIOTOWERHIGHER_1B_LB_00', 'radiotower_seq'),
           ('XB_GREENHOUSEA_1B_CK_00', 'greenhouse_seq'),
           ('XO_OBJ_GAZEBO_1B_00', 'gazebo_seq'),
-          ('XS_HICKLEY_SIGNUPPER_1B_0', 'hinkleybase_seq'),
+          ('XS_HICKLEY_SIGNLOWER_1B_00', 'hinkleybase_seq'),
           ('XO_SAILBOATC_CK_1B_00', 'sailboat_seq'),
           ('XB_ROLLINGDONUT_1B_BK_00', 'donut_seq'),
           ('XO_DONUTSHOPROOF_MD_00', 'donutshoproof_seq'),
           ('XB_SEAFOODPLACEPATIOA_1B_00', 'seafoodpatio_seq'),
           ('XO_COLLASPEFLOOR_1B_00', 'heavyconcrete_seq'),
-          ('XB_CT_TIRESHOPAWNING_1B_00', 'donutshoproof_seq'))
+          ('XB_CT_TIRESHOPAWNING_1B_00', 'donutshoproof_seq'),
+          ('XO_TC_LIGHTSUPPORTTOPMID_1B_00', 'radiotowersupport_seq'))
 
-# 2026-12-01 found, not ported (data not decoded; HANDOVER NF11): the amphitheatre light truss (XO_TC_LIGHTSUPPORT*,
-# smackables amphitheater / amphitheater_base) and the strip-mall "Rio" sign (XS_RIO*): their radiotowersupport_seq
-# explosion markers sit in the part models' bounds in a frame not resolved here, and the Rio bottoms' base layout isn't
-# a post layout.
+# 2026-12-21: the amphitheatre light truss is ported (WMAmphitheatre, radiotowersupport_seq #2): root = the middle truss
+# top XO_TC_LIGHTSUPPORTTOPMID_1B_00, parts = MW's three bases (supports, ~24.4 m apart) and the two outer tops at MW's
+# placement (761 218 / 774 197 / 788 177, tops 12 m up). Each base runs radiotowersupport_seq; its explosion markers are
+# in its own bounds (resolved in the base's frame, 0x63B120) at the neighbouring post tops, and only the hit base fires
+# its own (BreakerExplosion support). Not ported: the strip-mall "Rio" sign (XS_RIO*): its two bottoms are 15-16 m beams
+# on the ground, which the support circles (8 of ~1.2 m) can't stand in for.
 ROOT_SCRIPT, PART_SMACKABLE = {}, {}
 
 # Separate parts MW places around a breaker's model (scenery instances, mw_instances.py): (part solid, count, support).
@@ -79,7 +84,13 @@ PARTS = {'XO_OBJ_GAZEBO_1B_00': [('GAZEBOSUPPORT_1B_00', 7, True)],
          'XB_SEAFOODPLACEPATIOA_1B_00': [('XB_SEAFOODPLACESUPPORT_1B_00', 3, True)],
          'XO_COLLASPEFLOOR_1B_00': [('XO_BEACHSCAFFOLD_1B_00', 5, True)],
          'XB_CT_TIRESHOPAWNING_1B_00': [('XB_CT_TIRESHOPPOST_1B_00', 4, True), ('XO_ROLLINGTIRE_1B_BK_00', 1, False)],
-         'XO_RADIOTOWERLOWER_1B_LB_00': [('XO_RADIOTOWERHIGHER_1B_LB_00', 1, False, 40.0)]}
+         'XO_RADIOTOWERLOWER_1B_LB_00': [('XO_RADIOTOWERHIGHER_1B_LB_00', 1, False, 40.0)],
+         'XS_HICKLEY_SIGNLOWER_1B_00': [('XS_HICKLEY_SIGNUPPER_1B_0', 1, False, 20.0)],
+         'XO_TC_LIGHTSUPPORTTOPMID_1B_00': [('XO_TC_LIGHTSUPPORTBASE_1B_00', 1, True, 30.0),
+                                            ('XO_TC_LIGHTSUPPORTBASEL_1B_00', 1, True, 30.0),
+                                            ('XO_TC_LIGHTSUPPORTBASER_1B_00', 1, True, 30.0),
+                                            ('XO_TC_LIGHTSUPPORTTOPLEFT_1B_00', 1, False, 30.0),
+                                            ('XO_TC_LIGHTSUPPORTTOPR_1B_00', 1, False, 30.0)]}
 
 # NF6 stage 2/3: MW's roadblock props (AICopManager::CreateRoadBlock, PC 0x43DD30: IPlaceableScenery::CreateInstance
 # (solid, smackable key)). (solid, smackable, its EventSequencer script, MW's mixed-case name for the bounds lookup).
@@ -196,7 +207,7 @@ def main(bun, out):
     textab = texture_table(open(bun, 'rb').read(), texwant)
     texlist = sorted(textab)
     w = ['// Generated by tools/gen_breakermodels.py from Need for Speed Most Wanted TRACKS/STREAML2RA.BUN. Do not edit.',
-         '#pragma once\n\nnamespace mw {\n',
+         '#pragma once\n#include <cstring>\n\nnamespace mw {\n',
          '// MW breaker meshes (intact scenery solids), model space: MW z up, metres. Triangles as 9 floats each.',
          '// Textures: top mip in STREAML2RA.BUN at `offset` (DXT1 / DXT3). Per triangle: xyz (9 floats), uv (6), bgra (3),',
          '// material texture index (-1 none).',
@@ -378,6 +389,26 @@ def main(bun, out):
     w.append('inline const RoadblockProp kRoadblockProps[%d] = {' % len(prop_rows))
     w += prop_rows
     w.append('};')
+    # P12 (2026-12-21): smackable COST_TO_STATE (attributes.bin key 0x6DB7D192, parents inherited) of every piece and prop
+    # smackable: MW AIPerpVehicle::OnCausedCollision 0x4299B0's smackable branch AddCostToState()s it (0x409410 ->
+    # IPursuit::NotifyPropertyDamaged 0x433A10, mPropertyDamageValue +0x174).
+    import re as _re0
+    used = sorted({m.group(1) for r in piece_rows + prop_rows for m in [_re0.match(r'\s*\{"[^"]*", "([^"]*)"', r)] if m})
+    cts = []
+    for sname in used:
+        sm = ctx.smack.get(hash32(sname))
+        cts.append((sname, int(sm[1].get('COST_TO_STATE', 0) or 0) if sm else 0))
+    w.append('\n// P12: MW smackable COST_TO_STATE (attributes.bin, parents inherited) of the smackables above: the cost to state')
+    w.append("// MW's AIPerpVehicle::OnCausedCollision (0x4299B0) adds for the player's hit on one (mw::SmackableCostToState).")
+    w.append('struct SmackableCost { const char* smackable; int cost; };')
+    w.append('inline const SmackableCost kSmackableCosts[%d] = {' % len(cts))
+    w += ['    {"%s", %d},' % c for c in cts]
+    w.append('};')
+    w.append('inline int SmackableCostToState(const char* s) {')
+    w.append('    if (s) for (const SmackableCost& c : kSmackableCosts) if (!strcmp(c.smackable, s)) return c.cost;')
+    w.append('    return 0;')
+    w.append('}')
+    print('smackable COST_TO_STATE:', cts)
     # MW explosions of each model's script (see the docstring)
     import re as _re
     EX = hash32('ESpawnExplosion')
@@ -415,20 +446,34 @@ def main(bun, out):
         coll = mw_pieces.collection_for(ctx.colls, name, ctx.mixed) or []
         for (posh, spd, rad, start, eff, dmg, plr, exv, exs) in by_script.get(seq, []):
             node = next((b for b in coll if b['name'] == posh), None)
-            if node is None and name in ROOT_SCRIPT:
+            if node is None and (name in ROOT_SCRIPT or name in PARTS):
                 # 2026-12-01: a model whose root isn't the record's smackable (amphitheatre truss, Rio sign): the script's
                 # marker is in its support parts' bounds; each part holding it gives one explosion at the part's
-                # placement (U2 adaptation: the mod fires every support part's script at once with the breaker)
-                for pn, _, rl, off in part_layout(bun, name):
+                # placement (U2 adaptation: the mod fires every support part's script at once with the breaker).
+                # 2026-12-21: MW's ESpawnExplosion handler 0x63B120 looks fPosition up only in the firing object's own
+                # bounds (owner vt+0x40 -> 0x620C60) and fires nothing when it isn't there, so a marker in neither the
+                # model nor its parts is skipped as in MW (water tower, beach scaffold / slab, gazebo / donut-roof
+                # extras, radio tower 3rd marker: their markers live in other objects' bounds, e.g. drive-in, truss).
+                # 2026-12-21: a support part's explosion carries its support index (the order of the model's support
+                # circles): the hit support fires only its own script's explosions, as MW's firing object (amphitheatre
+                # truss: each base's markers sit at the neighbouring post tops). -1 = the model's own / a non-support part.
+                found_in_part = False
+                sup_i = -1
+                for pn, psup, rl, off in part_layout(bun, name):
+                    if psup:
+                        sup_i += 1
                     for pm in marker_spots(mw_pieces.collection_for(ctx.colls, pn, ctx.mixed) or [], posh):
                         pm = [sum(pm[k] * rl[3 * k + a] for k in range(3)) + off[a] for a in range(3)]
-                        ex_rows.append('    {"%s", {%.3ff, %.3ff, %.3ff}, %.2ff, %.2ff, %.2ff, %s, %s, %s, %s},   // %s marker %08X (%s)' % (
+                        ex_rows.append('    {"%s", {%.3ff, %.3ff, %.3ff}, %.2ff, %.2ff, %.2ff, %s, %s, %s, %s, %d},   // %s marker %08X (%s)' % (
                             name, *pm, spd, rad, start, 'true' if eff else 'false', 'true' if plr else 'false',
-                            'true' if exv else 'false', 'true' if exs else 'false', seq, posh, pn))
-                        print('explosion', name, seq, pn, [round(x, 2) for x in pm], spd, rad, start)
+                            'true' if exv else 'false', 'true' if exs else 'false', sup_i if psup else -1, seq, posh, pn))
+                        print('explosion', name, seq, pn, 'support', sup_i if psup else -1, [round(x, 2) for x in pm], spd, rad, start)
+                        found_in_part = True
+                if not found_in_part:
+                    print('explosion', name, seq, 'marker %08x not in the model or its parts: skipped (MW 0x63B120 fires none)' % posh)
                 continue
             if node is None:
-                print('explosion', name, seq, 'marker %08x not in the bounds: skipped' % posh)
+                print('explosion', name, seq, 'marker %08x not in the bounds: skipped (MW 0x63B120 fires none)' % posh)
                 continue
             # pivot = model-frame centre as shorts / 1000: past 32.767 m it wraps (radio tower top marker: pivot y -22.317,
             # pos 32.044 + the parent's 11.17 = 43.217). Unwrap by +-65.536 towards pos + the collection's usual
@@ -438,16 +483,42 @@ def main(bun, out):
             pv = [min((node['pivot'][k] + w2 * 65.536 for w2 in (-1, 0, 1)), key=lambda x, k=k: abs(x - node['pos'][k] - med[k]))
                   for k in range(3)]
             pm = mw_pieces.to_model(pv)
-            ex_rows.append('    {"%s", {%.3ff, %.3ff, %.3ff}, %.2ff, %.2ff, %.2ff, %s, %s, %s, %s},   // %s marker %08X' % (
+            ex_rows.append('    {"%s", {%.3ff, %.3ff, %.3ff}, %.2ff, %.2ff, %.2ff, %s, %s, %s, %s, -1},   // %s marker %08X' % (
                 name, *pm, spd, rad, start, 'true' if eff else 'false', 'true' if plr else 'false', 'true' if exv else 'false',
                 'true' if exs else 'false', seq, posh))
             print('explosion', name, seq, [round(x, 2) for x in pm], spd, rad, start)
+    # 2026-12-21: the parts' own scripts (mw_pieces.PART_SCRIPT, e.g. woodenscaffold_seq on the beach scaffolds): MW's
+    # 0x63B120 resolves each ESpawnExplosion marker in the part's own bounds (the part is the firing object). A support
+    # part's script fires with its support's hit (support index), another part's with the breaker (U2 adaptation: MW
+    # fires it when that part detaches; the mod spawns every piece at once).
+    for name, seq in MODELS:
+        if name not in PARTS:
+            continue
+        sup_i = -1
+        for pn, psup, rl, off in part_layout(bun, name):
+            if psup:
+                sup_i += 1
+            pscript = mw_pieces.PART_SCRIPT.get(pn)
+            if not pscript or pscript == seq:
+                continue
+            pcoll = mw_pieces.collection_for(ctx.colls, pn, ctx.mixed) or []
+            for (posh, spd, rad, start, eff, dmg, plr, exv, exs) in by_script.get(pscript, []):
+                spots = marker_spots(pcoll, posh)
+                if not spots:
+                    print('part explosion', name, pn, pscript, 'marker %08x not in the part: skipped (MW 0x63B120 fires none)' % posh)
+                for pm in spots:
+                    pm = [sum(pm[k] * rl[3 * k + a] for k in range(3)) + off[a] for a in range(3)]
+                    ex_rows.append('    {"%s", {%.3ff, %.3ff, %.3ff}, %.2ff, %.2ff, %.2ff, %s, %s, %s, %s, %d},   // %s marker %08X (part %s)' % (
+                        name, *pm, spd, rad, start, 'true' if eff else 'false', 'true' if plr else 'false',
+                        'true' if exv else 'false', 'true' if exs else 'false', sup_i if psup else -1, pscript, posh, pn))
+                    print('part explosion', name, pn, pscript, 'support', sup_i if psup else -1, [round(x, 2) for x in pm], spd, rad, start)
     w.append('\n// NF11: MW explosions (ESpawnExplosion) of each breaker model\'s script: marker position in the model frame, expansion')
-    w.append('// speed (m/s), maximum and start radius (m), fEffectThis, fIncludePlayers, fExcludeVehicles, fExcludeSmackables.')
+    w.append('// speed (m/s), maximum and start radius (m), fEffectThis, fIncludePlayers, fExcludeVehicles, fExcludeSmackables;')
+    w.append('// support: the support circle whose hit fires it (its part runs the script), -1 = any hit.')
     w.append('struct BreakerExplosion { const char* solid; float pos[3], speed, radius, start; bool effectThis, includePlayers,')
-    w.append('                          excludeVehicles, excludeSmackables; };')
+    w.append('                          excludeVehicles, excludeSmackables; int support; };')
     w.append('inline const BreakerExplosion kBreakerExplosions[%d] = {' % max(1, len(ex_rows)))
-    w += ex_rows or ['    {"", {0, 0, 0}, 0, 0, 0, false, false, false, false},']
+    w += ex_rows or ['    {"", {0, 0, 0}, 0, 0, 0, false, false, false, false, -1},']
     w.append('};\nconstexpr int kBreakerExplosionCount = %d;' % len(ex_rows))
     w.append('\ninline const BreakerModel kBreakerModels[%d] = {' % len(rows))
     w += rows

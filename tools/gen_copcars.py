@@ -20,10 +20,13 @@ from vlt import hash32  # noqa: E402
 from gen_copphysics import boost  # noqa: E402
 
 CARS = ['copmidsize', 'copghost', 'copgto', 'copgtoghost', 'copsporthench', 'copsportghost', 'copsuvpatrol',
-        'copsport', 'copsuv', 'copsuvl', 'copmidsize_nis']
+        'copcross', 'copsuv', 'copsuvl', 'copmidsize_nis']
+# NF10: copcross (Sergeant Cross, MODEL COPSPORT) takes the COPSPORT row: he is the only user of that model in the mod (U2
+# adaptation: one row per U2 car type; MW's plain copsport only drives in the unused heat_10 roster). His own damagespecs
+# and collisionreactions, everything else equal to copsport's.
 # B100: copmidsize_nis is the arrest scene's cop1 (NISActivity::PrepareVehicles, MODEL COPMIDSIZEINT); its row and U2 car
 # type take the model's name. Models a pvehicle can name besides the CARS themselves:
-MODELS = CARS + ['copmidsizeint']
+MODELS = CARS + ['copmidsizeint', 'copsport']
 
 
 def collections(v):
@@ -162,7 +165,7 @@ def main():
         torque = floats(engine['TORQUE'], 9)
         gears = (floats(trans['GEAR_RATIO'], 8) + [0.0] * 8)[:8]
         tensor = (floats(pv.get('TENSOR_SCALE', '0000803f0000803f0000803f'), 3) + [1.0] * 3)[:3]
-        rows.append(((model if car.endswith('_nis') else car).upper(), float(pv['MASS']), tensor, torque, float(engine['IDLE']), float(engine['RED_LINE']),
+        rows.append(((model if car.endswith('_nis') or car == 'copcross' else car).upper(), float(pv['MASS']), tensor, torque, float(engine['IDLE']), float(engine['RED_LINE']),
                      float(engine['MAX_RPM']), float(trans['FINAL_GEAR']), float(trans['TORQUE_SPLIT']), gears,
                      float(ai.get('AccelerationMultiplier', 1.0)), en, trn, boosts, iname, grip, tname,
                      tgrip, susp, axles, cname, wheels, box, dmg, zones, dname, react, pit,

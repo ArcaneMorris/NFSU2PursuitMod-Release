@@ -22,15 +22,18 @@ struct Car { void* car; Vec3 pos, vel, heading; float mass; bool animating = fal
 bool NoCarEffect(const char* smackable);
 
 // The pieces of breaker `breaker` (spot index) at rest where the intact model stands: the breaker model's frame at
-// `spot` (z = the ground under it, the model's lowest point on it) turned by `headingDeg`.
-void Spawn(int breaker, const mw::BreakerModel& md, const Vec3& spot, float headingDeg);
+// `spot` (z = the ground under it, the model's lowest point on it) turned by `headingDeg`. support: the hit support
+// circle (-1 none): explosions tied to another support part's script don't fire (kBreakerExplosions support).
+void Spawn(int breaker, const mw::BreakerModel& md, const Vec3& spot, float headingDeg, int support = -1);
 // NF6: pieces `first`..+`count` of kBreakerPieces in group `group` (>= kPropGroup: a roadblock prop's, never shifted by
 // OnErase), lowest model point `loZ` on `spot`'s z.
 constexpr int kPropGroup = 100000;
 void SpawnPieces(int group, int first, int count, float loZ, const Vec3& spot, float headingDeg, const char* label);
 // B105: true when car c's box (moved by its velocity x dt) touches one of md's pieces in the intact pose Spawn gives them:
-// MW detaches a support out of the car's own rigid-body contact with it (see breakerpieces.cpp).
-bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt);
+// MW detaches a support out of the car's own rigid-body contact with it (see breakerpieces.cpp). smackable (optional):
+// the touched piece's MW smackable (P12: its COST_TO_STATE on the player's direct hit).
+bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt,
+                const char** smackable = nullptr);
 void Clear(int breaker);
 // B28/NF1: one MW smackable car fragment (ESpawnFragment handler 0x63B320): body rows R / position x (the car model frame in
 // the world), velocity v, spin w. ignoreCar: the car it came off (U2 adaptation: the piece code's car is one 4.6 x 1.9 x 1.4 m

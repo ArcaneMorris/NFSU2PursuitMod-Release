@@ -26,7 +26,7 @@ struct Config {
     bool mwTraffic = true;           // [Traffic] MWTrafficManager: MW's AITrafficManager replaces U2's respawner in free roam (P11)
     int policeCars = 8;              // [Traffic] PoliceCars: police cars on top of the traffic (MW's cap on units: 8)     // [Traffic] ServiceVehicles: U2's unused ambulance, fire truck and bus join traffic        // [Test] WatchCops: log which game code writes a pursuit car's position          // [Test] AutopilotKey: the game drives your car (for unattended tests)
     // [Pursuit] - heat levels, cop rosters, LOS, bust/evade rules come from MW (mw_tables.h)
-    int maxHeat = 5;                 // MW free roam = 5, Black Edition = 6
+    int maxHeat = 6;                 // MW free roam = 5, 6 = MW's last level (its final pursuit; user 2026-12-22)
     int fixedBlacklistRank = 0;      // NF23: 0 = MW's Blacklist rank from the career (stage + bounty); 1-15 = that rank
     float heatEscalationScale = 1.0f;
     bool recruitRacers = false;      // free-roam racers (car class 2) can be pressed into service

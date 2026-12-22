@@ -2,14 +2,17 @@
 //  - The event's car-slot list (RaceParameters 0x89E7A0: slots at +0x70, count at +0x74) is a static 22-slot
 //    buffer (0x890160, built at startup by 0x77EDxx, capped at 22 by 0x601600); the car manager's six 22-entry
 //    arrays (0x89CCF8..0x89CF08) and CarLoadedRideInfoSlotPool (0x61C700) are sized the same. All move to / grow
-//    to 32. The AI world's car array holds 25 (player + 16 traffic + 8 police fit).
-//  - After U2 adds its traffic slots (0x4FE9F0), the mod appends police slots (traffic class, the cop model) up to
-//    MW's cap of 8 units, so police no longer take over traffic cars.
+//    to 64 (P7). The AI world's car array (25, world +0x1C) moves to world +0x1600 with room for 64 (MoveWorldCars).
+//  - After U2 adds its traffic slots (0x4FE9F0), the mod appends police slots (traffic class, the cop model) for
+//    MW's cop manager peak (8 units + 5 roadblock + 4 support cars), so police no longer take over traffic cars.
 #pragma once
 
 namespace carpool {
 
 bool PatchLimits();        // code patches; call once at startup
+bool MoveWorldCars();      // P7: the AI world's car array 25 -> 64 (call after every other hook is in)
+void WorldCarStats(int* now, int* cap, int* peak);
+unsigned long WorldCarsOffset();   // where the AI world ([0x890080]) keeps its car array: +0x1C (U2) or +0x1600 (P7)
 int AuditSkinLayers(const char* when, const unsigned char* skip);   // B55: layers with fewer users than loaded models using them
 void LogLoaderRides();   // release soak: CarLoader entries (RideInfo pool use)
 bool PatchNisMemory();     // big NIS scenes (MW arrest scenes) get their own memory, not the track streamer's

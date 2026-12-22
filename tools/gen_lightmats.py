@@ -22,7 +22,10 @@ WANTED = ['DRIVER']
 # names but not their values (U2's reflector has no diffuse and a strong envmap: a mirror bowl). U2's own cars use them,
 # so instead of overwriting (as DRIVER above), the cops get copies "MW_<name>" with MW's values: the loader hook registers
 # each copy next to U2's record, convert_cop.py names the copy (COP_COPY_PREFIX).
-COPIES = ['HEADLIGHTREFLECTOR', 'HEADLIGHTGLASS']
+# PLAINNOTHING (user 2026-12-22: no cop model may point to it, after B1 / B50 / B93 / B101 all drew parts black through it):
+# the meshes MW itself gives PLAINNOTHING (BODY_PLAINNOTHING wheel wells / underbody, TIRE_KIT00_BACK) name a copy with
+# MW's values, so any PLAINNOTHING left in a cop model is an error (check_lightmats.py). MW draws them black too.
+COPIES = ['HEADLIGHTREFLECTOR', 'HEADLIGHTGLASS', 'PLAINNOTHING']
 COP_COPY_PREFIX = 'MW_'
 U2_SIZE, MW_SIZE, FLOATS_AT = 0xA0, 0xA8, 0x30
 

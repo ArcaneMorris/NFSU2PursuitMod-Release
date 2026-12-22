@@ -14,6 +14,8 @@
 #include "game.h"
 #include "mw_copcars.h"
 #include "mw_tables.h"
+#include "worldcars_sites.h"
+#include "mw_roadblocks.h"
 
 void Log(const char* fmt, ...);
 extern Config g_cfg;
@@ -21,9 +23,10 @@ extern Config g_cfg;
 namespace carpool {
 namespace {
 
-constexpr int kSlots = 32;                 // new slot-list capacity
+constexpr int kSlots = game::kMaxCars;     // new slot-list capacity (P7: 64)
 constexpr int kSlotSize = 0x940;
-constexpr int kWorldCars = 25;             // the AI world's car array (world+0x1C .. +0x80)
+constexpr int kWorldCars = 25;             // U2's AI world car array (world+0x1C .. +0x80)
+constexpr int kWorldCarsNew = game::kMaxCars;   // P7: the array moved to world +0x1600 (worldcars_sites.h)
 constexpr DWORD kRaceParams = 0x89E7A0;    // +0x70 slot list, +0x74 count
 constexpr DWORD kOldSlots = 0x890160;
 constexpr DWORD kSlotCtor = 0x5F0D00;      // thiscall(slot)
@@ -239,6 +242,13 @@ bool PatchBytes(DWORD at, const void* expect, const void* with, size_t n) {
     return true;
 }
 bool PatchDword(DWORD at, DWORD expect, DWORD with) { return PatchBytes(at, &expect, &with, 4); }
+void PatchBytesNow(DWORD at, const void* with, size_t n) {
+    DWORD prot;
+    VirtualProtect(reinterpret_cast<void*>(at), n, PAGE_EXECUTE_READWRITE, &prot);
+    memcpy(reinterpret_cast<void*>(at), with, n);
+    VirtualProtect(reinterpret_cast<void*>(at), n, prot, &prot);
+}
+void PatchDwordNow(DWORD at, DWORD with) { PatchBytesNow(at, &with, 4); }
 bool PatchByte(DWORD at, BYTE expect, BYTE with) { return PatchBytes(at, &expect, &with, 1); }
 
 // B43 U2 adaptation: native texture-usage builder 0x631E20 requests a fixed set
@@ -259,6 +269,16 @@ void __cdecl CopTextureUsage(DWORD* usage, int* ride, void* frontend, int flags)
     for (DWORD hash : {0x03C906EFu, 0xE38806E3u, 0x0A155545u, 0xBF19330Cu}) {
         if (count == 0x45) { Log("B43 requests: %s texture list full", name); break; }
         count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, hash);
+    }
+    // B110 (2026-12-22): copsuvpatrol drives MW's COPSUV model (pvehicle MODEL), whose solids name COPSUV_BADGING (K-9, shield)
+    // and COPSUV_TIRE; U2 requests <type>_BADGING / _TIRE, so both were missing unless a COPSUV was loaded too.
+    if (!strcmp(name, "COPSUVPATROL")) {
+        for (DWORD hash : {0x80CF5B0Au, 0x54666C52u}) {
+            if (count == 0x45) { Log("B110: %s texture list full", name); break; }
+            count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, hash);
+        }
+        static bool logged = false;
+        if (!logged) { logged = true; Log("B110: %s requests COPSUV_BADGING / COPSUV_TIRE (list %d of 69)", name, count); }
     }
     // B101: MW's lamp replacement names (nfsmw World/CarInfo.cpp ~1783: base "<model>_KIT00_HEADLIGHT" / "_KIT00_BRAKELIGHT",
     // ReplaceHeadlightHash = _OFF / _ON / _DAMAGE0, glass _GLASS_OFF / _GLASS_ON / _GLASS_DAMAGE0, same for the brake
@@ -403,10 +423,13 @@ int __fastcall PurgeReleaseSkins(void* loader, void*, BYTE* model) {
 // size / 0x114, unloader 0x5E485C clears both) are a 0x14 header (+4 two road ids, +8 nearest car id per side,
 // +0x10 side in use) and one 0x10 record per traffic car {u8 in use, int side, float, float distance}, indexed by
 // slot id - 0x32 (0x410A50, 0x410B50, 0x413800). They hold 16 cars, so police ids 0x42+ wrote into the next record
-// (the crash in 0x409110). After loading, the records are copied to 24-car records (stride 0x194) and every stride
-// and per-car loop is extended.
+// (the crash in 0x409110). After loading, the records are copied to 40-car records (stride 0x294; P7: 16 traffic +
+// up to 24 police ids, was 24 / 0x194) and every stride and per-car loop is extended (the per-car loops run in
+// groups of 8).
 constexpr DWORD kIsectData = 0x883DBC, kIsectCount = 0x883DC0;
-constexpr int kIsectHead = 0x14, kIsectOld = 0x114, kIsectCars = 24, kIsectNew = kIsectHead + kIsectCars * 0x10;
+constexpr int kIsectHead = 0x14, kIsectOld = 0x114, kIsectCars = 40, kIsectNew = kIsectHead + kIsectCars * 0x10;
+// (p - base) / stride at 0x408F18 (imul by M, sar edx 7): M = ceil(2^39 / stride), exact for every record index
+constexpr DWORD kIsectMagic = 0x31A6031B;   // stride 0x294 (40 cars); U2's 0x76B981DB is stride 0x114
 BYTE* g_isect = nullptr;
 int g_isectCap = 0;
 
@@ -441,15 +464,15 @@ bool EnlargeIntersections() {
     bool ok = true;
     for (int pass = 0; pass < 2 && ok; ++pass) {
         g_dryRun = pass == 0;
-        ok &= PatchDword(0x408F19, 0x76B981DB, 0x511BE196);   // (p - base) / 0x114 -> / 0x194 (same sar 7)
+        ok &= PatchDword(0x408F19, 0x76B981DB, kIsectMagic);  // (p - base) / 0x114 -> / 0x294 (same sar 7)
         ok &= PatchDword(0x408F5E, kIsectOld, kIsectNew);      // index * stride (save-state pointer restore)
         ok &= PatchDword(0x411212, kIsectOld, kIsectNew);      // loops over all records
         ok &= PatchDword(0x41384F, kIsectOld, kIsectNew);
         ok &= PatchDword(0x4179D5, kIsectOld, kIsectNew);
         ok &= PatchDword(0x5D893E, kIsectOld, kIsectNew);      // road segment -> its intersection
         ok &= PatchDword(0x5D896F, kIsectOld, kIsectNew);
-        ok &= PatchByte(0x4090F5, 0x10, kIsectCars);           // nearest car per side: 2 x 8 cars -> 3 x 8
-        ok &= PatchDword(0x409131, 2, kIsectCars / 8);         // drop stale side: 2 x 8 cars -> 3 x 8
+        ok &= PatchByte(0x4090F5, 0x10, kIsectCars);           // nearest car per side: 2 x 8 cars -> 5 x 8
+        ok &= PatchDword(0x409131, 2, kIsectCars / 8);         // drop stale side: 2 x 8 cars -> 5 x 8
         ok &= PatchDword(0x410796, 0x10, kIsectCars);          // serializer ("TrafficIntersection")
         const BYTE ret[] = {0xB8, 1, 0, 0, 0, 0xC3};
         BYTE jmp[6] = {0xE9, 0, 0, 0, 0, 0x90};
@@ -459,6 +482,126 @@ bool EnlargeIntersections() {
     g_dryRun = false;
     if (!ok) Log("carpool: intersection code differs from U2 v1.2; traffic stays at 16 cars");
     return ok;
+}
+
+// ---- P7: the AI world's car array, 25 -> 64 ----
+// U2's AI world ([0x890080], malloc(0x1600) at 0x60A714, ctor 0x5FF490) lists its cars in an inline array at +0x1C
+// (25 dwords; +0x80.. are the racers' positions, +0xE0 six dwords, +0xF8.. other fields), filled by 0x5F0D20 by class
+// (1, 2, 3; counts +0x14 = after class 1, +0x18 = after class 2, +0x10 = all), which also gives each car its index
+// (car +8) into the car manager's six arrays (0x89CCF8.., moved by PatchLimits). Past 25 cars it wrote over +0x80..,
+// so the mod kept to 25 cars (16 traffic + 5 police). MW has no such array: its vehicle lists grow (bTList), so the
+// cap is MW's own use (P7: 20 active vehicles + the cop manager's cars on top).
+// U2 adaptation: the world's allocation grows by 64 dwords and the array moves there (world +0x1600). 0x5F0D20 is
+// replaced by BuildWorldCars (same order and indices); the 83 instructions that address the array
+// (tools/gen_worldcars.py: world loads, world methods, pointer walks) jump to stubs that address +0x1600; 13 offset
+// registers (mov reg, 0x1C / lea reg, [idx*4 + 0x1C], then [reg + world]: 0x5EF0B7 ...) and 0x609CE0's racer loops
+// ([world+0xE0 walk - 0xC4..]) get the new value in place. The first 25 entries are also kept at +0x1C
+// (a reader not found by the scan still sees U2's list); -worldguard instead fills +0x1C with a no-access pointer so
+// such a reader faults (hidden tests: the fault address names it).
+constexpr DWORD kWorldPtr = 0x890080, kWorldAllocPush = 0x60A715, kWorldBuild = 0x5F0D20;
+constexpr DWORD kWorldSize = 0x1600, kWorldNewSize = kWorldSize + kWorldCarsNew * 4;
+bool g_worldMoved = false;
+int g_worldCap = kWorldCars;
+int g_worldPeak = 0, g_worldOverflow = 0;
+BYTE* g_worldGuard = nullptr;   // -worldguard: a PAGE_NOACCESS page
+
+void __fastcall BuildWorldCars(BYTE* world) {
+    int& all = *reinterpret_cast<int*>(world + 0x10);
+    DWORD* cars = reinterpret_cast<DWORD*>(world + worldcars::kNewOffset);
+    all = 0;
+    *reinterpret_cast<int*>(world + 0x14) = 0;
+    *reinterpret_cast<int*>(world + 0x18) = 0;
+    int dropped = 0;
+    for (int cls = 1; cls <= 3; ++cls) {
+        for (BYTE* c = *reinterpret_cast<BYTE**>(world); c && c != world; c = *reinterpret_cast<BYTE**>(c)) {
+            const BYTE* slot = *reinterpret_cast<BYTE**>(c + 0x14);
+            if (*reinterpret_cast<const int*>(slot + 4) != cls) continue;
+            if (all >= kWorldCarsNew) { ++dropped; continue; }
+            cars[all++] = DWORD(c);
+        }
+        if (cls == 1) *reinterpret_cast<int*>(world + 0x14) = all;
+        if (cls == 2) *reinterpret_cast<int*>(world + 0x18) = all;
+    }
+    DWORD* old = reinterpret_cast<DWORD*>(world + 0x1C);
+    for (int i = 0; i < kWorldCars; ++i) old[i] = g_worldGuard ? DWORD(g_worldGuard) : i < all ? cars[i] : 0;
+    // the car manager's arrays (0x5F0DC1..): index into car +8; car, +0x28, +0x34, +0x24, +0x2C, +0x30
+    static const int kFields[6] = {-1, 0x28, 0x34, 0x24, 0x2C, 0x30};
+    for (int i = 0; i < all; ++i) {
+        BYTE* c = reinterpret_cast<BYTE*>(cars[i]);
+        *reinterpret_cast<short*>(c + 8) = short(i);
+        for (int a = 0; a < 6; ++a)
+            g_arrays[a * kSlots + i] = kFields[a] < 0 ? DWORD(c) : *reinterpret_cast<DWORD*>(c + kFields[a]);
+    }
+    if (all > g_worldPeak) {
+        g_worldPeak = all;
+        Log("carpool: world cars %d of %d (classes 1-2 %d, traffic class %d)", all, kWorldCarsNew,
+            *reinterpret_cast<int*>(world + 0x18), all - *reinterpret_cast<int*>(world + 0x18));
+    }
+    if (dropped && !g_worldOverflow++) Log("carpool: world car array full, %d cars left out", dropped);
+}
+
+// 0x609CE0's racer loops walk a pointer from world +0xE0 and read the car 0xC4 below it (+0x1C + i * 4): disp32 in place
+const struct { DWORD at; DWORD disp; } kRacerReads[] = {
+    {0x609D57, DWORD(-0xC4)}, {0x609D7D, DWORD(-0xD0)}, {0x609DA0, DWORD(-0xCC)}, {0x609DC3, DWORD(-0xC8)}, {0x609E22, DWORD(-0xC4)}};
+
+bool PatchWorldCars() {
+    using namespace worldcars;
+    const int n = int(sizeof(kSites) / sizeof(kSites[0]));
+    // all or nothing: every site must hold U2 v1.2's bytes (a live call rel32 may point elsewhere: another hook)
+    int bad = 0;
+    for (const Site& st : kSites) {
+        const BYTE* live = reinterpret_cast<const BYTE*>(st.addr);
+        for (int i = 0; i < st.len; ++i) {
+            bool liveRel = false;
+            for (int f = 0; f < st.nfix; ++f)
+                if (st.fix[f].live >= 0 && i >= st.fix[f].live && i < st.fix[f].live + 4) liveRel = true;
+            if (!liveRel && live[i] != st.orig[i]) { if (bad++ < 5) Log("carpool: world car site 0x%06X differs at +%d", st.addr, i); break; }
+        }
+    }
+    for (const auto& r : kRacerReads) if (*reinterpret_cast<const DWORD*>(r.at) != r.disp) ++bad;
+    for (DWORD at : kImms) if (*reinterpret_cast<const DWORD*>(at) != 0x1C) ++bad;
+    if (*reinterpret_cast<const DWORD*>(kWorldAllocPush) != kWorldSize) ++bad;
+    if (memcmp(reinterpret_cast<const void*>(kWorldBuild), "\x53\x56\x8B\xF1\x33\xDB", 6)) ++bad;
+    if (bad) { Log("carpool: %d world car sites differ from U2 v1.2: the world keeps 25 cars", bad); return false; }
+    BYTE* mem = static_cast<BYTE*>(VirtualAlloc(nullptr, n * 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    if (!mem) return false;
+    if (strstr(GetCommandLineA(), "-worldguard")) {
+        g_worldGuard = static_cast<BYTE*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS));
+        Log("carpool: -worldguard: U2's old car array points at %p (no access)", g_worldGuard);
+    }
+    for (int k = 0; k < n; ++k) {
+        const Site& st = kSites[k];
+        BYTE* stub = mem + k * 64;
+        memcpy(stub, st.stub, st.stubLen);
+        for (int f = 0; f < st.nfix; ++f) {
+            DWORD target = st.fix[f].target;
+            if (st.fix[f].live >= 0)   // a call another hook may have redirected: its current target
+                target = st.addr + st.fix[f].live + 4 + *reinterpret_cast<const DWORD*>(st.addr + st.fix[f].live);
+            *reinterpret_cast<DWORD*>(stub + st.fix[f].at) = target - DWORD(stub + st.fix[f].at + 4);
+        }
+        stub[st.stubLen] = 0xE9;
+        *reinterpret_cast<DWORD*>(stub + st.stubLen + 1) = (st.addr + st.len) - DWORD(stub + st.stubLen + 5);
+        DWORD prot;
+        VirtualProtect(reinterpret_cast<void*>(st.addr), st.len, PAGE_EXECUTE_READWRITE, &prot);
+        BYTE* p = reinterpret_cast<BYTE*>(st.addr);
+        p[0] = 0xE9;
+        *reinterpret_cast<DWORD*>(p + 1) = DWORD(stub) - (st.addr + 5);
+        for (int i = 5; i < st.len; ++i) p[i] = 0x90;
+        VirtualProtect(reinterpret_cast<void*>(st.addr), st.len, prot, &prot);
+    }
+    for (const auto& r : kRacerReads) PatchDwordNow(r.at, r.disp + kNewOffset - 0x1C);
+    for (DWORD at : kImms) PatchDwordNow(at, kNewOffset);
+    PatchDwordNow(kWorldAllocPush, kWorldNewSize);
+    BYTE jmp[5] = {0xE9};
+    *reinterpret_cast<DWORD*>(jmp + 1) = DWORD(&BuildWorldCars) - (kWorldBuild + 5);
+    PatchBytesNow(kWorldBuild, jmp, 5);
+    FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    g_worldMoved = true;
+    g_worldCap = kWorldCarsNew;
+    Log("carpool: AI world car array moved to world +0x%X: %d cars (was 25; %d sites, %d offset registers, %d racer reads, "
+        "alloc 0x%X)", kNewOffset, kWorldCarsNew, n, int(sizeof(kImms) / sizeof(kImms[0])),
+        int(sizeof(kRacerReads) / sizeof(kRacerReads[0])), kWorldNewSize);
+    return true;
 }
 
 // ---- NIS scene memory (NF2: MW's arrest scenes) ----
@@ -527,6 +670,18 @@ __declspec(naked) void NisFreeStub() {
 }  // namespace
 
 int AuditSkinLayers(const char* when, const unsigned char* skip) { return AuditLayers(when, skip); }
+
+bool MoveWorldCars() { return g_arrays && g_slots && PatchWorldCars(); }
+
+unsigned long WorldCarsOffset() { return g_worldMoved ? worldcars::kNewOffset : 0x1C; }
+
+// P7 pool line: the world's cars now / its array / peak
+void WorldCarStats(int* now, int* cap, int* peak) {
+    BYTE* world = *reinterpret_cast<BYTE**>(kWorldPtr);
+    *now = world ? *reinterpret_cast<int*>(world + 0x10) : 0;
+    *cap = g_worldCap;
+    *peak = g_worldPeak;
+}
 
 bool PatchLimits() {
     if (!g_cfg.carPool) return false;
@@ -1116,8 +1271,20 @@ int __fastcall AudioAddCarHook(void* self, void* edx, void* car) {
 // indexed by slot id - 0x32 (intersections, chunk 0x34123); with those enlarged to 24 (EnlargeIntersections) the
 // police get slots of their own, ids 0x42.., added the way 0x4FE9F0 adds traffic (each slot starts with the traffic
 // manager's generic ride, +0x10; 0x412BE0 picks the models later and pursuit.cpp AssignCopSlots gives these the cop
-// model). Up to MW's 8 units, within the AI world's 25 cars. Without the enlarged records, the police take the last
-// of U2's 16 traffic slots instead.
+// model). Without the enlarged records, the police take the last of U2's 16 traffic slots instead.
+// P7: MW creates every cop car it needs (0x41ECD0: the pool's car of that model, else a new PVehicle), so its cop
+// manager's peak is its own caps: [Traffic] PoliceCars units (MW AICopManager +0x98: 8, ctor 0x43C8B0), the largest
+// roadblock layout (0x8EB5E8 / 0x8EBC68 tables: 5 cars), a HEAVY_ROADBLOCK's SUVs (0x41F130: 4; RAM takes 2) and Cross
+// (0x41F480: 1). U2 adaptation: U2 can't create cars, so that peak is the number of police slots (18), within the world's car array
+// (64 once moved, PatchWorldCars; else 25) and the intersection records (24 police ids).
+int MwRoadblockCars() {
+    int most = 0;
+    for (const auto& r : mw::kRoadblocks) most = std::max(most, r.cars);
+    for (const auto& r : mw::kRoadblocksSpikes) most = std::max(most, r.cars);
+    return most;
+}
+constexpr int kMwHeavySupportCars = 4;   // MW 0x41F130, strategy 4 HEAVY_ROADBLOCK
+constexpr int kMwLeaderSupportCars = 1;  // NF10: MW 0x41F480, strategy 5 CROSS_FOLLOW (copcross)
 void AddPoliceSlots(int want) {
     alignas(16) static BYTE slot[0x960];
     BYTE* ride = (g_manager ? g_manager : reinterpret_cast<BYTE*>(kManager)) + 0x10;   // 0x40BDE0
@@ -1142,16 +1309,17 @@ void __cdecl AddTrafficSlotsHook() {
             if (slot[1] > lastId) lastId = slot[1];
         }
         if (g_isectOk && traffic > 0) {
-            int want = g_cfg.policeCars;
+            int want = g_cfg.policeCars + MwRoadblockCars() + kMwHeavySupportCars + kMwLeaderSupportCars;
             if (want > kIsectCars - 16) want = kIsectCars - 16;
-            if (want > kWorldCars - count) want = kWorldCars - count;
+            if (want > g_worldCap - count) want = g_worldCap - count;
             if (want < 0) want = 0;
             AddPoliceSlots(want);
             g_policeSlots = *reinterpret_cast<int*>(kRaceParams + 0x74) - count;
             g_firstPoliceId = kFirstPoliceId;
             if (g_policeSlots > 0)
-                Log("carpool: %d police cars added on top of %d traffic cars (slots 0x%X-0x%X, %d cars in all)", g_policeSlots,
-                    traffic, g_firstPoliceId, g_firstPoliceId + g_policeSlots - 1, count + g_policeSlots);
+                Log("carpool: %d police cars added on top of %d traffic cars (slots 0x%X-0x%X, %d cars in all; MW: %d units + %d "
+                    "roadblock + %d support, world cap %d)", g_policeSlots, traffic, g_firstPoliceId, g_firstPoliceId + g_policeSlots - 1,
+                    count + g_policeSlots, g_cfg.policeCars, MwRoadblockCars(), kMwHeavySupportCars + kMwLeaderSupportCars, g_worldCap);
             return;
         }
         int want = traffic > 1 ? g_cfg.policeCars : 0;

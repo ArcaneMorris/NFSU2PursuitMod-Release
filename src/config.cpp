@@ -157,7 +157,7 @@ const char kDefaultIni[] =
     "\n[Pursuit]\n"
     "; Heat levels, cop rosters, line of sight, bust and evade rules are Most Wanted's own,\n"
     "; extracted from MW's GLOBAL\\attributes.bin.\n"
-    "MaxHeat = 5                  ; highest heat: 5 = Most Wanted, 6 = Black Edition (your Blacklist rank may cap it lower)\n"
+    "MaxHeat = 6                  ; highest heat, 1-6 (6 = Most Wanted's final pursuit); your career stage caps it lower: stage 1 = 2 ... stage 5 = 6\n"
     "FixedBlacklistRank = 0       ; 0 = MW's Blacklist rank follows your career (U2 stage + bounty): heat cap and heat rise; 1-15 = always that rank\n"
     "HeatEscalationScale = 1.0    ; multiplies MW's time per heat level\n"
     "LightBar = 1                 ; MW's flashing roof lights on the units of a pursuit\n"
@@ -259,6 +259,15 @@ void UpdateConfig(const char* iniPath) {
         for (const auto& r : kRetired) retired |= !k.empty() && !_stricmp(sec.c_str(), r[0]) && !_stricmp(k.c_str(), r[1]);
         if (retired) { lines.erase(lines.begin() + i); changed = true; } else ++i;
     }
+    // NF10 (user 2026-12-22: heat 6 joins the career): MaxHeat's old default line (5, with the old default's comment) is
+    // replaced once by the new one; a line the user sets afterwards has the new comment and stays.
+    for (std::string& line : lines)
+        if (!_stricmp(KeyOf(line).c_str(), "MaxHeat") && line.find("5 = Most Wanted, 6 = Black Edition") != std::string::npos &&
+            atoi(line.c_str() + line.find('=') + 1) == 5) {
+            const char* def = strstr(kDefaultIni, "MaxHeat = ");
+            line.assign(def, strcspn(def, "\n"));
+            changed = true;
+        }
     // missing options: inserted after the last option line of their section (a missing section goes at the end)
     auto find = [&](const std::string& section, const std::string& key, size_t& insertAt) {
         bool inSec = false;

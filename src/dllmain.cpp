@@ -147,8 +147,11 @@ void FrameStats() {
             // U2's car slot pools (0x440B40: +0x14 flags, bit 0 growable; +0x18 in use, +0x1C peak, +0x2C slots), B11
             static const struct { DWORD at; const char* name; } kPools[] = {
                 {0x8A1BE4, "PartModel"}, {0x8A1C1C, "EmitterPos"}, {0x86AD60, "CollisionBody"}, {0x8A1CF4, "TexPack"},
-                {0x8A1CF8, "SolidPack"}, {0x8A1CFC, "SkinLayer"}, {0x8A1D00, "RideInfo"}};
-            char line[512];
+                {0x8A1CF8, "SolidPack"}, {0x8A1CFC, "SkinLayer"}, {0x8A1D00, "RideInfo"},
+                // P7: the per-car physics and AI pools (0x598F10: rigid bodies = cars + 32, the rest = cars; 0x41xxxx AI)
+                {0x86B2E0, "RigidBody"}, {0x86B2E8, "Wheel"}, {0x86B2F0, "DriveTrain"}, {0x81CB70, "AIGoal"},
+                {0x81CB6C, "AIAction"}, {0x89012C, "Extrapolated"}};
+            char line[1024];
             int n = 0;
             // a world reload frees pools without clearing these globals (live test 6 crash): guard the reads
             __try {
@@ -158,6 +161,11 @@ void FrameStats() {
                 }
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 n += wsprintfA(line + n, " (stale pool)");
+            }
+            {   // P7: the AI world's car array (now / capacity / peak)
+                int now = 0, cap = 0, peak = 0;
+                __try { carpool::WorldCarStats(&now, &cap, &peak); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+                n += wsprintfA(line + n, " WorldCars %d/%d (peak %d)", now, cap, peak);
             }
             Log("pools:%s", n ? line : " none");
             carpool::AuditSkinLayers("periodic", nullptr);
@@ -547,6 +555,7 @@ void Init(HMODULE self) {
         Detour(0x594300, reinterpret_cast<void*>(&pursuit::EngineTorqueHook), 6, pursuit::EngineTorqueOriginal()))
         Log("NF2: busted-player engine RPM and torque gates installed");
     copengine::Install(&Detour);
+    mwmix::InstallPitch(&PatchCall);   // NF14: MW's Speedbreaker pitch on U2's sounds
     copengine::InstallRpmFollow(&Detour);    if (Detour(game::kPlaceOnRoad, reinterpret_cast<void*>(&pursuit::PlaceOnRoadHook), 6, pursuit::PlaceOnRoadOriginal()))
         Log("Car::PlaceOnRoad hooked (trampoline 0x%08X)", *pursuit::PlaceOnRoadOriginal());
     if (Detour(0x59E620, reinterpret_cast<void*>(&speedbreaker::AeroHook), 6, speedbreaker::AeroOriginal()))
@@ -599,6 +608,8 @@ void Init(HMODULE self) {
     }
     if (g_cfg.logModels && Detour(0x493600, reinterpret_cast<void*>(&models::InitHook), 5, models::InitOriginal()))
         Log("eModel::Init hooked: model names go to models.log every 20 s");
+    // P7: last, so the stubs copy the code as the other hooks left it
+    if (g_cfg.carPool) carpool::MoveWorldCars();
     Log("ready. F9 toggles the mod, F8 starts a pursuit, F7 shows the debug overlay");
 }
 

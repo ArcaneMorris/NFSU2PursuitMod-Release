@@ -180,6 +180,7 @@ struct Cop {
     bool raceBegun;           // AIActionRace state: ramped speed (+0x58), last forward speed (+0x7C)
     bool roadblock = false;   // NF6: a roadblock car (g_rbCops: collisions and damage only; goal AIGoalStaticRoadBlock)
     bool support = false;     // NF8: a HeavySupport RAM vehicle (Rhino, IPursuit vt+0x4C), goal AIGoalHeadOnRam
+    bool leader = false;      // NF10: with support: the LeaderSupport car (Cross), goal AIGoalPursuit
     double tiltLogAt = 0;     // B66 diagnostic: last tilted-Rhino log line
     bool headOnRam = false;   // its current action is AIActionHeadOnRam (priority 0.1 over Race; runs once begun)
     float thinkAcc = 0.0f, heldSeek[2] = {}, heldWant = 0.0f;   // actions held between thinks ([Pursuit] CopThinkInterval)
@@ -414,9 +415,10 @@ int g_spikesDodged = 0;       // NF6: IPursuit NotifySpikeStripsDodged (results 
 int g_rbCarsWanted = 0;       // cars the waiting roadblock needs (U2 adaptation: the pool is lent that many, RespawnCheckHook)
 // NF8: MW's pursuit support request (IPursuit +0x194; 0x419680 asks, 0x43E770 dispatches, 0x42B410 ends): heavy option
 // (+0), the cars taken for it (+8.., vector), duration (+0x1D x4 = +0x74) and state (+0x78: 0 none, 1 asked, 2 created).
-// Cars taken but not placed yet are reserved (Managed). The leader part (Cross, +0x198) is NF10, not ported.
+// Cars taken but not placed yet are reserved (Managed). NF10: leader (+0x198) = the LeaderSupport option (Cross).
 struct SupportRequest {
     const mw::HeavyOption* heavy = nullptr;
+    const mw::LeaderOption* leader = nullptr;
     std::vector<void*> cars;
     std::vector<int> types;    // the model each car is for (copsuv / copsuvl)
     float duration = 0;
@@ -426,6 +428,14 @@ SupportRequest g_support;
 float g_supportTimer = 0;     // IPursuit +0x210: 10 s between support rolls (0x419680)
 float g_heavyWait = 0;        // AICopManager +0xB0: 3 s after a RAM car is taken (0x41F130)
 int g_supportCarsWanted = 0;  // cars the support request still needs (U2 adaptation as g_rbCarsWanted)
+// NF10 (nfsmw AIPursuit): mCrossState (AVAILABLE at the pursuit's start; SPAWNED once copcross is attached, OnAttached; on
+// OnDetached DISABLED when he was destroyed - never again in this pursuit - else AVAILABLE), mSupportPriorityCheckDone,
+// and mNumSupportVehiclesActive as last counted (0 again -> the request is reset, OnDetached).
+enum CrossState { CROSS_AVAILABLE, CROSS_SPAWNED, CROSS_DISABLED };
+int g_crossState = CROSS_AVAILABLE;
+bool g_supportPriorityDone = false;
+int g_supportActive = 0;
+bool IsCross(const mw::CopType* kind) { return kind && !_stricmp(kind->vehicle, "copcross"); }
 void EndSupport(const char* why);
 bool IsSupportReserved(void* car) { return std::find(g_support.cars.begin(), g_support.cars.end(), car) != g_support.cars.end(); }
 bool IsRoadblockCar(void* car) {
@@ -638,8 +648,13 @@ int CopsAvailable() { return std::max(g_eng.pool - g_eng.lost, 0); }
 // The pool part of AIPursuit's RemoveVehicle (0x42B550, this = +0x38): a unit that had been engaged (0x4038E0 vt+0x8C)
 // and isn't a support vehicle (IPursuit vt+0x4C: NF8's Rhinos) counts as lost when it leaves the pursuit (+0xF0:
 // set in free roam, 0x443C3F).
-void LeavePursuit(const Cop& c) {
+// NF10: AIPursuit::OnDetached's Cross part (destroyed -> CROSS_DISABLED, else CROSS_AVAILABLE).
+void LeavePursuit(const Cop& c, bool destroyed = false) {
     if (c.engaged && !c.support) g_eng.lost++;
+    if (IsCross(c.kind)) {
+        g_crossState = destroyed ? CROSS_DISABLED : CROSS_AVAILABLE;
+        Log("NF10: Cross (unit %d) %s", c.unit, destroyed ? "destroyed: not called again in this pursuit" : "left the pursuit: can be called again");
+    }
 }
 
 bool MwHud() { return g_cfg.mwHud && mwhud::Ready(); }
@@ -679,10 +694,15 @@ int InfractionFines() {
 // copsuvl, copcross, copsporthench are support, a helicopter neither) x 250 / x 450 + mPropertyDamageValue
 // (NotifyPropertyDamaged from AIPerpVehicle::AddCostToState). U2 adaptations: no helicopter (both helicopter terms 0);
 // AddCostToState counts in U2's career free roam (MW: career or challenge race context); property damage = MW's cop-hit
-// cost only (OnCausedCollision: a direct intentional hit on a pursuit vehicle not destroyed costs
-// Tweak_CostToStateHittingCop_Direct 2000 x Ramp(closing speed, 4, 30) rounded down to 50, at least 50; the indirect
-// 500 needs MW's causality chains and the explosion 2000 MW's explosion causality, neither kept); smackables'
-// COST_TO_STATE isn't read (U2's world props have no MW smackable attributes; the mod's MW props' attribute isn't loaded).
+// cost (OnCausedCollision: a direct intentional hit on a pursuit vehicle not destroyed costs
+// Tweak_CostToStateHittingCop_Direct 2000 x Ramp(closing speed, 4, 30) rounded down to 50, at least 50) plus the
+// smackables' COST_TO_STATE (SmackableHitCost, 2026-12-21). Speed.exe 0x4299B0 (OnCausedCollision, listener vt+4):
+// causality time within 2 s ([0x890D3C]); a cop not destroyed: intentional direct hit 2000, any indirect hit (an object
+// the player's causality reached) 500, x Ramp(closing, 4 [0x890E98], 30); the hit object then inherits the causality
+// (a vehicle only from an intentional direct hit). Not kept: the indirect 500 (no causality on U2 traffic or the
+// pieces; MW's chain from a breaker to its fragments isn't traced) and 0x4163F0's explosion 2000 (OnCausedExplosion,
+// listener vt+8: MW's explosion reaches only smackables, 0x66FF10, so a cop car is never in one). U2's own world props
+// have no MW smackable attributes.
 struct CostCounters { int roadblocks = 0, smackables = 0, trafficHits = 0, copCars = 0, supportCars = 0, property = 0; };
 CostCounters g_cts;   // reset with each new pursuit (AIPursuit ctor)
 int CostToState() {
@@ -747,6 +767,10 @@ CareerRankInfo ReadCareerRank() {
     c.rank = std::max(c.career, c.bounty);
     return c;
 }
+// U2 adaptation (user 2026-12-14; again 2026-12-22 with heat 6): MW's free-roam caps (mw::kMaxOpenWorldHeat: ranks 15-13
+// heat 2, 12-9 heat 3, 8-5 heat 4, 4-1 heat 5) never open heat 6, which MW only plays in its final pursuit (epic_pursuit
+// forces it). Here heats 2-6 are spread evenly over the 15 ranks, 3 each = one more heat per U2 career stage (1..5).
+constexpr int kCareerHeatCap[16] = {0, 6, 6, 6, 5, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2};
 int BlacklistRank() {
     if (g_cfg.fixedBlacklistRank >= 1) return Clamp(g_cfg.fixedBlacklistRank, 1, 15);
     const CareerRankInfo c = ReadCareerRank();
@@ -754,7 +778,7 @@ int BlacklistRank() {
     if (c.rank != logged) {
         logged = c.rank;
         Log("NF23 Blacklist rank #%d (career #%d: stage %d, counter %d of %d; bounty #%d: %lld): heat cap %d, heat 1 rise %.0f s",
-            c.rank, c.career, c.stage, c.counter, c.required, c.bounty, g_totalBounty, mw::kMaxOpenWorldHeat[c.rank],
+            c.rank, c.career, c.stage, c.counter, c.required, c.bounty, g_totalBounty, kCareerHeatCap[c.rank],
             mw::kHeat[0].escalation[std::min(c.rank, 14)] * mw::kHeat[0].timePerHeatLevel);
     }
     return c.rank;
@@ -832,8 +856,9 @@ float g_carHeat = 0;     // MW's VehicleHeat of that car
 
 const char* CarStatsPath() {
     if (!bgtest::On()) return g_statsPath;
-    static char path[MAX_PATH] = {};
-    if (!path[0]) {
+    static char path[MAX_PATH] = {}, from[MAX_PATH] = {};
+    if (strcmp(from, g_statsPath)) {   // the profile's Stats file (ProfileStats) can change
+        strcpy_s(from, g_statsPath);
         strcpy_s(path, g_statsPath);
         if (char* dot = strrchr(path, '.')) *dot = 0;
         strcat_s(path, ".bgtest.ini");
@@ -1086,7 +1111,7 @@ void DrawShopHeatMeter() {
 }
 int MaxHeat() {
     if (g_test.active || (bgtest::On() && !strstr(GetCommandLineA(), "-careercap"))) return g_cfg.maxHeat;
-    return std::max(1, std::min(g_cfg.maxHeat, mw::kMaxOpenWorldHeat[BlacklistRank()]));
+    return std::max(1, std::min(g_cfg.maxHeat, kCareerHeatCap[BlacklistRank()]));
 }
 
 float EscalationTime() {
@@ -1124,7 +1149,8 @@ bool IsPatrol(void* car) { return std::find(g_patrols.begin(), g_patrols.end(), 
 // barriers only) between the two points raised 0.5 m ([0x890634], MW's up axis = U2 z); the line counts as clear when
 // nothing is hit or the hit lies within sqrt(0.5) m of the far point (squared distance < [0x890634]). U2 adaptation:
 // U2 adaptation: plain ground/decks plus F2 walls supply occlusion. F2 alone misses the observed plain solid.
-// F8 semantics are not mapped; expose that category diagnostically without assigning it sight behavior.
+// F8 (U2 byte-3 flag 8, 2026-12-21 hidden count): ceilings, 99 % facing straight down (overpass / bridge undersides),
+// surface 1; MW's barrier-only test has no counterpart, so they stay out of the sight test (diagnostic in DB16 only).
 // B23 / live28 (2026-11-15): only steep polygons (|normal z| < 0.5) block, as MW's barriers are vertical strips (0x7732B0);
 // ground and decks blocked the line over crests (48 of 95 lost nav lines in live28 had the nav over 1.5 m higher or lower),
 // which MW's barrier-only test never does. The plain building walls P1 added stay.
@@ -2490,7 +2516,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
     {
         // (the choice doesn't depend on this frame's rigid body: live 2026-11-17 hidden run, a unit bumping a wall lost it
         // for single frames and Traffic restarted every ~0.45 s; the nav part below still needs it)
-        const bool traffic = g_cfg.copPhysicsDriving && wroad::Loaded() && c.goal == mwai::GOAL_NONE && !c.fleeing && !c.support &&
+        const bool traffic = g_cfg.copPhysicsDriving && wroad::Loaded() && c.goal == mwai::GOAL_NONE && !c.fleeing && (!c.support || c.leader) &&
                              !c.ramming && !c.headOnRam && g_sinceSeen >= kLoseSightTime;
         if (traffic != c.trafficAction) {
             c.trafficAction = traffic;
@@ -2724,7 +2750,8 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
         // Airborne - no Ram or PursuitOffRoad. HeadOnRam can be attempted with both sight flags (0x406E80; its cop iface
         // vt+0x64 GetChicken always passes, as for Ram) and goes on while the target's +0x2C byte is clear (0x406ED0), which
         // nothing sets: once begun it runs until the goal ends.
-        if (c.support && !c.headOnRam && seeSuspect && seeNav) {
+        // (NF10: Cross's support goal is AIGoalPursuit: Race / PursuitOffRoad / Traffic as any unit, no HeadOnRam.)
+        if (c.support && !c.leader && !c.headOnRam && seeSuspect && seeNav) {
             c.headOnRam = true;
             Log("unit %d: MW action HeadOnRam (%s, dist %.0f)", c.unit, ci.model, dist3);
         }
@@ -2735,7 +2762,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 ram ? "Ram" : "Ram finished", c.goal, c.goalB[0], c.goalB[1], dist3, seeSuspect, seeNav,
                 hypotf(navAt.x - pos[0], navAt.y - pos[1]));
         }
-        direct = !ram && inRange && seeSuspect && seeNav && !c.fleeing && !c.support   // fleeing: AIActionRace only (its +0x66 branch)
+        direct = !ram && inRange && seeSuspect && seeNav && !c.fleeing && (!c.support || c.leader)   // fleeing: AIActionRace only (its +0x66 branch)
                  && !c.trafficAction;   // PursuitOffRoad (0.01) doesn't replace Traffic (0.1)
         if (direct != c.offRoad) {
             c.offRoad = direct;
@@ -3101,7 +3128,7 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
             // (PlayerNosEngaged). The cop's own NOS (P13): AIVehicle::DoNOS 0x414DB0 at the end of this branch.
             using mwai::V3;
             c.offHist.Add(sqrtf(g_vel.x * g_vel.x + g_vel.y * g_vel.y + g_vel.z * g_vel.z), dt);
-            float reacted = c.offHist.Get(mwai::kSpeedReactionTime[Clamp(g_heat, 1, 5) - 1]);
+            float reacted = c.offHist.Get(mwai::kSpeedReactionTime[Clamp(g_heat, 1, 10) - 1]);
             V3 facing = {g_heading.x, g_heading.y, 0};
             if (BYTE* pb = g_playerCar ? ReadAt<BYTE*>(g_playerCar, kCarBody) : nullptr) {
                 const float* r = reinterpret_cast<const float*>(pb + 0x70);
@@ -3550,6 +3577,7 @@ bool Unpark(void* car) {
 const mw::CopType* KindOf(const CarInfo& ci) {
     for (int i = 0; i < H().numCopTypes; ++i)
         if (!_stricmp(H().cops[i].vehicle, ci.model)) return &H().cops[i];
+    if (!_stricmp(ci.model, "COPSPORT")) return &mw::kSupportCops[2];   // NF10: the COPSPORT car type is copcross's (its MODEL)
     for (const auto& h : mw::kHeat)
         for (int i = 0; i < h.numCopTypes; ++i)
             if (!_stricmp(h.cops[i].vehicle, ci.model)) return &h.cops[i];
@@ -3583,8 +3611,9 @@ bool Recruit(const CarInfo& ci, bool announce, int rosterType = -1) {
     g_mwVehicles.emplace(ci.car, MwVehicle{});   // a car new to the cop manager starts its age (0x414CE0); a patrol keeps its own
     g_stats.copsInvolved++;
     {   // P12: AIPursuit::OnAttached -> mNumSupportVehiclesDeployed / mNumCopCarsDeployed
-        const bool support = !_stricmp(ci.model, "copsuv") || !_stricmp(ci.model, "copsuvl") || !_stricmp(ci.model, "copcross") ||
+        const bool support = !_stricmp(ci.model, "copsuv") || !_stricmp(ci.model, "copsuvl") || IsCross(cop.kind) ||
                              !_stricmp(ci.model, "copsporthench");
+        if (IsCross(cop.kind)) g_crossState = CROSS_SPAWNED;   // NF10
         ++(support ? g_cts.supportCars : g_cts.copCars);
     }
     SpawnTimerOnUnitAdded();
@@ -3615,7 +3644,7 @@ void AwardDestroyed(const Cop& c, const char* why);
 void DestroyCop(size_t i, const char* why) {
     SetReactionScale(g_cops[i], 1.0f);   // the wreck keeps its own mass
     Cop c = g_cops[i];
-    LeavePursuit(c);
+    LeavePursuit(c, true);
     g_cops.erase(g_cops.begin() + i);
     AwardDestroyed(c, why);
 }
@@ -3989,7 +4018,9 @@ void StartPursuit(int infraction, const CarInfo* spotter) {
     for (auto& rb : g_roadblocks) rb.ofPursuit = false;
     g_support = SupportRequest{};   // NF8: a new pursuit's support request (+0x194) and timer (+0x210) start clear
     g_supportTimer = g_heavyWait = 0.0f;
-    g_supportCarsWanted = 0;
+    g_supportCarsWanted = g_supportActive = 0;
+    g_crossState = CROSS_AVAILABLE;   // NF10 (AIPursuit ctor)
+    g_supportPriorityDone = false;
     ResetEngagement();   // (MW: the first update, the pool being 0 from the ctor 0x442D00)
     g_eng.state = 0;
     g_eng.timer = 0;
@@ -4859,7 +4890,7 @@ void Dismiss(const char* vehicle, int max) {
     Cop *far1 = nullptr, *far2 = nullptr;
     float d1 = 0, d2 = 0;
     for (auto& c : g_cops) {
-        if (c.dropWhy) continue;
+        if (c.dropWhy || c.support) continue;   // (nfsmw FleeCopOfType: support vehicles aren't looked at)
         if (c.unseenFor <= 0.0f) ++seeing;
         if (!c.kind || _stricmp(c.kind->vehicle, vehicle)) continue;
         float d = c.dist + (c.unseenFor > 0.0f ? 40.0f : 0.0f);
@@ -5074,7 +5105,7 @@ void GoalPhase(float dt) {
     int placed = 0, inPos = 0;
     float sum = 0.0f;
     for (auto& c : g_cops) {
-        if (!c.inFormation) continue;
+        if (!c.inFormation || c.support) continue;   // (NF10: Cross has the flag, but MW counts its assigned units only)
         ++placed;
         if (!c.inPosition) continue;
         const CarInfo* ci = InfoFor(c.car);
@@ -5205,7 +5236,7 @@ void AssignRoles(float dt) {
         if (!ci) continue;
         mwai::LocalPos lp = SuspectLocal(ci->pos);
         bool was = c.inPosition;
-        c.inPosition = c.inFormation && hypotf(c.side - lp.x, c.along - lp.z) < 4.0f;
+        c.inPosition = c.inFormation && !c.support && hypotf(c.side - lp.x, c.along - lp.z) < 4.0f;
         if (c.inPosition != was) Log("unit %d %s its %s slot (%.1f, %.1f)", c.unit, c.inPosition ? "reached" : "left",
                                      kFormationNames[Clamp(g_formation, 0, 7)], c.side, c.along);
         void* ai = CarAI(c.car);
@@ -6338,9 +6369,10 @@ int SupportTest() {
 // where the roster check (0x42B820, DismissExcess) orders it off - MW's Rhinos flee once the support ends. Cars taken
 // but not placed go back to the pool.
 void EndSupport(const char* why) {
-    if (!g_support.state && g_support.cars.empty()) return;
-    Log("support ends (%s): strategy %d, state %d", why, g_support.heavy ? g_support.heavy->strategy : 0, g_support.state);
-    for (auto& c : g_cops) if (c.support) { c.support = false; c.headOnRam = false; }
+    if (!g_support.state && g_support.cars.empty() && !g_support.heavy && !g_support.leader) return;
+    Log("support ends (%s): strategy %d, state %d", why, g_support.heavy ? g_support.heavy->strategy :
+        g_support.leader ? g_support.leader->strategy : 0, g_support.state);
+    for (auto& c : g_cops) if (c.support) { c.support = c.leader = false; c.headOnRam = false; }
     g_support = SupportRequest{};
     g_supportCarsWanted = 0;
 }
@@ -6351,8 +6383,10 @@ void EndSupport(const char* why) {
 // has run out (taken as counting down by dt, like +0xC8; its decrement isn't traced), it restarts at 10 s and, after
 // MinimumSupportDelay (0x4036E0) of pursuit time (+0xB4), one roll r = bRandom x 100 >> 16 walks down the
 // HeavySupportOptions (only while the pursuit has no roadblock, +0x84) subtracting each chance: below 0 -> that option,
-// its duration (+8 -> +0x208), state 1 (+0x20C) and the roadblock timer +0xC8 = 15 s. Not ported (NF10): the leader
-// priority roll before it (+0x214, Cross) and the leftover roll down LeaderSupportOptions after it.
+// its duration (+8 -> +0x208), state 1 (+0x20C) and the roadblock timer +0xC8 = 15 s. NF10, the LeaderSupportOptions
+// (Cross): before it, once per pursuit (+0x214), a roll against the option's PriorityChance as soon as the pursuit is
+// older than its PriorityTime; after it, what is left of the heavy roll walks down their chances. Either is dropped
+// again unless Cross is available (mCrossState). While his support is active no Rhinos are asked for.
 SupportRequest* RequestSupport() {
     if (g_sinceSeen >= kLoseSightTime) return nullptr;
     if (g_support.state) return &g_support;
@@ -6362,6 +6396,28 @@ SupportRequest* RequestSupport() {
     const float time = g_pursuitTime;   // mTotalPursuitTime (nfsmw AIPursuit.cpp:2473 / 2550)
     if (sup.minimumDelay > time && !SupportTest()) return nullptr;
     int r = (Rand16() * 100) >> 16;
+    const auto leader = [&](const mw::LeaderOption& o, const char* how) {
+        g_support.leader = &o;
+        g_support.duration = o.duration;
+        g_support.state = 1;
+        Log("NF10 support roll: LeaderSupport strategy %d (%s, chance %d%%, priority %d%% after %.0f s), duration %.0f s, pursuit time %.0f s, Cross %s",
+            o.strategy, how, o.chance, o.priorityChance, o.priorityTime, o.duration, time,
+            g_crossState == CROSS_AVAILABLE ? "available" : g_crossState == CROSS_SPAWNED ? "already here" : "destroyed");
+        if (g_crossState == CROSS_AVAILABLE) return true;
+        g_support.state = 0;
+        g_support.leader = nullptr;
+        return false;
+    };
+    if (!g_supportPriorityDone && !SupportTest())
+        for (int i = 0; i < sup.numLeader; ++i) {
+            if (!(sup.leader[i].priorityTime < time)) continue;
+            g_supportPriorityDone = true;
+            if (sup.leader[i].priorityChance > r) {
+                if (leader(sup.leader[i], "priority")) return nullptr;   // (MW returns it on the next call: this roll is >= 0)
+                return nullptr;
+            }
+        }
+    r = (Rand16() * 100) >> 16;
     if (!PursuitHasRoadblock())
         for (int i = 0; i < sup.numHeavy; ++i) {
             const mw::HeavyOption& o = sup.heavy[i];
@@ -6372,8 +6428,19 @@ SupportRequest* RequestSupport() {
             g_rbTimer = 15.0f;   // 0x41700000
             Log("support roll: HeavySupport strategy %d (chance %d%%%s), duration %.0f s, pursuit time %.0f s", o.strategy,
                 o.chance, SupportTest() ? ", -supporttest" : "", o.duration, time);
+            if (g_support.leader && g_crossState != CROSS_AVAILABLE) {   // (a heat change left Cross's option set: MW drops this roll)
+                g_support.state = 0;
+                g_support.leader = nullptr;
+                g_support.heavy = nullptr;
+                return nullptr;
+            }
             return &g_support;
         }
+    for (int i = 0; i < sup.numLeader; ++i) {
+        const mw::LeaderOption& o = sup.leader[i];
+        if (SupportTest() ? o.strategy != SupportTest() : (r -= o.chance) >= 0) continue;
+        return leader(o, SupportTest() ? "-supporttest" : "chance") ? &g_support : nullptr;
+    }
     return nullptr;
 }
 
@@ -6407,45 +6474,36 @@ bool AcquireHeavyCars(SupportRequest& req) {
     return g_supportCarsWanted == 0 && g_heavyWait < 0.0f;
 }
 
-// MW 0x41EED0(pursuit, pos, dir, distance): a navigator at the suspect's position (+0x10) facing its +0x20 (mode 0),
-// placed (0x7862D0) and advanced `distance` that way (0x77BBA0); its position, if that spot passes 0x419FC0 (camera
-// range 150-400 m, 40 m clear: SpotClear), and its direction. U2 adaptation (road data): MW's navigator keeps the
-// ctor's type 0 and so stops at the end of the suspect's segment; U2's converted segments are 5-60 m long (hidden test
-// 2026-10-30: it reached 1-41 m, never the 150 m camera minimum), so here it is type 2 and goes on along the suspect's
-// facing across the joins of one road - but, like MW's single segment, never through an intersection: the walk goes in
-// 5 m steps and fails on reaching a connector segment (kSegConnector) or the network's end. B51 (playtest 2026-10-30):
-// walking on through intersections put Rhinos on perpendicular side streets far away, which then crashed into walls.
+// MW 0x41EED0(pursuit, pos, dir, distance): a navigator at the suspect's position (+0x10) facing its +0x20 (mode 0), nav
+// type 2 (0x41EFE0 -> +0x78, kTypeDirection: on along that direction across joins and intersections), placed (0x7862D0)
+// and advanced `distance` in one step (0x77BBA0); its position, if that spot passes 0x419FC0 (camera range 150-400 m, 40 m
+// clear: SpotClear), and its direction. A negative distance (Cross) walks behind the suspect (0x41EF35: the facing x -1,
+// the distance's size); dir is then the road's direction away from the suspect. B51's stop at the first intersection (a
+// mod rule, 2026-10-30, on the wrong reading that MW's navigator was type 0) was removed 2026-12-22 (user: "Use MW's rule").
 bool RhinoSpot(float distance, Vec3* pos, Vec3* dir) {
     Vec3 cam, camFwd;
     if (!wroad::Loaded() || !CameraPos(&cam, &camFwd)) return false;
     wroad::Nav nav;
     nav.mode = 0;   // 0x7658A0(0)
-    nav.navType = 2;   // (U2 adaptation above; MW: 0)
+    nav.navType = 2;   // 0x41EFE0
     float P[3], D[3];
-    const Vec3 f = SuspectFacing();
+    Vec3 f = SuspectFacing();
+    const bool behind = distance < 0.0f;
+    if (behind) { f = {-f.x, -f.y, -f.z}; distance = -distance; }
     ToMWv(g_playerPos.x, g_playerPos.y, g_playerPos.z, P);
     ToMWv(f.x, f.y, f.z, D);
     if (!nav.PlaceAt(P, D, false, 0.0f)) return false;
-    const auto connector = [&]() {
-        return nav.seg >= 0 && nav.seg < short(wroad::g_segs.size()) && (wroad::Seg(nav.seg).flags & wroad::kSegConnector);
-    };
-    int why = 0;
-    bool junction = connector();
-    for (float walked = 0.0f; !junction && !nav.atEnd && walked < distance; walked += 5.0f) {
-        nav.Advance(std::min(5.0f, distance - walked), D, 0.0f);
-        junction = connector();
-    }
+    nav.Advance(distance, D, 0.0f);   // 0x77BBA0(distance, dir, 0)
     *pos = FromMW(nav.pos);
     *dir = FromMW(nav.fwd);
-    const bool ok = !junction && !nav.atEnd && SpotClear(*pos, cam, 40.0f, &why);
-    if (junction) why = 4;   // (diagnostic: an intersection before the spot)
-    else if (nav.atEnd) why = 5;
+    int why = 0;
+    const bool ok = SpotClear(*pos, cam, 40.0f, &why);
     static double lastLog = -100;   // diagnostic: how far the navigator got and why the spot failed
     if (!ok && g_now - lastLog > 2.0) {
         lastLog = g_now;
         const bool segOk = nav.seg >= 0 && nav.seg < short(wroad::g_segs.size());
-        Log("support spot: asked %.0f m, reached %.0f m from the suspect (seg %d, %.0f m long, at end %d), %.0f m from the camera, fail %d (1 near, 2 far, 3 car, 4 junction, 5 road end)",
-            distance, Len2D(*pos - g_playerPos), int(nav.seg), segOk ? wroad::SegLength(wroad::Seg(nav.seg)) : -1.0f,
+        Log("support spot%s: asked %.0f m, reached %.0f m from the suspect (seg %d, %.0f m long, at end %d), %.0f m from the camera, fail %d (1 near, 2 far, 3 car)",
+            behind ? " behind" : "", distance, Len2D(*pos - g_playerPos), int(nav.seg), segOk ? wroad::SegLength(wroad::Seg(nav.seg)) : -1.0f,
             int(nav.atEnd), Len2D(*pos - cam), why);
     }
     return ok;
@@ -6522,15 +6580,97 @@ bool PlaceRhinos(SupportRequest& req) {
     return true;
 }
 
+// NF10, MW 0x41F480 (nfsmw AICopManager::GetLeaderSupportVehicles): the leader support's cars: strategy 5 CROSS_FOLLOW =
+// one copcross with AIGoalPursuit, pursuit offset (0, 0, -20) (20 m behind the suspect) and no in-position goal. (6 is
+// the same car, 7 adds two copsporthench at (-+4, 0, -24): neither is in MW's data, not ported.) U2 adaptation: the
+// COPSPORT car type (copcross's MODEL; mw_copcars.h gives it copcross's data), lent and streamed in as the Rhinos.
+bool AcquireLeaderCar(SupportRequest& req) {
+    if (req.leader->strategy != 5) return false;
+    if (req.cars.empty()) {
+        g_supportCarsWanted = 1;
+        Vec3 cam, camFwd;
+        const int type = carpool::CopTypeByName("COPSPORT");
+        if (type < 0 || !CameraPos(&cam, &camFwd)) {
+            static bool said = false;
+            if (type < 0 && !said) { said = true; Log("NF10: no car type COPSPORT (Cross's model isn't installed)"); }
+            return false;
+        }
+        if (!carpool::ModelReady(type)) { carpool::RequestModel(type); return false; }
+        int ride = -1;
+        CarInfo* ci = PoolVehicle(type, cam, camFwd, &ride, &req.cars);
+        if (!ci) return false;
+        req.cars.push_back(ci->car);
+        req.types.push_back(type);
+        Log("NF10: took car %p for Cross", ci->car);
+    }
+    g_supportCarsWanted = 0;
+    return true;
+}
+
+// NF10, MW 0x41F650 (nfsmw AICopManager::StartLeaderSupport): a spot behind the suspect, from 150 m (mCopMinSpawnDist)
+// and 10 m farther at every try, 8 tries; none -> not this time. The car is put in play facing the suspect's way (the
+// backwards walk's direction x -1), in formation, joins the pursuit; the request is active for the option's duration.
+bool PlaceLeader(SupportRequest& req) {
+    Vec3 spot, dir;
+    float adjust = 0.0f;
+    bool ok = false;
+    for (int tries = 0; tries < 8 && !ok; ++tries) {
+        ok = RhinoSpot(-(150.0f + adjust), &spot, &dir);
+        adjust += 10.0f;
+    }
+    if (!ok) return false;
+    CarInfo* ci = nullptr;
+    for (auto& c : g_cars) if (c.car == req.cars[0]) ci = &c;
+    const float hl = hypotf(dir.x, dir.y);
+    const int ride = ci && ReadTypeIndex(ci->car, g_typePtrOffset, g_typeOffset) == req.types[0] ? -1 : req.types[0];
+    if (!ci || hl < 1e-4f || !PutInPlay(*ci, ride, spot, -dir.x / hl, -dir.y / hl)) {
+        Log("NF10: Cross's car %p not placed at %.0f %.0f %.1f", req.cars[0], spot.x, spot.y, spot.z);
+        req.cars.clear();   // (another car next time)
+        req.types.clear();
+        return false;
+    }
+    if (!Recruit(*ci, false)) { req.cars.clear(); req.types.clear(); return false; }
+    Cop& c = g_cops.back();
+    c.kind = &mw::kSupportCops[2];
+    c.typeName = c.kind->display;
+    c.support = c.leader = true;
+    c.inFormation = true;
+    c.side = 0.0f;
+    c.along = -20.0f;
+    c.slotGoal = mwai::GOAL_NONE;
+    g_crossState = CROSS_SPAWNED;
+    Log("NF10: Cross %p (unit %d) placed %.0f m behind the suspect at %.0f %.0f %.1f, support for %.0f s", ci->car, c.unit,
+        Len2D(spot - g_playerPos), spot.x, spot.y, spot.z, req.leader->duration);
+    req.cars.clear();
+    req.types.clear();
+    req.state = 2;
+    req.duration = req.leader->duration;
+    return true;
+}
+
 // MW 0x43E770, the support dispatcher (every cop manager update, per pursuit): with a request in state 1, a leader
-// request (Cross) is NF10; a heavy one takes its cars (0x41F130); then HEAVY_ROADBLOCK waits while the pursuit has a
+// request (NF10, Cross) takes his car and places it ("Request" MReqBackup(0x40) once done, "ReqDenied" (0x40) while
+// there is no spot); a heavy one takes its cars (0x41F130); then HEAVY_ROADBLOCK waits while the pursuit has a
 // roadblock and else builds one from them (0x43DD30(pursuit, 4, 0, cars): created -> state 2, duration again) and RAM
 // places them (0x41F2E0), else (not placed) "ReqDenied" MReqBackup(0x10) to the Strategy speech flow (P9, each update
-// as in MW). "Request" / "ReqDenied" (0x40) are the leader branch (NF10); "Created" has no speech subscriber.
+// as in MW). "Created" has no speech subscriber.
 void DispatchSupport() {
+    // NF10, nfsmw AIPursuit::OnDetached: the last active support vehicle gone (mNumSupportVehiclesActive 0) resets the
+    // request, so the next support can be asked for (Rhinos too: until 2026-12-22 theirs ran out its duration).
+    const int active = int(std::count_if(g_cops.begin(), g_cops.end(), [](const Cop& c) { return c.support; }));
+    if (g_supportActive > 0 && active == 0) EndSupport("no support vehicle left");
+    g_supportActive = active;
     SupportRequest* req = RequestSupport();
-    if (!req || req->state != 1 || !req->heavy) return;
+    if (!req || req->state != 1 || (!req->heavy && !req->leader)) return;
     g_copsNeedAt = g_now;   // (cars wanted: the pool is lent cars meanwhile)
+    if (!req->heavy) {
+        if (!AcquireLeaderCar(*req)) return;
+        if (PlaceLeader(*req)) { nativespeech::BackupRequest(0x40); g_supportActive = 1; return; }
+        nativespeech::BackupDenied(0x40);
+        static double lastLog = -100;
+        if (g_now - lastLog > 5.0) { lastLog = g_now; Log("NF10: no spot behind for Cross yet (ReqDenied 0x40)"); }
+        return;
+    }
     if (!AcquireHeavyCars(*req)) return;
     if (req->heavy->strategy == 4) {
         if (PursuitHasRoadblock()) return;
@@ -7257,15 +7397,17 @@ CarInfo* AvailableTrafficCar() {
     return nullptr;
 }
 
-// SpawnTraffic (AITM 336, 0x439A10). NeedsTraffic (AITM 393, 0x41EBD0): fewer than 10 active vehicles (IVehicle::Count
-// minus the manager's inactive ones; U2: the player and every car in the world that isn't hidden).
+// SpawnTraffic (AITM 336, 0x439A10). NeedsTraffic (AITM 393, 0x41EBD0): fewer than 20 active vehicles (IVehicle::Count
+// minus the manager's inactive ones; U2: the player and every car in the world that isn't hidden). P7: MW PC's 20
+// (speed.exe 0x41EC13 cmp eax, 0x14; [0x92CD24] - inactive); the GameCube source has 10, which the mod used before.
+constexpr int kMwActiveVehicles = 20;
 int ActiveVehicles() {
     int n = g_playerCar ? 1 : 0;
     for (const auto& c : g_cars) if (c.car != g_playerCar && VehicleActive(c)) ++n;
     return n;
 }
 bool SpawnTraffic(const Vec3& cam, const Vec3& fwd) {
-    if (ActiveVehicles() >= 10) { ++g_ts.failNeed; return false; }
+    if (ActiveVehicles() >= kMwActiveVehicles) { ++g_ts.failNeed; return false; }
     TrafficSpot spot;
     if (!FindSpawnPoint(cam, fwd, spot)) { ++g_ts.failPoint; return false; }
     const int key = NextSpawn();
@@ -7917,6 +8059,18 @@ bool InfractionWitnessed() {
 // Damage to Property (0x20, AIVehicle.cpp:2424-2443): a direct hit on a smackable's root model with the gate above. U2
 // adaptation: U2's own world props carry no MW smackable data and the mod gets no contact for them; the MW smackables
 // the mod places report it: roadblock sawhorses / spike belts (rbprops contact) and the breakers' supports (NF11).
+// P12 (2026-12-21): the same smackable branch of MW AIPerpVehicle::OnCausedCollision (0x4299B0, other's type 2) reads
+// the smackable's COST_TO_STATE (attribute 0x6DB7D192) and AddCostToState()s it (0x409410: a pursuit and the career
+// context -> IPursuit vt+0xF4 NotifyPropertyDamaged 0x433A10, mPropertyDamageValue +0x174), with no sight gate. U2
+// adaptation: counted at the hits the mod reports for PropertyHit (one per smackable: the sawhorse or breaker piece
+// knocked out); later contacts with the loose pieces aren't counted.
+void SmackableHitCost(const char* smackable, const char* what) {
+    if (g_mode == Mode::Idle || !smackable) return;
+    const int cost = mw::SmackableCostToState(smackable);
+    if (cost <= 0) return;
+    g_cts.property += cost;
+    Log("P12: %s (%s) costs the state %d, property damage %d", what, smackable, cost, g_cts.property);
+}
 void PropertyHit(const char* what) {
     if (!InfractionWitnessed()) return;
     if (!g_stats.infraction[mw::INF_DAMAGE]) Log("B85: %s hit with a cop %.0f m away: Damage to Property", what, g_minDistToTarget);
@@ -8336,7 +8490,7 @@ void UpdatePursuit(float dt) {
         c.tipped = upz < 0.5f ? c.tipped + dt : 0.0f;
         // B66 diagnostic (user 2026-11-05: Rhinos must be destroyed in active pursuit, RAM and roadblocks): a tilted
         // support unit is logged once a second so a playtest shows why a flipped one survives.
-        if (c.support && upz < 0.85f && g_now - c.tiltLogAt >= 1.0) {
+        if (c.support && !c.leader && upz < 0.85f && g_now - c.tiltLogAt >= 1.0) {
             c.tiltLogAt = g_now;
             Log("B66: Rhino unit %d tilted: up.z %.2f, tipped %.2f s, sim mode %d", c.unit, upz, c.tipped,
                 ReadAt<int>(c.car, kCarSimMode));
@@ -8503,7 +8657,7 @@ void UpdatePursuit(float dt) {
     // not in search mode); the pool grows so it covers them and always has one unit left; with that at or under
     // NumCopsToTriggerBackup backup is called (state 1, BackupCallTimer: HUD countdown) and when the timer runs out the
     // pool is reset (IPursuit vt+0x138, 0x40A9B0). Search mode (the mod's cooldown) is state 2 in the same field: it ends a
-    // pending backup call. (Support vehicles, IPursuit vt+0x4C - NF8's Rhinos - aren't counted.)
+    // pending backup call. (Support vehicles, IPursuit vt+0x4C - Rhinos, Cross - aren't counted, only flagged.)
     {
         const mw::HeatLevel& h = H();
         if (g_mode == Mode::Cooldown) g_eng.state = 2;
@@ -8514,9 +8668,11 @@ void UpdatePursuit(float dt) {
             if (!ci || !ci->inWorld) continue;
             const Vec3 d = ci->pos - g_playerPos;
             if (sqrtf(d.x * d.x + d.y * d.y + d.z * d.z) >= h.fullEngagementRadius) continue;
-            if (c.support) continue;   // NF8: IPursuit vt+0x4C support vehicles aren't counted
-            ++engaged;
-            if (g_eng.state != 2) c.engaged = true;
+            if (!c.support) ++engaged;   // NF8: IPursuit vt+0x4C support vehicles aren't counted...
+            if (g_eng.state != 2) {      // ...but get the flag (nfsmw AIPursuit.cpp:1816-1823), so their minimap icon (live83)
+                if (c.support && !c.engaged) Log("NF4 minimap: support unit %d (%s) within the engagement radius: has an icon", c.unit, c.typeName);
+                c.engaged = true;
+            }
         }
         g_eng.engaged = engaged;
         int avail = g_eng.pool - g_eng.lost;
@@ -10173,7 +10329,7 @@ void DrawMinimap(float s) {
     struct Mark { const CarInfo* c; bool inPursuit; bool rollingBlock; };
     Mark marks[8]; int nMarks = 0;
     if (g_mode != Mode::Idle) {
-        int artIter = 0;
+        int artIter = 0, supportDrawn = 0;
         for (auto& c : g_cars) {
             if (!c.inWorld || !(c.cop || c.patrol || c.copModel)) continue;   // an active AI cop vehicle
             if (artIter > 7) break;
@@ -10188,14 +10344,15 @@ void DrawMinimap(float s) {
                 for (const auto& w : g_wrecks) if (w.car == c.car) engaged = w.engaged;
             }
             if (engaged) marks[nMarks++] = {&c, inPursuit, rb};
+            supportDrawn += engaged && inPursuit && g_cops[k].support;
         }
         static double logAt = 0;
         if (g_now - logAt > 5.0) {
             logAt = g_now;
             int grey = 0;
             for (int m = 0; m < nMarks; ++m) grey += !marks[m].inPursuit;
-            Log("NF4 minimap: %d cop slots, %d icons (%d in pursuit, %d grey), units %d, wrecks %d, patrols %d; B76 blink %d steps in %d drawn frames",
-                artIter, nMarks, nMarks - grey, grey, int(g_cops.size()), int(g_wrecks.size()), int(g_patrols.size()), s_flashSteps, s_drawn);
+            Log("NF4 minimap: %d cop slots, %d icons (%d in pursuit, %d grey, %d support), units %d, wrecks %d, patrols %d; B76 blink %d steps in %d drawn frames",
+                artIter, nMarks, nMarks - grey, grey, supportDrawn, int(g_cops.size()), int(g_wrecks.size()), int(g_patrols.size()), s_flashSteps, s_drawn);
             s_flashSteps = s_drawn = 0;
         }
     }
@@ -10752,10 +10909,12 @@ void UpdateBreakers(float dt) {
             // pieces in the intact pose (pieces::CarTouches); this frame's pieces::Update then resolves that contact on the
             // spawned pieces. U2 adaptation (named): the support circles above stay the hit / block test.
             const Vec3 spawnAt{b.pos.x, b.pos.y, st.ground ? st.groundZ : b.pos.z};
-            if (hit > 0 && hit >= need && md->pieces > 0 && !pieces::CarTouches(*md, spawnAt, b.heading, PieceCar(h), dt))
+            const char* touched = nullptr;
+            if (hit > 0 && hit >= need && md->pieces > 0 && !pieces::CarTouches(*md, spawnAt, b.heading, PieceCar(h), dt, &touched))
                 continue;   // not touching yet: no knock-out and no block this frame
             if (hit > 0 && hit >= need) {   // MW: the support detaches -> its script fires the breaker
                 if (h.player) PropertyHit("breaker support");   // B85: a direct hit on an MW smackable (Damage to Property)
+                if (h.player) SmackableHitCost(touched, "breaker piece hit");   // P12: its COST_TO_STATE
                 Vec3 dir{h.vel.x, h.vel.y, 0};
                 const float dl = Len2D(dir);
                 st.fallDir = dl > 0.5f ? dir * (1.0f / dl) : Vec3{h.heading.x, h.heading.y, 0};
@@ -10764,7 +10923,7 @@ void UpdateBreakers(float dt) {
                 // same transition; they replace the intact model's fall (breakerpieces.cpp)
                 if (md->pieces > 0) {
                     st.state = 2; st.angle = 0; st.downAt = g_now;
-                    pieces::Spawn(int(i), *md, spawnAt, b.heading);
+                    pieces::Spawn(int(i), *md, spawnAt, b.heading, box ? -1 : bestK);   // the hit support fires its own explosions
                 }
                 // B58 contact: MW's detached support is a rigid body of smackable MASS with OBJ_ELASTICITY 0, so the hit
                 // is inelastic: the car's speed into the support becomes m / (m + MASS) of itself (U2 adaptation: a
@@ -11401,7 +11560,7 @@ void DrawCareerStatus() {
     const CareerRankInfo c = ReadCareerRank();
     customhud::CareerStatus b;
     b.stage = c.stage;
-    b.heatCap = std::max(1, std::min(g_cfg.maxHeat, mw::kMaxOpenWorldHeat[rank]));
+    b.heatCap = std::max(1, std::min(g_cfg.maxHeat, kCareerHeatCap[rank]));
     b.bounty = g_totalBounty;
     if (g_cfg.fixedBlacklistRank >= 1) {
         strcpy_s(b.need, "FIXED HEAT RANK (FixedBlacklistRank)");
@@ -11969,7 +12128,10 @@ bool TestCopInView(float maxDist, const char** name) {
         // NF6: roadblock cars too, from 4x as far under -rbtest (a roadblock is worth a frame before the car reaches it)
         const bool rb = IsRoadblockCar(c.car);
         // NF8: a Rhino (support unit) too from 4x as far under -supporttest
-        const bool rhino = std::any_of(g_cops.begin(), g_cops.end(), [&](const Cop& u) { return u.car == c.car && u.support; });
+        const bool rhino = std::any_of(g_cops.begin(), g_cops.end(), [&](const Cop& u) { return u.car == c.car && u.support && !u.leader; });
+        // NF10: -supporttest 5: only Cross (he keeps 20 m behind, seldom in view)
+        const bool cross = std::any_of(g_cops.begin(), g_cops.end(), [&](const Cop& u) { return u.car == c.car && u.leader; });
+        if (SupportTest() == 5 && !cross) continue;
         if (!c.car || !c.inWorld || !(c.cop || c.patrol || rb || IsWreck(c.car))) continue;
         Vec3 d = c.pos - cp;
         float l = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
@@ -11978,6 +12140,7 @@ bool TestCopInView(float maxDist, const char** name) {
         static char buf[40];
         if (rb) { wsprintfA(buf, "RB_%s", c.model); *name = buf; }
         else if (rhino) { wsprintfA(buf, "RHINO_%s", c.model); *name = buf; }
+        else if (cross) { wsprintfA(buf, "CROSS_%s", c.model); *name = buf; }
         else if (IsWreck(c.car)) { wsprintfA(buf, "WRECK_%s", c.model); *name = buf; }
         else *name = c.model;
         return true;
@@ -11992,9 +12155,11 @@ bool TestWreckNearest(float maxDist) {
     if (!CameraPos(&cp, &cf)) return false;
     for (size_t i = 0; i < g_cops.size(); ++i) {
         const CarInfo* c = InfoFor(g_cops[i].car);
-        if (!c || !c->inWorld) continue;
+        const bool crossOnly = SupportTest() == 5;   // NF10: -supporttest 5: Cross, wherever he is
+        if (!c || !c->inWorld || (crossOnly && !g_cops[i].leader)) continue;
         Vec3 d = c->pos - cp;
         float l = sqrtf(d.x * d.x + d.y * d.y + d.z * d.z);
+        if (crossOnly && l <= maxDist) { DestroyCop(i, "test"); return true; }
         if (l < 4.0f || l > maxDist || (d.x * cf.x + d.y * cf.y + d.z * cf.z) / l < 0.7f) continue;
         DestroyCop(i, "test");
         return true;
@@ -12699,7 +12864,7 @@ bool __fastcall StoppedCarNearHook(void*, void*, void* player) {
     const int first = ReadAt<int>(world, 0x18), n = ReadAt<int>(world, 0x10) - first;
     const float px = ReadAt<float>(player, 0x60), py = ReadAt<float>(player, 0x64);
     for (int i = 0; i < n; ++i) {
-        void* car = ReadAt<void*>(world, 0x1C + (first + i) * 4);
+        void* car = ReadAt<void*>(world, carpool::WorldCarsOffset() + (first + i) * 4);
         if (!car || ReadAt<float>(car, 0x430) >= 1.0f) continue;   // 0x783BF0
         void* drv = ReadAt<void*>(car, 0x2C);
         if (CarClass(car) == 3 && drv && ReadAt<BYTE>(drv, 0x77C)) continue;
@@ -12770,12 +12935,12 @@ void RoadblockPropContact(int rb, int type, float speed) {
     if (type == 4) { nativespeech::TireBlown(g_now); return; }
     if (g_mode == Mode::Idle) return;
     PropertyHit(type == 3 ? "spike belt" : "sawhorse");   // B85: MW smackables (spikestrip / sawhorse)
+    SmackableHitCost(mw::kRoadblockProps[type == 3 ? 1 : 0].smackable, type == 3 ? "spike belt hit" : "sawhorse hit");   // P12
     for (const auto& r : g_roadblocks)
         if (r.id == rb && r.ofPursuit) { nativespeech::RoadblockPropHit(type == 3, speed, g_now); return; }
 }
 
-void Init() {
-    rbprops::SetPlayerContact(RoadblockPropContact);
+void LoadTotals() {
     g_totalBounty = GetPrivateProfileIntA("Stats", "TotalBounty", 0, g_statsPath);
     g_unservedFines = GetPrivateProfileIntA("Stats", "UnservedFines", 0, g_statsPath);
     g_unservedCount = GetPrivateProfileIntA("Stats", "UnservedInfractions", 0, g_statsPath);
@@ -12784,7 +12949,67 @@ void Init() {
     GetPrivateProfileStringA("Stats", "HeatProgress", "0", frac, sizeof frac, g_statsPath);
     g_heatFraction = Clamp(float(atof(frac)), 0.0f, 0.999f);   // P10: MW's float car heat (SaveTotals)
     Log("P10 heat loaded: %d + %.3f", g_heat, g_heatFraction);
+}
+
+void Init() {
+    rbprops::SetPlayerContact(RoadblockPropContact);
+    LoadTotals();
     ResetPatrolSegments();
+}
+
+// NF23 loose end (user 2026-12-17, "Correct the loose end"): MW keeps the career's bounty, heat, unpaid fines and each
+// car's heat in the career save (FECareerRecord / the player's car records), so a new career starts from nothing; the mod
+// kept them in one Stats file per install. U2 adaptation: one Stats file per U2 profile (a U2 profile holds one career;
+// U2 has no "new career" inside a profile), NFSU2PursuitStats_<profile>.ini beside the old one, switched to when U2 loads
+// that profile (player 1's profile name, 0x83A9E0: what U2's 0x4EA900 prints as PlayerName_P1; loaded when 0x83AA00 is set). The first profile seen
+// takes the old file's data (the career it was made with); later profiles start at 0. Not while a pursuit runs (the
+// switch waits) or in the DB1 sandbox (its own process-lifetime copy).
+void ProfileStats() {
+    static char base[MAX_PATH] = {}, profile[40] = {};
+    if (!base[0]) strcpy_s(base, g_statsPath);
+    if (strstr(g_statsPath, "NFSU2PursuitTests") || g_test.active || g_mode != Mode::Idle) return;
+    // U2's profile flag 0x83AA00 (set with the name by 0x502F7B; 0x5124B0 clears it and writes the language string
+    // "No Profile" CF4F80C2 into the name; 0x540617 shows the name only when it is set)
+    if (!Read<BYTE>(0x83AA00)) return;
+    char name[40] = {};
+    const char* raw = reinterpret_cast<const char*>(0x83A9E0);
+    if (IsBadReadPtr(raw, 32)) return;
+    for (int i = 0; i < 31 && raw[i]; ++i) {
+        if (static_cast<unsigned char>(raw[i]) < 32) return;   // not a name (no profile loaded yet)
+        name[i] = raw[i];
+    }
+    if (!name[0] || !strcmp(name, profile)) return;
+    char path[MAX_PATH], tag[40] = {};
+    for (int i = 0; name[i]; ++i) tag[i] = isalnum(static_cast<unsigned char>(name[i])) || name[i] == '-' ? name[i] : '_';
+    strcpy_s(path, base);
+    if (char* dot = strrchr(path, '.')) *dot = 0;
+    strcat_s(path, "_");
+    strcat_s(path, tag);
+    strcat_s(path, ".ini");
+    const char* from = "this profile's own";
+    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) {
+        char owner[40] = {};
+        GetPrivateProfileStringA("Profile", "MovedTo", "", owner, sizeof owner, base);
+        if (!owner[0] && GetFileAttributesA(base) != INVALID_FILE_ATTRIBUTES && CopyFileA(base, path, TRUE)) {
+            WritePrivateProfileStringA("Profile", "MovedTo", name, base);
+            from = "the install's (first profile: its career)";
+        } else {
+            FILE* f = nullptr;
+            if (fopen_s(&f, path, "w") == 0 && f) {
+                fputs("; NFSU2 Pursuit Mod - this U2 profile's career progress: heat, bounty and unpaid fines.\n[Stats]\n", f);
+                fclose(f);
+            }
+            from = "new (another profile took the install's)";
+        }
+        WritePrivateProfileStringA("Profile", "Name", name, path);
+    }
+    strcpy_s(profile, name);
+    strcpy_s(g_statsPath, MAX_PATH, path);
+    g_carHandle = 0;   // the next free-roam entry reads this profile's car heat (CarHeatOnEnter)
+    g_carHeat = 0.0f;
+    LoadTotals();
+    Log("NF23 profile \"%s\": Stats %s (%s): bounty %lld, heat %d + %.3f, unserved $%d (%d)", name, path, from, g_totalBounty,
+        g_heat, g_heatFraction, g_unservedFines, g_unservedCount);
 }
 
 void OnFrame() {
@@ -12793,6 +13018,7 @@ void OnFrame() {
         static bool firstFrame = true, hooked = false;
         if (firstFrame) { firstFrame = false; Log("first main-loop frame"); watch::SetMainThread(); }
         watch::Tick(g_now);
+        ProfileStats();   // NF23: the loaded U2 profile's career Stats
         if (g_cfg.copModelOnly) KeepCopModelLoaded();
         carpool::OnFrame();
         // Checked every frame: the streamer fills its 7 slots during the first in-game frames and

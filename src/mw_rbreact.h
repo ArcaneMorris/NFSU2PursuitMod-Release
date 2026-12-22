@@ -6,13 +6,12 @@ namespace mwcars {
 struct RoadblockReaction { const char* name; float react[16]; };
 inline const RoadblockReaction kRoadblockReactions[] = {
     {"COPCOMPACT", {0.2f, 0.25f, 0.75f, 0.45f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.0f}},   // collisionreactions/roadblock
-    {"COPCROSS", {0.2f, 0.25f, 0.75f, 0.45f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.0f}},   // collisionreactions/roadblock
+    {"COPSPORT", {0.2f, 0.25f, 0.75f, 0.45f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.0f}},   // collisionreactions/roadblock
     {"COPGHOST", {0.2f, 0.25f, 0.75f, 0.6f, 0.0f, 0.0f, 0.5f, 1.4f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.0f}},   // collisionreactions/roadblockcopghost
     {"COPGTO", {0.2f, 0.25f, 0.75f, 0.65f, 0.0f, 0.0f, 0.5f, 1.4f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 1.6f}},   // collisionreactions/roadblockgto
     {"COPGTOGHOST", {0.2f, 0.25f, 0.75f, 0.7f, 0.0f, 0.0f, 0.5f, 1.45f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.2f}},   // collisionreactions/roadblockgtoghost
     {"COPMIDSIZE", {0.2f, 0.25f, 0.75f, 0.45f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.0f}},   // collisionreactions/roadblock
     {"COPS", {0.2f, 0.25f, 0.75f, 0.45f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.0f}},   // collisionreactions/roadblock
-    {"COPSPORT", {0.2f, 0.25f, 0.75f, 0.75f, 0.0f, 0.0f, 0.5f, 1.5f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.4f}},   // collisionreactions/roadblockcopsporthench
     {"COPSPORTGHOST", {0.2f, 0.25f, 0.75f, 0.8f, 0.0f, 0.0f, 0.5f, 1.4f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.6f}},   // collisionreactions/roadblockcopsportghost
     {"COPSPORTHENCH", {0.2f, 0.25f, 0.75f, 0.75f, 0.0f, 0.0f, 0.5f, 1.5f, 0.0f, 0.0f, 0.5f, 2.6f, 0.0f, 0.0f, 0.0f, 2.4f}},   // collisionreactions/roadblockcopsporthench
     {"COPSUV", {0.2f, 0.05f, 0.5f, 0.9f, 0.0f, 0.0f, 0.5f, 1.8f, 0.0f, 0.0f, 0.5f, 2.8f, 0.0f, 0.0f, 0.0f, 3.5f}},   // collisionreactions/roadblocksuvheavy

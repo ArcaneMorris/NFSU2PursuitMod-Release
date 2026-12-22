@@ -25,6 +25,8 @@ def main():
     rc = {c['name']: v.values(c) for (k, _), c in v.collections.items() if k == hash32('collisionreactions')}
     rows = []
     for car in sorted(ai):
+        if car == 'copsport':   # NF10: the COPSPORT car type is Cross's (gen_copcars.py)
+            continue
         for e in ai[car].get('PlayerCollisions') or []:
             w = struct.unpack('<4I', bytes.fromhex(e))
             if w[0] != hash32('AIGoalStaticRoadBlock'):
@@ -35,7 +37,7 @@ def main():
                 continue
             r = [x for z in ('REARSIDE', 'FRONTSIDE', 'FRONT', 'REAR')
                  for x in floats(rec.get(z + '_REACTION', '00' * 24), 6)[:4]]
-            rows.append((car.upper(), name, r))
+            rows.append(('COPSPORT' if car == 'copcross' else car.upper(), name, r))
 
     def fl(x):
         t = '%g' % x

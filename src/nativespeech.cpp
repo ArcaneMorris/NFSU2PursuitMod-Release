@@ -644,8 +644,12 @@ void SwarmingReplyFollow() { Request_("ExtraCops_SwarmingReplyFollow", {}, nullp
 // else UnitBUReply (vt+0x9C).
 void Join(const Unit& u) {
     const uint32_t cls = ClassWord(u.model);
+    // NF10, 0x71FA90 (nfsmw SoundAI::AddNewCop): copcross takes no other unit's speaker while the pool has a voice; he gets
+    // his own, 9 (Speech::Cross, voice kind 3). Every line of the flows is then his in that voice (it can be primary:
+    // 0x700440). MW requests none of the seven Cross_* events of its bank (no code refers to them but their init 0x6FDF52..).
+    const bool cross = u.model && !_stricmp(u.model, "copcross");
     Speaker* s = nullptr;
-    if (!u.roadblockCar)
+    if (!u.roadblockCar && (g_pool.empty() || !cross))
         for (auto& o : g_speakers)
             if (o.dist > u.dist && !FindSpeaker(u.car)) {
                 Log("speech: voice %d moves from %p to %p (nearer)", o.voice, o.car, u.car);
@@ -654,7 +658,7 @@ void Join(const Unit& u) {
                 break;
             }
     if (!s) {
-        const int v = TakeVoice(u.roadblockCar ? 2 : 0);
+        const int v = TakeVoice(cross ? 3 : u.roadblockCar ? 2 : 0);
         if (v < 1) return;
         Speaker n{v, u.car, u.dist, false, u.sees, u.roadblockCar};   // (+0x35 0: vt+0x64(1) on the next update)
         n.speedMph = u.speedMph;
