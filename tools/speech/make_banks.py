@@ -2,7 +2,8 @@
 
 Banks (copspeech.idx) group one kind of line; their clips are takes by different officers, but some are for
 street races with several racers, quote a speed, or name a pursuit condition. Every clip of the banks below was
-transcribed (transcribe.py -> all_*.tsv), and clips are kept or dropped by what they say.
+transcribed (all_0.tsv: every MW clip, made with Cohere Transcribe 2 and number formatting by Wandering-Watcher, GitHub
+NFSU2PursuitMod-Release issue 2, 2026-12-20; before: transcribe.py, Whisper), and clips are kept or dropped by what they say.
 """
 import glob, os, re
 
@@ -17,8 +18,8 @@ EVENTS = [  # name, priority, banks
 ]
 # Lines for races / several suspects, other set pieces the mod doesn't have, or story characters.
 DROP = re.compile(r"\b(racers?|racing|race|these guys|those guys|suspects|multiple|split|they|them|their|parties|cross|"
-                  r"spikes?|road ?blocks?|1073|tires|heli\w*|fast air|smoke|vinyl|mclaren|rain|slick|most wanted|"
-                  r"2829|2029|federal|swarm\w*|bullhorn|condition\w*)\b", re.I)
+                  r"spikes?|road ?blocks?|10[\s-]?73|tires|heli\w*|fast air|smoke|vinyl|mclaren|rain|slick|most wanted|"
+                  r"28[\s/-]?29|20[\s/-]?29|federal|swarm\w*|bullhorn|condition\w*)\b", re.I)
 # Helicopter crew banks among the ones above: recorded over rotor noise (rotor.py: background spectrum within
 # 3.5 dB of MW's helicopter banks). Only for when the mod has MW's helicopter.
 HELI_BANKS = {61, 145, 249, 301, 452, 467, 506, 549}

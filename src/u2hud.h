@@ -4,7 +4,8 @@
 // with the game, scripts\NFSUnderground2.WidescreenFix.ini/.dat) the screen is scaled by height (FixHUD = 1, else
 // stretched to the width) and, with HUDWidescreenMode = 1, each element listed in the .dat is moved by its own offset
 // (shipped: X -109 on the left, +119 on the right, Y 0, the same at every aspect ratio; the user edits them for other
-// ratios). Without the fix, U2 stretches its HUD to the screen.
+// ratios). Newer versions and its successor FusionFix scale the offsets with the screen's shape (u2hud.cpp OffsetX).
+// Without the fix, U2 stretches its HUD to the screen.
 #pragma once
 
 namespace u2hud {

@@ -222,6 +222,7 @@ right after the problem. Its first line names the mod version and build.
 | Mod | Status |
 |---|---|
 | [WidescreenFix](https://github.com/ThirteenAG/WidescreenFixesPack/releases/tag/nfsu2) | used during development; the pursuit HUD follows its HUD layout and field of view |
+| FusionFix (the successor of WidescreenFix, by the same author) | supported since v0.8.1; the pursuit HUD follows its layout and its HUD aspect ratio option |
 | [NFSU2 Extra Options](https://github.com/ExOptsTeam/NFSU2ExOpts) | used during development |
 | NFSU2Fix | used during development |
 | Other mods | not tested; mods that change cops, traffic or the HUD may conflict |
@@ -263,3 +264,4 @@ project, not affiliated with or endorsed by EA.
 - The [nfsmw](https://github.com/dbalatoni13/nfsmw) decompilation project.
 - nlgxzef's [NFSU2 Unlimiter](https://github.com/nlgxzef/NFSU2Unlimiter), a reference for U2's data layouts.
 - ThirteenAG's [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader).
+- [Wandering-Watcher](https://github.com/Wandering-Watcher) for the new police radio transcripts and the FusionFix report (v0.8.1).
