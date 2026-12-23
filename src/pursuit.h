@@ -129,6 +129,7 @@ void TestArrestCatalogue();
 void TestNaturalBustAndReturn();
 void TestSearchProgress();
 void TestRoadblockCooldown();   // B71 hidden test -rbcooldown
+void TestRhinoCall();          // DB22 hidden test -dbrhinotest
 void TestSightSample();
 void TestResultsSequence();
 

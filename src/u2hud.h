@@ -28,7 +28,9 @@ float ScaleY();
 
 // U2 HUD elements the MW HUD lines up with, in U2 FEng units (measured at 1920x1080 with the fix's 16:9 offsets
 // taken out; see TECHNICAL_REFERENCE 7.22).
-constexpr float kMinimapX = -223.7f, kMinimapY = 141.3f, kMinimapR = 63.1f;   // MINIMAP: centre and ring radius
+// MINIMAP: centre = the fix's .dat position of U2's map (MiniMap_Pos_2), as measured at 1080p and 854x480 (B112: was -223.7,
+// 141.3, read off one frame: the rings around the map sat about 1 unit up and left of it); ring radius
+constexpr float kMinimapX = -223.0f, kMinimapY = 142.0f, kMinimapR = 63.1f;
 constexpr float kTachX = 216.9f, kTachY = 151.2f, kTachR = 69.1f;            // TACH: speedometer centre, dial radius
 constexpr float kN2OTop = 66.7f;      // TACH: top of U2's N2O arc over the speedometer (y)
 constexpr float kInfoBottom = -86.7f; // INFO: bottom of U2's top-left info panel (SMS/radar icons; y)

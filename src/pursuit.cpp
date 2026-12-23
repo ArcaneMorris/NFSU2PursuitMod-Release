@@ -9229,7 +9229,7 @@ enum DebugAction { DB_SESSION, DB_HEAT, DB_LOCK, DB_FORCE_START, DB_CAPTURE, DB_
                    DB_BUST, DB_SCENE, DB_COOLDOWN, DB_COP, DB_AUDIO, DB_GARAGE,
                    DB_BRAKE, DB_COAST, DB_INPUT_RESET, DB_SKIP, DB_ARREST_STATUS, DB_HOLD_TIMERS,
                    DB_NATURAL_START, DB_CAMERA_ONLY, DB_VISION, DB_COP_MODEL, DB_COP_COUNT, DB_COP_DISTANCE, DB_COP_SIDE,
-                   DB_AUDIO_STOP, DB_AUDIO_HISTORY, DB_BREAKER, DB_BREAKER_TYPE, DB_HIDING, DB_HIDING_RADIUS, DB_ACTION_COUNT };
+                   DB_AUDIO_STOP, DB_AUDIO_HISTORY, DB_BREAKER, DB_BREAKER_TYPE, DB_HIDING, DB_HIDING_RADIUS, DB_RHINOS, DB_ACTION_COUNT };
 
 // NF11 placement tool (U2 authoring adaptation, debug menu): the user drives to a spot, picks the MW breaker record
 // and marks it; spots live in scripts\NFSU2Breakers.ini beside the mod's ini (never the career copy of a test session).
@@ -9888,6 +9888,27 @@ void DebugDispatch(int action) {
             ForceStartNow();
             DebugResult("PURSUIT (FORCED)", "DIRECT PURSUIT START - DOES NOT TEST SIGHTING/CONTACT/911 TRIGGERS");
             break;
+        case DB_RHINOS: {
+            // DB22: the request MW's roll would make (0x419680), without the roll, MinimumSupportDelay and the roadblock
+            // check; everything after it (cars, spots ahead, HeadOnRam, end) is the normal dispatcher's. The heat's own RAM
+            // option, or heat 4's where the heat has none (heats 1-2: chance and heavy chance 0).
+            if (g_mode != Mode::Pursuit) { DebugResult("CALL RHINOS (FORCED)", "UNAVAILABLE: NEEDS A PURSUIT, NOT IN COOLDOWN"); break; }
+            if (g_support.state) {
+                DebugResult("CALL RHINOS (FORCED)", g_support.leader ? "UNAVAILABLE: CROSS IS HERE (MW: ONE SUPPORT AT A TIME)" : "UNAVAILABLE: RHINOS ALREADY CALLED");
+                break;
+            }
+            const mw::HeavyOption* ram = nullptr;
+            for (const mw::Support* sup : {&H().support, &mw::kHeat[3].support})
+                for (int i = 0; i < sup->numHeavy && !ram; ++i) if (sup->heavy[i].strategy == 3 && sup->heavy[i].chance > 0) ram = &sup->heavy[i];
+            if (!ram) { DebugResult("CALL RHINOS (FORCED)", "UNAVAILABLE: NO RAM OPTION IN MW'S TABLES"); break; }
+            g_support.heavy = ram;
+            g_support.duration = ram->duration;
+            g_support.state = 1;
+            Log("DB22 FORCED support: HeavySupport strategy 3 (RAM), heavy chance %d%%, duration %.0f s, heat %d, pursuit time %.0f s, roadblock %d",
+                ram->heavyChance, ram->duration, g_heat, g_pursuitTime, int(PursuitHasRoadblock()));
+            DebugResult("CALL RHINOS (FORCED)", "TWO RHINOS CALLED: 270-340 M AHEAD, AS SOON AS A SPOT IS FREE; KEEP DRIVING");
+            break;
+        }
         case DB_BRAKE: case DB_COAST:
             g_test.pedals = action == DB_BRAKE ? 1 : 2;
             DebugResult("BUST OPPORTUNITY (ARTIFICIAL INPUT)", g_test.pedals == 1
@@ -9947,7 +9968,7 @@ void DebugDispatch(int action) {
 
 // Menu layout (user 2026-11-01: more intuitive): rows grouped in sections; negative entries are section titles.
 const int kDebugMenu[] = {-1, DB_BREAKER, DB_BREAKER_TYPE, DB_HIDING, DB_HIDING_RADIUS,
-                          -2, DB_HEAT, DB_LOCK, DB_FORCE_START, DB_COOLDOWN, DB_NATURAL_START, DB_HOLD_TIMERS, DB_CAMERA_ONLY,
+                          -2, DB_HEAT, DB_LOCK, DB_FORCE_START, DB_RHINOS, DB_COOLDOWN, DB_NATURAL_START, DB_HOLD_TIMERS, DB_CAMERA_ONLY,
                           -3, DB_BUST, DB_SCENE, DB_SKIP, DB_BRAKE, DB_COAST, DB_INPUT_RESET, DB_ARREST_STATUS,
                           -4, DB_COP, DB_COP_MODEL, DB_COP_COUNT, DB_COP_DISTANCE, DB_COP_SIDE, DB_VISION,
                           -5, DB_AUDIO, DB_AUDIO_STOP, DB_AUDIO_HISTORY,
@@ -10254,6 +10275,7 @@ void Tick(bool logic) {
     else if (!g_allowedHere && !g_forced) { ReleaseAll(); g_mode = Mode::Idle; }  // a race started mid-pursuit
     else UpdatePursuit(dt);
     pursuit::TestRoadblockCooldown();
+    pursuit::TestRhinoCall();
     if (g_test.active && g_test.requestCooldown && g_mode == Mode::Cooldown) {
         g_test.requestCooldown = false;
         DebugResult("COOLDOWN REQUEST", "SEARCH STATE OBSERVED; SEE AUDIT FOR ANY FORCED CONTROLS USED");
@@ -11322,6 +11344,10 @@ void DrawTestControls(float s) {
             case DB_HEAT: sprintf_s(buf, n, "SET HEAT  < %d >   (NOW %d)", g_test.requestedHeat, g_heat); break;
             case DB_LOCK: sprintf_s(buf, n, "HEAT LOCK: %s", g_test.heatLock ? "ON" : "OFF"); break;
             case DB_FORCE_START: sprintf_s(buf, n, "START A PURSUIT NOW"); break;
+            case DB_RHINOS:
+                sprintf_s(buf, n, "CALL RHINOS   (%s)", !g_support.state ? "NONE" : g_support.leader ? "CROSS IS HERE" :
+                          g_support.heavy->strategy != 3 ? "ROADBLOCK RHINOS" : g_support.state == 1 ? "ON THEIR WAY" : "CHARGING");
+                break;
             case DB_COOLDOWN: sprintf_s(buf, n, "CHASE STATE  < %s >", stateNames[g_test.stateAction]); break;
             case DB_NATURAL_START: sprintf_s(buf, n, "WAIT FOR A NATURAL START  < %s >", kTriggerNames[g_test.triggerChoice]); break;
             case DB_HOLD_TIMERS: sprintf_s(buf, n, "BUST / SEARCH TIMERS: %s", g_test.holdTimers ? "HELD" : "NORMAL"); break;
@@ -11489,7 +11515,8 @@ void DrawMostWantedHud() {
     st.ctsPursuit = g_mode != Mode::Idle;
     st.ctsPursuitId = g_pursuitSerial;
     st.costToState = g_mode != Mode::Idle ? CostToState() : 0;
-    st.custom = !g_cfg.mwHudLayout;   // NF21 [HUD] MW_HUD = 0
+    static const bool testMwHud = bgtest::On() && strstr(GetCommandLineA(), "-mwhudlayout");   // hidden test: MW_HUD = 1 without the ini
+    st.custom = !g_cfg.mwHudLayout && !testMwHud;   // NF21 [HUD] MW_HUD = 0
     // MW's results page pauses the game until Continue (Enter)
     static bool wasDown = true, wasTabDown = true;
     if (!mwhud::ResultsWaiting()) wasDown = wasTabDown = true;   // a key already down when a page opens doesn't count
@@ -13952,6 +13979,58 @@ void TestRoadblockCooldown() {
         overlay::RequestShot(path);
         Log("RBCOOLDOWN t=%.1f s: mode %d, unseen %.1f s, units %d, roadblock cars %d", g_now - at, int(g_mode), g_sinceSeen, int(g_cops.size()), RoadblockCars());
         if (++shots > 6) phase = 2;
+    }
+}
+
+// DB22 hidden test (-bgtest -debugmenu -dbautosession -dbrhinotest -nopursuit -rbfast -shots -nobust): CALL RHINOS is refused without a pursuit;
+// then a forced heat 5 (-heat N) pursuit and up to five calls (at 6 Cross comes after 60 s and bars them), the next one 4 s after the last support ended. RHINOTEST lines
+// follow each Rhino twice a second (distance to the suspect, speed); shots of the menu and of each charge.
+void TestRhinoCall() {
+    static const bool on = bgtest::On() && strstr(GetCommandLineA(), "-dbrhinotest");
+    static int step = 0, calls = 0, placed = 0, shots = 0;
+    static double at = 0, line = 0;
+    if (!on || step == 99 || !g_active) return;
+    if (step == 0) {
+        if (!g_test.active || !DebugWorldReady() || g_mode != Mode::Idle) return;
+        g_debug = true; g_test.row = DB_RHINOS;
+        DebugDispatch(DB_RHINOS);
+        Log("RHINOTEST without a pursuit: refused=%d", int(!g_support.state));
+        const char* h = strstr(GetCommandLineA(), "-heat ");
+        g_test.requestedHeat = h ? Clamp(atoi(h + 6), 1, 6) : 5; DebugDispatch(DB_HEAT); DebugDispatch(DB_LOCK); DebugDispatch(DB_FORCE_START);
+        step = 1; at = g_now;
+    } else if (step == 1 || step == 3) {   // wait for the pursuit / between two calls
+        if (g_mode != Mode::Pursuit || g_startPending || g_support.state || g_now - at < (step == 1 ? 6.0 : 4.0)) return;
+        g_debug = true;
+        DebugDispatch(DB_RHINOS);
+        ++calls; placed = shots = 0; step = 2; at = g_now;
+        Log("RHINOTEST call %d: state %d", calls, g_support.state);
+        const float left = g_support.duration;
+        DebugDispatch(DB_RHINOS);   // a second call while they are on their way: refused, the request unchanged
+        Log("RHINOTEST call %d again: refused=%d", calls, int(g_support.state == 1 && g_support.duration == left && strstr(g_test.status, "ALREADY")));
+    } else if (step == 2) {
+        int n = 0;
+        float nearest = 1e9f;
+        const bool say = g_now - line >= 0.5;
+        for (const Cop& c : g_cops) {
+            if (!c.support || c.leader) continue;
+            const CarInfo* ci = InfoFor(c.car);
+            if (!ci) continue;
+            ++n;
+            Vec3 v{}; BodyVelocity(c.car, &v);
+            const float d = Len(ci->pos - g_playerPos);
+            nearest = std::min(nearest, d);
+            if (say) Log("RHINOTEST call %d unit %d: %.0f m from the suspect, %.0f km/h, at %.0f %.0f %.1f, ram %d", calls, c.unit, d,
+                         Len(v) * 3.6f, ci->pos.x, ci->pos.y, ci->pos.z, int(c.headOnRam));
+        }
+        if (say) line = g_now;
+        if (n && !placed) { placed = n; Log("RHINOTEST call %d: %d placed after %.1f s", calls, n, g_now - at); }
+        if (shots == 0 && g_now - at > 0.5) { char p[64]; sprintf_s(p, "scripts\\shot_rhino_%d_menu.bmp", calls); overlay::RequestShot(p); shots = 1; }
+        else if (shots == 1 && n && nearest < 60.0f) { g_debug = false; char p[64]; sprintf_s(p, "scripts\\shot_rhino_%d_near.bmp", calls); overlay::RequestShot(p); shots = 2; }
+        if (!g_support.state) {
+            Log("RHINOTEST call %d over: %d placed, %.1f s", calls, placed, g_now - at);
+            step = calls >= 5 ? 99 : 3; at = g_now;
+            if (step == 99) Log("RHINOTEST complete");
+        }
     }
 }
 

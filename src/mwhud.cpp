@@ -889,17 +889,18 @@ void Draw(const State& s, float dt) {
     if (s.speedbreaker >= 0.0f) UpdateSpeedbreaker(s.speedbreaker);
     // the heat meter hugs the minimap at the left edge (MW and U2 put it in the same place); the board is centred,
     // its timer and bounty sit at the right
-    // MW's heat meter rings MW's minimap (centre -221,139 on its 640x480 screen, ring radius ~75); here it is centred
+    // MW's heat meter rings MW's minimap (its arcs' centre -221.1,139.3 on its 640x480 screen, ring radius ~75); here it is centred
     // on U2's minimap and sized to sit just outside U2's own ring (NF4, user 2026-10-27: as in MW, outside the map's outer
     // ring; measured at 1080p U2's ring band spans 1.01..1.15 x MinimapRadius, the arcs were drawn on it at 1.03..1.10 and
-    // covered the blips pinned at the rim: x1.16 puts them at 1.19..1.27)
+    // covered the blips pinned at the rim: x1.16 put them at 1.20..1.28, where the tip of U2's orange direction arrow, 1.26 x,
+    // still reached into them; since B113 1.28..1.37, as the custom HUD's gauge)
     // NF21 ([HUD] MW_HUD = 0): MW's heat meter, board, Cost to State, infractions and message have run above (their
     // state feeds the custom HUD) but are not drawn; the custom HUD (customhud.cpp) draws them instead. The radar
     // detector and the Speedbreaker meters stay MW's.
     if (!s.custom) {
         Obj* heat[] = {hMasks, hRoot};
-        float scale = s.minimapR > 0 ? s.minimapR * 1.34f / (75.5f * overlay::Height() / 480.0f) : 1.0f;
-        mwfe::DrawPlaced(heat, 2, -221.0f, 139.0f, s.minimapX, s.minimapY, scale);
+        float scale = s.minimapR > 0 ? s.minimapR * 1.43f / (75.5f * overlay::Height() / 480.0f) : 1.0f;
+        mwfe::DrawPlaced(heat, 2, -221.1f, 139.27f, s.minimapX, s.minimapY, scale);
         Obj* roots[] = {bBar, bCool, bCounts, bTop};
         int anchors[] = {0, 0, 0, 1};
         float down[] = {0, 0, 0, 72.0f};   // the timer/bounty panel goes below U2's Bank box, which holds MW's spot

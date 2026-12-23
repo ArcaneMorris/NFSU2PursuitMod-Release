@@ -150,7 +150,9 @@ float ScaleX() {
     if (!g_read) Read();
     return g_fix && g_fixHud ? ScaleY() : overlay::Width() / 640.0f;
 }
-float X(float fengX, Elem e) { return overlay::Width() * 0.5f + (fengX + (Moved(e) ? OffsetX(g_rows[e].x) : 0.0f)) * ScaleX(); }
-float Y(float fengY, Elem e) { return overlay::Height() * 0.5f + (fengY + (Moved(e) ? g_rows[e].y : 0.0f)) * ScaleY(); }
+// U2 draws its map half a pixel right and down of its FEng position (Direct3D 9 pixel centres; measured at 1080p and 480p).
+float HalfPixel(Elem e) { return e == MINIMAP ? 0.5f : 0.0f; }
+float X(float fengX, Elem e) { return HalfPixel(e) + overlay::Width() * 0.5f + (fengX + (Moved(e) ? OffsetX(g_rows[e].x) : 0.0f)) * ScaleX(); }
+float Y(float fengY, Elem e) { return HalfPixel(e) + overlay::Height() * 0.5f + (fengY + (Moved(e) ? g_rows[e].y : 0.0f)) * ScaleY(); }
 
 }  // namespace u2hud
