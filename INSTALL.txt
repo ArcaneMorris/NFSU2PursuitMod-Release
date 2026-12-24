@@ -8,10 +8,11 @@ in progress: expect bugs.
 
 REQUIREMENTS
 - Need for Speed: Underground 2 for PC, patched to v1.2 (the mod only works with SPEED2.EXE v1.2).
-- Need for Speed: Most Wanted (2005, or Black Edition) installed on the same PC. The mod reads Most Wanted's own
-  music, police radio, HUD and engine sounds from it. It is found automatically through the registry or in a
+- OPTIONAL: Need for Speed: Most Wanted (2005, or Black Edition) installed on the same PC. The mod reads Most Wanted's
+  own music, police radio, HUD, screen effects and engine sounds from it. Without it you get the same pursuits with the
+  mod's own HUD and sirens, but no pursuit music or police radio. It is found automatically through the registry or in a
   folder named "Need For Speed Most Wanted..." next to your Underground 2 folder; otherwise set MWPath (see below).
-- You need your own copies of both games.
+- You need your own copies of the games.
 
 BEFORE INSTALLING - BACK UP
 Copy these from your Underground 2 folder somewhere safe (the mod replaces them):

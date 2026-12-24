@@ -565,9 +565,12 @@ float ScreenY(float y) {
     return (y + 240.0f) * (g_screenH / 480.0f);
 }
 
+bool g_u2Colours = false, g_u2EvadeBlue = false;   // SetU2Colours
+
 DWORD Color(const float c[4]) {
     auto b = [](float v) { int i = int(v * 255.0f + 0.5f); return i < 0 ? 0 : i > 255 ? 255 : i; };
-    return (DWORD(b(c[3])) << 24) | (DWORD(b(c[2])) << 16) | (DWORD(b(c[1])) << 8) | DWORD(b(c[0]));   // stored B, G, R, A
+    const DWORD argb = (DWORD(b(c[3])) << 24) | (DWORD(b(c[2])) << 16) | (DWORD(b(c[1])) << 8) | DWORD(b(c[0]));   // stored B, G, R, A
+    return U2Colour(argb);
 }
 
 // Rotation inherited from the groups above the object being drawn (FEng turns a group's children with it, e.g. the
@@ -914,6 +917,52 @@ int LoadTextureUpscaled(const char* mwDir, const char* name, int factor) {
     if (want.begin()->second) g_texCache[HashUpper(key.c_str())] = want.begin()->second;
     else Log("mw hud: texture %s not found", name);
     return want.begin()->second;
+}
+
+int LoadIconPack(const char* path) {
+    const std::vector<BYTE> d = ReadAll(path);
+    if (d.size() < 8 || memcmp(d.data(), "MWIC", 4)) { Log("NF25: no icon pack at %s", path); return 0; }
+    const uint32_t count = Rd32(d.data() + 4), watch = HashUpper("Persuit_Icon");
+    int loaded = 0;
+    size_t at = 8;
+    for (uint32_t i = 0; i < count && at + 20 <= d.size(); ++i) {
+        const uint32_t hash = Rd32(d.data() + at), w = Rd32(d.data() + at + 4), h = Rd32(d.data() + at + 8);
+        const uint32_t fmt = Rd32(d.data() + at + 12), size = Rd32(d.data() + at + 16);
+        at += 20;
+        if (!w || !h || w > 1024 || h > 1024 || fmt > overlay::TEX_DXT5 || size > d.size() - at) break;
+        const BYTE* px = d.data() + at;
+        at += size;
+        int& id = g_texCache[hash];
+        if (!id) id = overlay::CreateTexture(int(w), int(h), overlay::TexFormat(fmt), px, size);
+        loaded += id != 0;
+        if (hash != watch) continue;
+        g_upscaleHash = hash;
+        g_upscaleFactor = 8;   // as mwhud::Init loads it
+        int& big = g_texCache[HashUpper("Persuit_Icon_UPSCALED")];
+        if (!big) big = CreateMaybeUpscaled(hash, int(w), int(h), overlay::TexFormat(fmt), px, size);
+        g_upscaleHash = 0;
+        g_upscaleFactor = 1;
+    }
+    Log("NF25: %d of %u icons loaded from %s", loaded, count, path);
+    return loaded;
+}
+
+void SetU2Colours(bool on, bool evadeBlue) { g_u2Colours = on; g_u2EvadeBlue = evadeBlue; }
+
+unsigned long U2Colour(unsigned long argb) {
+    if (!g_u2Colours) return argb;
+    const float r = float(argb >> 16 & 255), g = float(argb >> 8 & 255), b = float(argb & 255);
+    if (g_u2EvadeBlue && g > r && r > b && (g - b) / g >= 0.02f) {
+        // the EVADE side: MW's green 194,242,66 (saturation 0.73) -> a mid blue 80,150,215 (0.63; user 2026-12-24: darker, for contrast)
+        const float hi = g * 215.0f / 242.0f, lo = hi * (1.0f - (g - b) / g * 0.863f), mid = lo + (hi - lo) * 0.52f;
+        return (argb & 0xFF000000) | (DWORD(lo + 0.5f) << 16) | (DWORD(mid + 0.5f) << 8) | DWORD(hi > 255.0f ? 255.0f : hi + 0.5f);
+    }
+    if (r <= g || g < b || r < 1.0f) return argb;
+    const float sat = (r - b) / r, hue = 60.0f * (g - b) / (r - b);   // degrees: 0 red, 60 yellow
+    if (sat < 0.02f || hue < 18.0f || hue > 55.0f) return argb;
+    // MW's orange 255,195,115 (saturation 0.55) -> the custom HUD's lime 202,244,138 (0.43), other shades in proportion
+    const float hi = r * 244.0f / 255.0f, lo = hi * (1.0f - sat * 0.79f), mid = lo + (hi - lo) * 64.0f / 106.0f;
+    return (argb & 0xFF000000) | (DWORD(mid + 0.5f) << 16) | (DWORD(hi + 0.5f) << 8) | DWORD(lo + 0.5f);
 }
 
 int TextureId(const char* name) {

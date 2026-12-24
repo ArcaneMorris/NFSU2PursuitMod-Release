@@ -34,7 +34,7 @@ struct Config {
     char copPhysics[32] = "GTO";        // racer whose handling the cop car type gets (MW cops share one fixed setup)
     int copTrafficCars = 4;          // traffic cars per session that get the cop model
     bool speedbreaker = true;        // NF14: MW's Speedbreaker ([Pursuit] Speedbreaker)
-    bool mwCopRadar = true;          // NF3: MW's radar detector at the top (needs MostWantedHUD)
+    bool mwCopRadar = true;          // NF3: MW's radar detector at the top (needs PursuitHUD)
     bool mwPursuitCam = true;        // NF3: MW's camera swing / zoom onto a unit when a pursuit starts
     bool copDriver = true;           // units in a pursuit are driven by the mod along Bayview's roads
     bool copRacerAI = false;         // ...by U2's racer AI instead (driver type 3). Experimental: it builds no action
@@ -63,6 +63,7 @@ struct Config {
     float copHeadlightFarScale = 0.02f;  // [Pursuit] CopHeadlightFarScale: cop headlight size cap at a distance (U2/MW 0.05)
     // [Rewards]
     bool fines = true;
+    int finesPercent = 100;       // GitHub issue 4: size of the fines, 100 = MW's (mod option)
     int bountyCashPercent = 10;   // MW pays bounty as rep, not cash; >0 also pays a share as cash (default: user 2026-11-15)
     // [Audio]
     bool siren = true;
@@ -80,7 +81,8 @@ struct Config {
     bool minimapTraffic = false;   // debug: civilian traffic dots on the minimap (MW has none)
     bool mwHud = true;             // Most Wanted's own pursuit HUD (screen, textures and font read from MW)
     bool upscaledUI = true;        // NF22 [HUD] UpscaledUI: AI-upscaled HUD / menu / map textures (scripts\NFSU2UI)
-    bool mwHudLayout = true;       // NF21 [HUD] MW_HUD: 1 = MW's pursuit HUD layout, 0 = the mod's custom HUD (user's design)
+    bool mwHudU2Colours = false;   // GitHub issue 4 [HUD] MostWantedLayoutU2Colours: MW's layout in U2's green (mod option)
+    bool mwHudLayout = true;       // NF21 [HUD] MostWantedLayout (was MW_HUD): 1 = MW's pursuit HUD layout, 0 = the mod's custom HUD (user's design)
     bool minimap = true;             // draw units on U2's minimap
     float minimapScale = 0.0002366f; // pixels per metre per pixel of screen height
     // [Test]

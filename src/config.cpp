@@ -94,6 +94,11 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.copTrafficCars = I("Pursuit", "CopTrafficCars", c.copTrafficCars);
 
     c.fines = B("Rewards", "Fines", c.fines);
+    c.finesPercent = I("Rewards", "FinesPercent", c.finesPercent);
+    if (const char* t = strstr(GetCommandLineA(), "-finespercent "))   // hidden tests, without touching the ini
+        if (strstr(GetCommandLineA(), "-bgtest")) c.finesPercent = atoi(t + 14);
+    c.finesPercent = c.finesPercent < 0 ? 0 : c.finesPercent > 10000 ? 10000 : c.finesPercent;
+    if (!c.finesPercent) c.fines = false;   // nothing to pay: no ticket, as Fines = 0
     c.bountyCashPercent = I("Rewards", "BountyCashPercent", c.bountyCashPercent);
 
     c.siren = B("Audio", "Siren", c.siren);
@@ -113,8 +118,10 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.hudScale = F("HUD", "Scale", c.hudScale);
     c.radarFlipX = B("HUD", "RadarFlipX", c.radarFlipX);
     c.minimapTraffic = B("HUD", "MinimapTraffic", c.minimapTraffic);
-    c.mwHud = B("HUD", "MostWantedHUD", c.mwHud);
-    c.mwHudLayout = B("HUD", "MW_HUD", c.mwHudLayout);
+    // renamed for the player (GitHub issue 4, user 2026-12-24); the old names still count when the new ones are missing
+    c.mwHud = B("HUD", "PursuitHUD", B("HUD", "MostWantedHUD", c.mwHud));
+    c.mwHudLayout = B("HUD", "MostWantedLayout", B("HUD", "MW_HUD", c.mwHudLayout));
+    c.mwHudU2Colours = B("HUD", "MostWantedLayoutU2Colours", c.mwHudU2Colours);
     c.upscaledUI = B("HUD", "UpscaledUI", c.upscaledUI);
     c.minimap = B("HUD", "Minimap", c.minimap);
     c.minimapScale = F("HUD", "MinimapScale", c.minimapScale);
@@ -162,7 +169,8 @@ const char kDefaultIni[] =
     "HeatEscalationScale = 1.0    ; multiplies MW's time per heat level\n"
     "LightBar = 1                 ; MW's flashing roof lights on the units of a pursuit\n"
     "CopEngine = 1                ; MW's cop engine sound (copied from Most Wanted's SOUND\\ENGINE)\n"
-    "CopMass = 0                  ; cop car mass in kg (0 = MW's 2200; U2's racing cars average 1333)\n"
+    "CopMass = 0                  ; cop car mass in kg. 0 = MW's 2200. U2's cars are lighter than MW's (average 1333 against about 1498),\n"
+    "                             ; so cops hit harder here; 1958 gives the same weight difference as in MW\n"
     "MwCopRadar = 1               ; MW's radar detector at the top: pings when a unit is ahead within 300 m (MW HUD)\n"
     "Speedbreaker = 1             ; MW's Speedbreaker: the world slows to 1/4 while its charge lasts (recharges above 100 mph)\n"
     "MwPursuitCamera = 1          ; MW's camera swing and zoom onto a unit for 2 s when a pursuit starts\n"
@@ -173,6 +181,7 @@ const char kDefaultIni[] =
     "SightBlockedByBuildings = 1  ; buildings between the roads block the cops' view (MW line of sight)\n"
     "\n[Rewards]\n"
     "Fines = 1                    ; when busted you pay MW's fine for every infraction committed\n"
+    "FinesPercent = 100           ; size of those fines: 50 = half, 200 = double, 0 = none\n"
     "BountyCashPercent = 10       ; MW bounty is rep only; e.g. 10 also pays 10% of it as cash on escape\n"
     "\n[Audio]\n"
     "Siren = 1\n"
@@ -190,8 +199,9 @@ const char kDefaultIni[] =
     "PoliceCars = 8               ; police cars in the world (MW's cap on pursuit units is 8)\n"
     "MWTrafficManager = 1         ; MW's traffic manager in free roam (density, spawn spots, cop car sharing); 0 = U2's respawner\n"
     "\n[HUD]\n"
-    "MostWantedHUD = 1            ; Most Wanted's own heat meter and pursuit board (read from MW's files)\n"
-    "MW_HUD = 1                   ; 1 = Most Wanted's pursuit HUD layout, 0 = the mod's own layout (Carbon-like, U2 colours)\n"
+    "PursuitHUD = 1               ; 1 = the full pursuit HUD (heat meter, pursuit board, results pages), 0 = only a small plain panel\n"
+    "MostWantedLayout = 1         ; look of the pursuit HUD: 1 = Most Wanted's, 0 = the mod's own (like Carbon's, in U2's colours)\n"
+    "MostWantedLayoutU2Colours = 0 ; 1 = Most Wanted's look in U2's green instead of orange (only with MostWantedLayout = 1)\n"
     "UpscaledUI = 1               ; sharper HUD, menu and map art (AI-upscaled copies in scripts\\NFSU2UI); 0 = U2's own\n"
     "Minimap = 1                  ; draw police on U2's own minimap (bottom left)\n"
     "MinimapScale = 0.0002366     ; map pixels per metre, per pixel of screen height\n"
@@ -205,6 +215,13 @@ const char* const kRetired[][2] = {
     {"HUD", "ShowCivilians"},
     {"Test", "AutopilotKey"},       // now [Hotkeys] Autopilot (F6)
     {"Pursuit", "BlacklistRank"},   // NF23: the rank follows the career; FixedBlacklistRank overrides
+};
+
+// Options renamed for the player (GitHub issue 4, user 2026-12-24): an existing ini's line takes the new name and comment
+// and keeps its value.
+const char* const kRenamed[][3] = {
+    {"HUD", "MostWantedHUD", "PursuitHUD"},
+    {"HUD", "MW_HUD", "MostWantedLayout"},
 };
 
 namespace {
@@ -259,6 +276,28 @@ void UpdateConfig(const char* iniPath) {
         for (const auto& r : kRetired) retired |= !k.empty() && !_stricmp(sec.c_str(), r[0]) && !_stricmp(k.c_str(), r[1]);
         if (retired) { lines.erase(lines.begin() + i); changed = true; } else ++i;
     }
+    // renamed options
+    sec.clear();
+    for (std::string& line : lines) {
+        std::string s = SectionOf(line);
+        if (!s.empty()) sec = s;
+        const std::string k = KeyOf(line);
+        for (const auto& r : kRenamed) {
+            if (k.empty() || _stricmp(sec.c_str(), r[0]) || _stricmp(k.c_str(), r[1])) continue;
+            bool have = false;   // the new name is there already: it wins, the old line goes
+            for (const std::string& other : lines) have |= !_stricmp(KeyOf(other).c_str(), r[2]);
+            const std::string value = Trim(line.substr(line.find('=') + 1, line.find(';') == std::string::npos ? std::string::npos
+                                                                                   : line.find(';') - line.find('=') - 1));
+            const char* def = strstr(kDefaultIni, (std::string(r[2]) + " = ").c_str());
+            line.assign(def, strcspn(def, "\n"));
+            const size_t v = line.find('=') + 2;
+            line.replace(v, line.find_first_of(" ;", v) - v, value);
+            if (have) line = "\1";
+            changed = true;
+            break;
+        }
+    }
+    for (size_t i = 0; i < lines.size();) if (lines[i] == "\1") lines.erase(lines.begin() + i); else ++i;
     // NF10 (user 2026-12-22: heat 6 joins the career): MaxHeat's old default line (5, with the old default's comment) is
     // replaced once by the new one; a line the user sets afterwards has the new comment and stays.
     for (std::string& line : lines)

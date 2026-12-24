@@ -31,6 +31,14 @@ int TextureId(const char* name);
 int LoadTexture(const char* mwDir, const char* name);
 // NF21: loads a texture enlarged `factor` times (bicubic, crisp alpha edge), found later as "<name>_UPSCALED".
 int LoadTextureUpscaled(const char* mwDir, const char* name, int factor);
+// NF25: MW's icons shipped with the mod (tools/make_icon_pack.py), for players without MW; returns how many loaded.
+// Persuit_Icon is also loaded enlarged, as LoadTextureUpscaled does. Textures already loaded are kept.
+int LoadIconPack(const char* path);
+// GitHub issue 4 (mod option, not MW): while on, MW's orange family is drawn in U2's lime at the same brightness; reds,
+// blues, whites and greys stay. evadeBlue: MW's evade green is drawn in the custom HUD's blue as well (the BUSTED / EVADE
+// bar; user 2026-12-24).
+void SetU2Colours(bool on, bool evadeBlue = false);
+unsigned long U2Colour(unsigned long argb);   // the same change for a colour drawn outside mwfe
 // MW's localised strings (LANGUAGES\<language>.bin), by name hash; '^' in them is a line break.
 bool LoadStrings(const char* mwDir, const char* language);
 const char* Str(uint32_t hash, const char* fallback = "");

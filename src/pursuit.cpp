@@ -677,10 +677,12 @@ void Small(const char* text, DWORD color = RGBA(255, 220, 120)) {
     g_small = {text, color, g_now + 2.0};
 }
 
+// One infraction's fine: MW's (attributes.bin) x [Rewards] FinesPercent (mod option, GitHub issue 4; 100 = MW's).
+int FineOf(int infraction) { return int((long long)(mw::kInfractions[infraction].fine) * g_cfg.finesPercent / 100); }
 // The infractions' fines (attributes.bin): the bust ticket / fine.
 int InfractionFines() {
     int sum = 0;
-    for (int i = 0; i < mw::INFRACTION_COUNT; ++i) if (g_stats.infraction[i]) sum += mw::kInfractions[i].fine;
+    for (int i = 0; i < mw::INFRACTION_COUNT; ++i) if (g_stats.infraction[i]) sum += FineOf(i);
     return sum;
 }
 
@@ -735,7 +737,7 @@ void AddInfraction(mw::InfractionId id) {
     } else {
         Small(mw::kInfractions[id].display, RGBA(255, 190, 80));
     }
-    Log("infraction: %s ($%d)", mw::kInfractions[id].display, mw::kInfractions[id].fine);
+    Log("infraction: %s ($%d)", mw::kInfractions[id].display, FineOf(id));
 }
 
 // NF23 (user 2026-12-14, "option 1 + A"): MW's Blacklist rank from U2's career. MW gives a free-roam pursuit two values
@@ -4088,7 +4090,8 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
         if (busted) {   // MW: "BUSTED" from the bust meter (0x595A40: string 0x532B5186, else 0x9BB9CCC3; text script
                         // 0x9D73BC15, no icon), then the arrest scene with BUSTED_OVERLAY (arrest.cpp), then the results
             const char* text = mwhud::Str(0x532B5186);
-            mwhud::Message(*text ? text : mwhud::Str(0x9BB9CCC3), 0x9D73BC15);
+            if (!*text) text = mwhud::Str(0x9BB9CCC3);
+            mwhud::Message(*text ? text : "BUSTED", 0x9D73BC15);
             g_bustResults = r;
             g_arrestPending = true;
             g_arrestShown = false;
@@ -10602,7 +10605,7 @@ void DrawSummary(float s) {
         ly += 20 * s;
         for (int i = 0; i < mw::INFRACTION_COUNT; ++i) {
             if (!st.infraction[i]) continue;
-            Textf(x + 34 * s, ly, 1.6f * s, RGBA(230, 230, 230), LEFT, "%-28s $%d", mw::kInfractions[i].display, mw::kInfractions[i].fine);
+            Textf(x + 34 * s, ly, 1.6f * s, RGBA(230, 230, 230), LEFT, "%-28s $%d", mw::kInfractions[i].display, FineOf(i));
             ly += 16 * s;
         }
     }
@@ -11506,7 +11509,7 @@ void DrawMostWantedHud() {
     st.minimapX = u2hud::X(u2hud::kMinimapX, u2hud::MINIMAP);
     st.minimapY = u2hud::Y(u2hud::kMinimapY, u2hud::MINIMAP);
     st.minimapR = u2hud::kMinimapR * u2hud::ScaleY();
-    st.copRadar = g_cfg.mwCopRadar;
+    st.copRadar = g_cfg.mwCopRadar && mwhud::HasArt();   // NF25: the detector is all MW art and sound
     if (st.copRadar) RadarDetector(st);
     st.speedbreaker = g_cfg.speedbreaker ? speedbreaker::Charge() : -1.0f;   // NF14 (MW 0x6F13F0: LocalPlayer +0x84)
     st.speedbreakerOn = g_cfg.speedbreaker && speedbreaker::Active();          // NF14: MW InGameBreaker -> FadeAll
@@ -11515,8 +11518,10 @@ void DrawMostWantedHud() {
     st.ctsPursuit = g_mode != Mode::Idle;
     st.ctsPursuitId = g_pursuitSerial;
     st.costToState = g_mode != Mode::Idle ? CostToState() : 0;
-    static const bool testMwHud = bgtest::On() && strstr(GetCommandLineA(), "-mwhudlayout");   // hidden test: MW_HUD = 1 without the ini
-    st.custom = !g_cfg.mwHudLayout && !testMwHud;   // NF21 [HUD] MW_HUD = 0
+    static const bool testMwHud = bgtest::On() && strstr(GetCommandLineA(), "-mwhudlayout");   // hidden test: MostWantedLayout = 1 without the ini
+    static const bool testColours = bgtest::On() && strstr(GetCommandLineA(), "-u2colours");
+    st.u2Colours = g_cfg.mwHudU2Colours || testColours;
+    st.custom = (!g_cfg.mwHudLayout && !testMwHud) || !mwhud::HasArt();   // NF21 [HUD] MostWantedLayout = 0
     // MW's results page pauses the game until Continue (Enter)
     static bool wasDown = true, wasTabDown = true;
     if (!mwhud::ResultsWaiting()) wasDown = wasTabDown = true;   // a key already down when a page opens doesn't count

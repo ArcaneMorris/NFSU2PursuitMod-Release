@@ -24,8 +24,8 @@ what hasn't been fully playtested yet. The latest version is on the [Releases](.
   cars.
 - 17 hiding spots: wait in one, out of sight, during cooldown to escape faster. The HUD shows HIDING while you're in one.
 - Most Wanted's bust and evade rules, infractions, bounty and fines, with the arrest scene and the results screens.
-- Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install. The radio describes your car
-  by colour and make. An optional pursuit HUD of the mod's own (`MW_HUD = 0`) lays it out Carbon-style in Underground
+- Most Wanted's pursuit HUD, music and police radio, read from your Most Wanted install if you have it. The radio describes your car
+  by colour and make. An optional pursuit HUD of the mod's own (`MostWantedLayout = 0`) lays it out Carbon-style in Underground
   2's colours.
 - Most Wanted's screen effects: the flash when a chase starts or the heat rises, and the Speedbreaker's look.
 - Most Wanted's Speedbreaker, which also slows down and deepens the sounds around you, and its radar detector.
@@ -42,7 +42,7 @@ what hasn't been fully playtested yet. The latest version is on the [Releases](.
 | ![Chase through an underpass](screenshots/chase-underpass.jpg) | ![A cop formation seen from above in photo mode](screenshots/formation-from-above.jpg) |
 | ![Spike strip roadblock in town](screenshots/spike-strip-roadblock.jpg) | ![Cop roadblock with the chase closing in](screenshots/roadblock-closing-in.jpg) |
 
-All taken in game with the mod's photo mode. Below, the mod's own HUD (`MW_HUD = 0`) and the rear-view mirror:
+All taken in game with the mod's photo mode. Below, the mod's own HUD (`MostWantedLayout = 0`) and the rear-view mirror:
 
 | | |
 |---|---|
@@ -51,8 +51,23 @@ All taken in game with the mod's photo mode. Below, the mod's own HUD (`MW_HUD =
 ## Requirements
 
 - Need for Speed: Underground 2 for PC, patched to **v1.2**.
-- Need for Speed: Most Wanted (2005 or Black Edition) installed on the same PC.
-- Your own copies of both games. This repository contains no game files.
+- Optional: Need for Speed: Most Wanted (2005 or Black Edition) installed on the same PC, for the full experience.
+- Your own copies of the games. This repository contains no game files.
+
+### With and without Most Wanted
+
+The pursuits are the same either way: cop cars, cop AI, heat levels, roadblocks, spike strips, pursuit breakers, hiding
+spots, arrest scenes, bounty and fines. Without Most Wanted:
+
+| | With Most Wanted | Without |
+|---|---|---|
+| Pursuit music, police radio | yes | no (only two short radio lines, as text) |
+| Cop engine, Speedbreaker, arrest and menu sounds | yes | no (sirens play) |
+| Pursuit HUD, results and ticket pages | Most Wanted's or the mod's own | the mod's own |
+| Screen effects, radar detector, curved mirror | yes | no |
+| Pursuit breakers and roadblock barriers | textured | plain grey |
+
+The mod finds Most Wanted by itself. You can install it later; nothing else needs changing.
 
 ## Install
 
@@ -129,7 +144,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | `HeatEscalationScale` | 1.0 | Multiplies the time per heat level |
 | `LightBar` | 1 | Flashing roof lights on pursuit units |
 | `CopEngine` | 1 | Most Wanted's cop engine sound |
-| `CopMass` | 0 | Cop car mass in kg; 0 = Most Wanted's 2200 |
+| `CopMass` | 0 | Cop car mass in kg; 0 = Most Wanted's 2200. Underground 2's cars are lighter than Most Wanted's (average 1333 against about 1498), so cops hit harder here; 1958 gives the same weight difference as in Most Wanted |
 | `MwCopRadar` | 1 | Most Wanted's radar detector: pings when a unit is ahead within 300 m |
 | `Speedbreaker` | 1 | Most Wanted's Speedbreaker: the world slows to 1/4 while its charge lasts; it recharges above 100 mph |
 | `MwPursuitCamera` | 1 | The camera swings to a unit for 2 s when a pursuit starts |
@@ -144,6 +159,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | Setting | Default | What it does |
 |---|---|---|
 | `Fines` | 1 | When busted you pay Most Wanted's fine for every infraction |
+| `FinesPercent` | 100 | Size of those fines: 50 = half, 200 = double, 0 = none |
 | `BountyCashPercent` | 10 | Bounty is reputation in Most Wanted; this also pays that share of it as cash when you escape |
 
 **[Audio]**
@@ -153,7 +169,7 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | `Siren` / `SirenVolume` | 1 / 100 | Police sirens |
 | `Music` / `MusicVolume` | 1 / 70 | Most Wanted's interactive pursuit music, read from your Most Wanted install |
 | `CopChatter` / `CopChatterVolume` | 1 / 80 | Most Wanted's police radio, read from your Most Wanted install |
-| `RadioText` | 0 | Also prints radio lines on screen (always on when `CopChatter = 0`) |
+| `RadioText` | 0 | Also prints radio lines on screen (with `CopChatter = 0` only two short lines are left) |
 | `EngineRpmFollow` | 1 | Engine sound and rev needle follow the engine rpm; 0 = Underground 2's slow rate limit |
 | `MWPath` | empty | Your Most Wanted folder; empty = found automatically |
 
@@ -170,8 +186,9 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 
 | Setting | Default | What it does |
 |---|---|---|
-| `MostWantedHUD` | 1 | Most Wanted's heat meter and pursuit board |
-| `MW_HUD` | 1 | 1 = Most Wanted's pursuit HUD layout, 0 = the mod's own layout (Carbon-like, U2 colours) |
+| `PursuitHUD` | 1 | 1 = the full pursuit HUD (heat meter, pursuit board, results pages), 0 = only a small plain panel. Was `MostWantedHUD` |
+| `MostWantedLayout` | 1 | Look of the pursuit HUD: 1 = Most Wanted's, 0 = the mod's own (like Carbon's, in U2's colours). Was `MW_HUD` |
+| `MostWantedLayoutU2Colours` | 0 | 1 = Most Wanted's look in U2's green instead of orange, with EVADE in blue |
 | `UpscaledUI` | 1 | sharper HUD, menu and map art (AI-upscaled copies in `scripts\NFSU2UI`); 0 = Underground 2's own |
 | `Minimap` | 1 | Police on Underground 2's minimap (bottom left) |
 | `MinimapScale` | 0.0002366 | Minimap zoom: map pixels per metre, per pixel of screen height |
@@ -221,7 +238,7 @@ RADIUS). Each mark is saved right away, so you rarely need to edit these by hand
 
 - **The mod does nothing:** check that the game is v1.2 and that `scripts\NFSU2Pursuit.asi` and `dinput8.dll` are
   in place. `scripts\NFSU2Pursuit.log` should appear after a game start.
-- **No Most Wanted music, radio or HUD sounds:** the mod didn't find Most Wanted. Set `MWPath` in the ini to your
+- **No Most Wanted music, radio or HUD:** the mod didn't find Most Wanted. If it is installed, set `MWPath` in the ini to your
   Most Wanted folder.
 
 ## Bugs and crashes

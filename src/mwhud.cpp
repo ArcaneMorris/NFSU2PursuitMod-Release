@@ -12,6 +12,7 @@
 // hand-over between pursuit and cooldown, which MW completes through FEng events; done directly here).
 #include "simtick.h"
 #include "mwhud.h"
+#include "customhud.h"   // NF25: its pages stand in for MW's screens without MW
 #include "mwfe.h"
 #include "radaraudio.h"
 #include "rewardaudio.h"
@@ -40,6 +41,7 @@ constexpr uint32_t FADE_IN = 0xBCC00F05, FADE_OUT = 0x54C20A66, ACTIVATE = 0x770
 constexpr uint32_t SB_BAR_MODE = 0x5B0D9106, SB_BAR_FULL = 0x620E4851;   // Hud_SpeedBreakerMeter bar branch scripts
 
 bool g_ready = false;
+bool g_noArt = false;   // NF25: no Most Wanted install (InitWithoutArt): no MW package is loaded, all Obj are null
 int g_hud = -1;   // HUD_SingleRace package
 
 // heat meter
@@ -109,6 +111,7 @@ Results g_res{};
 float w0[6];   // initial widths of a0, a4, a8, ac, b0, cooldown bar (MW +0xC0 .. +0xD4)
 float g_leftEdge[6], g_rightEdge[6];   // their edges as laid out (a bar grows from one of them)
 
+float g_msgSeconds = 3.2f;   // NF25: length of MW's message scripts (A19BB14C / 9D73BC15 3200 ms, 8AB83EDB 2400 ms)
 void Ensure(Obj* o, uint32_t script) { if (o && !mwfe::IsScript(o, script)) mwfe::SetScript(o, script); }
 
 Obj* BarAt(int i);
@@ -204,7 +207,8 @@ void UpdateSpeedbreakerFade(bool on, float dt) {
 
 // Hud_GenericMessage::Update (0x567F80): the message is hidden once its animation has played.
 void UpdateMessage() {
-    if (!g_messageOn || !mwfe::ScriptDone(mText)) return;
+    // NF25: without MW's animation the message stays for the time it takes (g_msgSeconds)
+    if (!g_messageOn || (g_noArt ? g_clock - g_msgAt < g_msgSeconds : !mwfe::ScriptDone(mText))) return;
     Ensure(mText, HIDE);
     Ensure(mIcon, HIDE);
     g_messageOn = false;
@@ -234,7 +238,7 @@ void UpdateCostToState(const State& s) {
         if (s.ctsPursuitId != g_ctsLastPursuit) { SetCostToState(0); g_ctsLastPursuit = s.ctsPursuitId; }
         SetCostToState(s.costToState);
     }
-    if (!ctsData) return;
+    if (!ctsData && !g_noArt) return;
     if (g_ctsFrames >= 1) {
         --g_ctsFrames;
         mwfe::Printf(ctsTitle, "%s", mwfe::Str(0x3DD874C5, "COST TO STATE:"));
@@ -574,12 +578,19 @@ bool Init(const char* mwDir) {
 // above the current heat, COOL (0x13FF6C) between the preview and the current heat (what the part takes off), ON (0x63C)
 // below the preview. MW sets the scripts on each Draw (called when the values change); here when a LED's state changes.
 void SyncActive();
-bool ShopHeatReady() { return g_ready && g_shopPkg >= 0 && mwfe::Find(g_shopPkg, 0xF2492598); }
+void InitWithoutArt(const char* iconPack) {
+    if (g_ready) return;
+    mwfe::LoadIconPack(iconPack);
+    g_ready = g_noArt = true;
+    Log("NF25: no Most Wanted screens: the mod's own HUD, results and ticket pages are used");
+}
+bool HasArt() { return g_ready && !g_noArt; }
+bool ShopHeatReady() { return g_noArt || g_ready && g_shopPkg >= 0 && mwfe::Find(g_shopPkg, 0xF2492598); }
 void DrawShopHeat(float current, float preview, float pivotX, float pivotY, float x, float y, float scale, float dt) {
     if (!ShopHeatReady()) return;
     static Obj *group = nullptr, *multiplier = nullptr, *zoom = nullptr, *leds[10] = {};
     static float previousPreview = -1.0f;
-    if (!group) {
+    if (!group && !g_noArt) {
         group = mwfe::Find(g_shopPkg, 0xF2492598);
         multiplier = mwfe::Find(g_shopPkg, 0x5FFEE1D8);   // FEObj_HeatX
         zoom = mwfe::Find(g_shopPkg, 0xE637955C);         // FEObj_HeatXZOOM
@@ -598,6 +609,15 @@ void DrawShopHeat(float current, float preview, float pivotX, float pivotY, floa
     float stageBottom = 1.0f, stage = 1.0f;
     while (preview - stageBottom >= 1.0f) { stage += 1.0f; stageBottom += 1.0f; }
     stage = fminf(stage, 5.0f);
+    if (g_noArt) {
+        int state[10];
+        for (int i = 0; i < 10; ++i) {
+            const float segment = stageBottom + 0.1f * float(i);
+            state[i] = segment + 0.0005f >= current ? 0 : segment + 0.0005f >= preview ? 1 : 2;
+        }
+        customhud::DrawShopHeat(int(stage), state, x, y);
+        return;
+    }
     char tex[16];
     sprintf_s(tex, "HEAT_X%.0f", stage);
     mwfe::SetTexture(multiplier, tex);
@@ -679,11 +699,10 @@ void PrintRow(int i, const StatRow* r) {
 // pages cycle as in MW's game mode 3 ([0x925E90] == 3, PAD_BUTTON4 handler 0x5A7AE0): PURSUIT <-> INFRACTIONS, the
 // infractions page's button reading "Pursuit" (7448870B).
 // "Spike Strips Dodged": the spike belts of the roadblocks dodged (NF6, IPursuit NotifySpikeStripsDodged).
-void FillResults() {
-    auto F = [](uint32_t h) { return mwfe::Find(g_resPkg, h); };
+std::vector<StatRow> ResultRows() {
     int unserved = 0;
     for (unsigned b = g_res.infractionBits; b; b >>= 1) unserved += b & 1;   // MW 0x5DE330
-    const StatRow pursuit[] = {
+    const std::vector<StatRow> pursuit = {
         {1, 0x4D64888D, "Pursuit Duration", g_res.length, 0},
         {0, 0xA999F6E2, "Damaged Police Vehicles", float(g_res.copsDamaged), 0},
         {0, 0x23F6E732, "Immobilized Police Vehicles", float(g_res.copsDestroyed), 0},
@@ -693,7 +712,7 @@ void FillResults() {
         {0, 0xB7DFFF96, "Unserved Infractions", float(unserved), 0},
     };
     const unsigned bits = g_res.infractionBits;
-    const StatRow infractions[] = {
+    const std::vector<StatRow> infractions = {
         {5, 0x4B0FF103, "Speeding", 0, (bits & INF_SPEEDING) != 0},
         {5, 0x8EC1A6EC, "Excessive Speeding", 0, (bits & INF_EXCESSIVE_SPEEDING) != 0},
         {5, 0x370F331D, "Reckless Driving", 0, (bits & INF_RECKLESS) != 0},
@@ -703,8 +722,12 @@ void FillResults() {
         {5, 0x2B1DE2A9, "Resisting Arrest", 0, (bits & INF_RESISTING) != 0},
         {5, 0xB0EF5C12, "Driving off Roadway", 0, (bits & INF_OFF_ROAD) != 0},
     };
-    const StatRow* rows = g_resInfractions ? infractions : pursuit;
-    const int count = g_resInfractions ? 8 : 7;
+    return g_resInfractions ? infractions : pursuit;
+}
+void FillResults() {
+    auto F = [](uint32_t h) { return mwfe::Find(g_resPkg, h); };
+    const std::vector<StatRow> rows = ResultRows();
+    const int count = int(rows.size());
     for (int i = 0; i < 9; ++i) PrintRow(i, i < count ? &rows[i] : nullptr);
     mwfe::Printf(F(0x2D691760), "%s", g_resInfractions ? mwfe::Str(0xFB415E78, "INFRACTIONS") : mwfe::Str(0xFEA872D4, "PURSUIT"));
     mwfe::Printf(F(0xC6BE1C1F), "%s", g_resInfractions ? mwfe::Str(0x7448870B, "Pursuit") : mwfe::Str(0xAEAEB62F, "Infractions"));
@@ -832,6 +855,32 @@ void FillTicket() {
     mwfe::Send(pk, FOCUS, F(0xB8A7C6CD));   // the cash button has the focus
 }
 
+// NF25: the results and ticket pages without MW's screens (same rows, values and flow; U2 adaptation for missing data).
+void DrawOwnPage() {
+    std::vector<customhud::PageRow> out;
+    char v[32];
+    if (g_ticketOn) {
+        auto row = [&](const char* label, int value) { FormatThousands(v, sizeof(v), value); out.push_back({label, v}); };
+        row("Infractions", g_ticket.count);
+        row("Fines", g_ticket.cost);
+        row("Unserved infractions", g_ticket.unservedCount);
+        row("Unserved fines", g_ticket.unservedCost);
+        row("Total", g_ticket.cost + g_ticket.unservedCost);
+        row("Your cash", g_ticket.cash);
+        customhud::DrawPage("TICKET", true, out, "ENTER: PAY WITH CASH");
+        return;
+    }
+    for (const StatRow& r : ResultRows()) {
+        if (r.type == 5) { out.push_back({r.fallback, "", r.state == 1}); continue; }
+        if (r.type == 1) MwTime(v, sizeof(v), r.value);
+        else FormatThousands(v, sizeof(v), int(r.value));
+        out.push_back({r.fallback, v});
+    }
+    if (!g_resInfractions) { FormatThousands(v, sizeof(v), g_res.bounty); out.push_back({"Bounty", v}); }
+    customhud::DrawPage(g_resInfractions ? "INFRACTIONS" : g_res.busted ? "BUSTED" : "ESCAPED", g_res.busted, out,
+                        g_resInfractions ? "2: PURSUIT    ENTER: CONTINUE" : "2: INFRACTIONS    ENTER: CONTINUE");
+}
+
 // Which MW screen is up (only that one runs its scripts and gets events, as in MW).
 void SyncActive() {
     const bool page = g_resLeft > 0 && g_resDelay <= 0;
@@ -847,23 +896,33 @@ void Draw(const State& s, float dt) {
     if (g_ticketOn) {
         SyncActive();
         mwfe::Update(dt);
+        if (g_noArt) { overlay::Rect(0, 0, overlay::Width(), overlay::Height(), overlay::RGBA(0, 0, 0, 150)); DrawOwnPage(); }
+        mwfe::SetU2Colours(s.custom || s.u2Colours);   // the summary pages follow the HUD's colours (user 2026-12-24)
         mwfe::DrawPackage(g_ticketPkg, 0);   // the screen has its own dark backing
+        mwfe::SetU2Colours(false);
         return;
     }
     if (g_bustLeft > 0 || g_resLeft > 0 || g_resDelay > 0) {   // end of pursuit screens take over
         SyncActive();
         mwfe::Update(dt);
-        if (g_bustLeft > 0) { g_bustLeft -= dt; mwfe::DrawPackage(g_bustPkg, 0); }
+        if (g_bustLeft > 0) {
+            g_bustLeft -= dt;
+            if (g_noArt) customhud::DrawBusted();
+            mwfe::DrawPackage(g_bustPkg, 0);
+        }
         if (g_resDelay > 0) {
             g_resDelay -= dt;
-            if (g_resDelay <= 0 && g_resPkg >= 0) { BeginResults(); Log("mw hud: results page shown"); }
+            if (g_resDelay <= 0 && (g_resPkg >= 0 || g_noArt)) { BeginResults(); Log("mw hud: results page shown"); }
         } else if (g_resLeft > 0) {   // stays until Continue
             overlay::Rect(0, 0, overlay::Width(), overlay::Height(), overlay::RGBA(0, 0, 0, 150));   // MW dims the game
             if (g_rewardsOn) {   // MW 0x5A7D20 on C98356BA: the icon's APPEAR has played -> its POS script
                 Obj* icon = mwfe::Find(g_rewardPkg, 0x14564FB9);
                 if (mwfe::IsScript(icon, APPEAR) && mwfe::ScriptDone(icon)) mwfe::SetScript(icon, g_rewardPos);
             }
+            if (g_noArt) DrawOwnPage();
+            mwfe::SetU2Colours(s.custom || s.u2Colours);   // as the ticket
             mwfe::DrawPackage(g_rewardsOn ? g_rewardPkg : g_resPkg, 0);
+            mwfe::SetU2Colours(false);
         }
         return;
     }
@@ -894,7 +953,8 @@ void Draw(const State& s, float dt) {
     // ring; measured at 1080p U2's ring band spans 1.01..1.15 x MinimapRadius, the arcs were drawn on it at 1.03..1.10 and
     // covered the blips pinned at the rim: x1.16 put them at 1.20..1.28, where the tip of U2's orange direction arrow, 1.26 x,
     // still reached into them; since B113 1.28..1.37, as the custom HUD's gauge)
-    // NF21 ([HUD] MW_HUD = 0): MW's heat meter, board, Cost to State, infractions and message have run above (their
+    mwfe::SetU2Colours(s.u2Colours && !s.custom);   // GitHub issue 4: the widgets below, not the results / ticket pages
+    // NF21 ([HUD] MostWantedLayout = 0): MW's heat meter, board, Cost to State, infractions and message have run above (their
     // state feeds the custom HUD) but are not drawn; the custom HUD (customhud.cpp) draws them instead. The radar
     // detector and the Speedbreaker meters stay MW's.
     if (!s.custom) {
@@ -904,7 +964,10 @@ void Draw(const State& s, float dt) {
         Obj* roots[] = {bBar, bCool, bCounts, bTop};
         int anchors[] = {0, 0, 0, 1};
         float down[] = {0, 0, 0, 72.0f};   // the timer/bounty panel goes below U2's Bank box, which holds MW's spot
-        mwfe::Draw(roots, anchors, down, 4);
+        mwfe::SetU2Colours(s.u2Colours, true);   // the BUSTED / EVADE bar: amber -> U2's lime, evade green -> blue (user 2026-12-24)
+        mwfe::Draw(roots, anchors, down, 1);
+        mwfe::SetU2Colours(s.u2Colours);
+        mwfe::Draw(roots + 1, anchors + 1, down + 1, 3);
         // B104: MW's Cost to State box in MW's right-hand group (5D0101F1 / 5C7A5C8A: MW 221,38 on the 640x480 screen,
         // right anchor). U2 adaptation: 30 units higher than MW's place, because the mod's Speedbreaker bar (NF14, above
         // U2's N2O arc, where MW has no gauge) covered its value there (hidden test 2026-12-01)
@@ -937,22 +1000,10 @@ void Draw(const State& s, float dt) {
     // the length of BCBFCC87 / 5B0D9106)
     const float sbAlpha = g_sbFaded ? fmaxf(0.0f, 1.0f - g_sbFadeT / 0.6f) : fminf(1.0f, g_sbFadeT / 0.6f);
     if (s.speedbreaker >= 0.0f && sbAlpha > 0.0f && !s.custom) {   // NF21: the custom HUD draws its own meter
-        // NF14: MW has it round its tach (bottom right). U2 adaptation (user 2026-11-02, drawn on a 1080p screenshot after the
-        // 2026-11-01 band round the speedometer): a straight bar just above U2's N2O arc, MW's stopwatch icon at its right
-        // end; MW's arc art spans 175 degrees and can't take that shape, so the bar is drawn in MW's multi-image colour
-        // (255,195,115) and fills from the icon end, as the band did. Placed in U2 HUD units on U2's right side (u2hud), so
-        // it stays on the speedometer at any resolution. User's box at 1080p: x 1590..1850, y 648..673 = U2 units
-        // 161..277 x 48..59; icon circle centre (1882,614) = (291,33).
-        const float bx0 = u2hud::X(u2hud::kTachX - 56.0f, u2hud::TACH), bx1 = u2hud::X(u2hud::kTachX + 60.0f, u2hud::TACH);
-        const float by1 = u2hud::Y(u2hud::kN2OTop - 7.5f, u2hud::TACH), by0 = by1 - 11.0f * u2hud::ScaleY();
-        const float fill = s.speedbreaker < 0 ? 0.0f : s.speedbreaker > 1 ? 1.0f : s.speedbreaker;
-        const float fx = bx1 - (bx1 - bx0) * fill;
-        overlay::Rect(bx0, by0, fx - bx0, by1 - by0, overlay::RGBA(70, 55, 35, int(150 * sbAlpha)));
-        overlay::Rect(fx, by0, bx1 - fx, by1 - by0, overlay::RGBA(255, 195, 115, int(235 * sbAlpha)));
-        // MW's icon with its arrow (centre ~287,75 on MW's screen, measured), up and right of the bar's right end, unmirrored
-        // so its arrow points down-left at the bar (user's drawing)
-        Obj* icon[] = {sbIcon};
-        if (sbAlpha >= 1.0f) mwfe::DrawPlaced(icon, 1, 287.0f, 75.0f, u2hud::X(u2hud::kTachX + 74.0f, u2hud::TACH), u2hud::Y(33.0f, u2hud::TACH), 1.0f);
+        // NF14: MW has it round its tach (bottom right). U2 adaptation: a straight bar just above U2's N2O arc (user
+        // 2026-11-02), since 2026-12-24 the custom HUD's framed meter with its pointed end and MW's watch upscaled (user: "make
+        // the speedbreaker in the MW Hud look like the prettier version in the U2 Hud"), in MW's multi-image colour
+        customhud::DrawSpeedbreaker(s.speedbreaker, sbAlpha, mwfe::U2Colour(overlay::RGBA(255, 195, 115)));
     }
     if (sbCentre && !mwfe::IsScript(sbCentre, INIT)) {   // MW's centred meter, at MW's own place (screen centre anchor)
         Obj* c[] = {sbCentre};
@@ -967,6 +1018,7 @@ void Draw(const State& s, float dt) {
     // font and the custom HUD's colours (lime name, orange bounty line); other messages are the custom HUD's own
     mwfe::SetGameFont(mText, s.custom ? overlay::RGBA(202, 244, 138) : 0, s.custom ? overlay::RGBA(207, 128, 48) : 0);
     if (!s.custom || g_msgCop) mwfe::Draw(mid, ma, md, 1);
+    mwfe::SetU2Colours(false);
     if (g_ctsShotAt > 0 && g_clock >= g_ctsShotAt) { g_ctsShotAt = -1; overlay::RequestShot(g_ctsShotPath); }
     // -bgtest -shots: a frame 1 s after an infraction is added, the list up (up to 4, scripts\shot_infr_NN.bmp)
     if (g_infrShotAt > 0 && g_clock >= g_infrShotAt) {
@@ -1031,6 +1083,7 @@ void Message(const char* text, uint32_t script) {
     g_msgText = text ? text : "";
     g_msgAt = g_clock;
     g_msgCop = false;
+    g_msgSeconds = 3.2f;
     Ensure(mIcon, HIDE);
     g_messageOn = true;
 }
@@ -1054,7 +1107,8 @@ void CopDestroyed(const char* vehicle, int bounty) {
     mwfe::Printf(mText, "%s", fmt.c_str());
     g_msgText = fmt;
     g_msgAt = g_clock;
-    g_msgCop = true;
+    g_msgSeconds = 2.4f;
+    g_msgCop = !g_noArt;   // NF25: without MW's widget the custom HUD draws this message too
     static int copShots = 0;   // -bgtest -shots: the message mid-animation (NF21 font check)
     if (copShots < 3 && strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-shots")) {
         sprintf_s(g_ctsShotPath, "scripts\\shot_copmsg_%02d.bmp", copShots++);
@@ -1070,7 +1124,7 @@ const char* Str(uint32_t hash) { return mwfe::Str(hash, ""); }
 // MW's arrest scenes create BUSTED_OVERLAY.fng from their global action at the start (event script 0x3B811:
 // ActionGlobal "create" BUSTED_OVERLAY.fng, FLASHTRIGGER); it stays up for the scene.
 void ShowBusted(float seconds) {
-    if (!g_ready || g_bustPkg < 0) return;
+    if (!g_ready || (g_bustPkg < 0 && !g_noArt)) return;
     mwfe::Restart(g_bustPkg);
     mwfe::SetScript(mwfe::Find(g_bustPkg, 0x4BF13DF1), 0x02C856ED);   // FLASH
     g_bustLeft = seconds;
@@ -1090,7 +1144,10 @@ bool CostToStateShown(int& value, float& sinceChange) {
     sinceChange = float(g_clock - g_ctsChangeAt);
     return g_ctsOn;
 }
-float HudAlpha() { return g_sbFaded ? fmaxf(0.0f, 1.0f - g_sbFadeT / 0.6f) : fminf(1.0f, g_sbFadeT / 0.6f); }
+float HudAlpha() {
+    if (g_noArt) return 1.0f;   // NF25: MW's centred Speedbreaker meter isn't there, so this HUD (with its meter) stays
+    return g_sbFaded ? fmaxf(0.0f, 1.0f - g_sbFadeT / 0.6f) : fminf(1.0f, g_sbFadeT / 0.6f);
+}
 std::vector<InfractionLine> RecentInfractions(float maxAge) {
     std::vector<InfractionLine> out;
     for (const InfrLog& l : g_infrLog)
@@ -1099,7 +1156,7 @@ std::vector<InfractionLine> RecentInfractions(float maxAge) {
 }
 
 void ShowResults(const Results& r) {
-    if (!g_ready || g_resPkg < 0) return;
+    if (!g_ready || (g_resPkg < 0 && !g_noArt)) return;
     g_res = r;
     g_rewardsOn = g_resInfractions = false; g_rewardItem = -1; g_rewardSum = 0; g_rewardsDone = false;
     g_resDelay = g_bustLeft > 0 ? g_bustLeft : 0.01f;   // after the bust camera
@@ -1119,7 +1176,7 @@ bool ToggleResultsInfractions() {
 
 void SetTicket(const Ticket& t) {
     g_ticket = t;
-    g_ticketPending = g_ready && g_ticketPkg >= 0;
+    g_ticketPending = g_ready && (g_ticketPkg >= 0 || g_noArt);
 }
 
 bool CloseResults() {

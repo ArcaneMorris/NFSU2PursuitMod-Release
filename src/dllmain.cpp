@@ -324,9 +324,15 @@ void __cdecl FrameHook() {
         if (haveMW && g_cfg.speedbreaker) speedbreaker::Init(g_mwDir, g_cfg.musicVolume);
         if (haveMW) visualtreatment::Init(g_mwDir);   // P16 / NF3 / NF14 screen treatment
         if (haveMW && g_cfg.mwHud) mwhud::Init(g_mwDir);
+        if (g_cfg.mwHud) {   // NF25: does nothing when MW's screens loaded
+            char icons[MAX_PATH];
+            sprintf_s(icons, "%sNFSU2Pursuit\\MWIcons.bin", g_dir);
+            mwhud::InitWithoutArt(icons);
+        }
         if (haveMW) pursuit::SetMwDir(g_mwDir);
         if (haveMW) rbprops::Init(g_mwDir, g_cfg.musicVolume);   // NF6 tyre sounds
         if (haveMW) collisionaudio::Init(g_mwDir);                // NF16 MW collision audio (smackables)
+        if (!haveMW) g_cfg.chatter = false;   // NF25: no police radio without MW (as CopChatter = 0: the two fixed lines show as text)
         if (haveMW && g_cfg.chatter && !chatter::Init(g_mwDir, g_cfg.chatterVolume)) g_cfg.chatter = false;
         if (g_cfg.chatter) nativespeech::Init(g_mwDir, pursuit::NativeLine);   // P9: MW speech director (roadblock flow)
         nativespeech::SetForce911Callback(pursuit::Force911);                 // B26

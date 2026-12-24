@@ -97,11 +97,11 @@ void ThousandsLL(char* b, size_t n, long long v) {
     b[o] = 0;
 }
 
-// An MW icon tinted (MW's own art, from the user's MW install), or a plain mark if it isn't loaded.
+// An MW icon tinted (MW's own art, from the user's MW install or, without one, scripts\NFSU2Pursuit\MWIcons.bin: NF25).
 void Icon(const char* tex, float cx, float cy, float size, DWORD c) {
     const int id = mwfe::TextureId(tex);
     const float h = size * 0.5f;
-    if (!id) { overlay::Rect(cx - h * 0.6f, cy - h * 0.6f, h * 1.2f, h * 1.2f, c); return; }
+    if (!id) return;
     const float xs[4] = {cx - h, cx + h, cx + h, cx - h}, ys[4] = {cy - h, cy - h, cy + h, cy + h};
     const overlay::QuadUV uv[4] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
     overlay::TexQuad(id, xs, ys, uv, c);
@@ -272,18 +272,18 @@ void Minimap(const mwhud::State& s) {
 // like the heat gauge in its colours, an arrow tip; MW's stopwatch at a higher resolution): framed bar filling from the
 // stopwatch towards its pointed left end. The stopwatch is MW's Persuit_Icon (32x32), upscaled (user, live63: "increase
 // resolution" = upscale, not a redrawn icon); MW's Shift_Up_Icon arrow beside it is left out (user). Hidden while the Speedbreaker runs, as MW fades its HUD (g_a); MW's centred meter then shows as before.
-void SpeedbreakerMeter(const mwhud::State& s) {
-    if (s.speedbreaker < 0.0f) return;
+void SpeedbreakerMeter(float charge, DWORD colour) {
+    if (charge < 0.0f) return;
     const float k = g_k, edge = 1.6f * k;
     const float x0 = u2hud::X(u2hud::kTachX - 56.0f, u2hud::TACH), x1 = u2hud::X(u2hud::kTachX + 60.0f, u2hud::TACH);
     const float y1 = u2hud::Y(u2hud::kN2OTop - 7.5f, u2hud::TACH), y0 = y1 - 6.0f * k, ym = (y0 + y1) * 0.5f;
     const float tipW = 6.0f * k, hh = (y1 - y0) * 0.5f;
-    const DWORD black = A(RGBA(0, 0, 0, 220), 1), dark = A(RGBA(40, 40, 40, 200), 1), fillc = A(kLime, 1);
+    const DWORD black = A(RGBA(0, 0, 0, 220), 1), dark = A(RGBA(40, 40, 40, 200), 1), fillc = A(colour, 1);
     overlay::Rect(x0, y0 - edge, x1 - x0 + edge, y1 - y0 + 2 * edge, black);
     overlay::Tri(x0, y0 - edge, x0, y1 + edge, x0 - tipW - 1.6f * edge, ym, black);
     overlay::Rect(x0, y0, x1 - x0, y1 - y0, dark);
     overlay::Tri(x0, y0, x0, y1, x0 - tipW, ym, dark);
-    const float fill = fminf(1.0f, fmaxf(0.0f, s.speedbreaker));
+    const float fill = fminf(1.0f, fmaxf(0.0f, charge));
     const float fx = x1 - (x1 - x0 + tipW) * fill;   // the tip is the last part to fill
     if (fill > 0.0f) {
         if (fx >= x0) overlay::Rect(fx, y0, x1 - fx, y1 - y0, fillc);
@@ -376,7 +376,7 @@ void Draw(const mwhud::State& s) {
     if (s.pursuit) Board(s);
     Centre(s);
     CostToState();
-    SpeedbreakerMeter(s);
+    SpeedbreakerMeter(s.speedbreaker, kLime);
     Infractions();
     // -bgtest -shots: frames of the custom HUD 6 s and 20 s into each of the first pursuits
     static float lastTime = 0;
@@ -415,6 +415,56 @@ void Draw(const mwhud::State& s) {
         }
         ctsPrev = on ? since : 0.0f;
     }
+}
+
+// NF25: the pages MW's PostRace_Pursuit / Infractions screens show, drawn by the mod when MW isn't installed.
+void DrawPage(const char* title, bool alert, const std::vector<PageRow>& rows, const char* footer) {
+    g_a = 1.0f;
+    g_k = u2hud::ScaleY() * kSize;
+    const float k = g_k, W = overlay::Width(), H = overlay::Height(), w = 230 * k, rowH = 16 * k;
+    const float h = 44 * k + rowH * float(rows.size()) + 24 * k, x = (W - w) * 0.5f, y = (H - h) * 0.5f;
+    const DWORD accent = alert ? kOrange : kLime;
+    overlay::Rect(x, y, w, h, RGBA(0, 0, 0, 190));
+    overlay::Rect(x, y, w, 2 * k, accent);
+    overlay::Rect(x, y + h - 2 * k, w, 2 * k, accent);
+    T(x + 12 * k, y + 13 * k, 13.0f, accent, overlay::LEFT, title);
+    float ry = y + 40 * k;
+    for (size_t i = 0; i < rows.size(); ++i, ry += rowH) {
+        if (i % 2 == 0) overlay::Rect(x + 6 * k, ry - 3.5f * k, w - 12 * k, rowH, RGBA(255, 255, 255, 14));
+        T(x + 12 * k, ry + 1 * k, 7.0f, kSilver, overlay::LEFT, rows[i].label.c_str());
+        if (rows[i].mark < 0) { T(x + w - 12 * k, ry + 0.5f * k, 8.0f, kLime, overlay::RIGHT, rows[i].value.c_str()); continue; }
+        const float b = 8 * k, bx = x + w - 12 * k - b, e = 1.0f * k;
+        const DWORD c = rows[i].mark ? kOrange : RGBA(120, 120, 120);
+        overlay::Rect(bx, ry, b, e, c); overlay::Rect(bx, ry + b - e, b, e, c);
+        overlay::Rect(bx, ry, e, b, c); overlay::Rect(bx + b - e, ry, e, b, c);
+        if (rows[i].mark) overlay::Rect(bx + 2 * k, ry + 2 * k, b - 4 * k, b - 4 * k, c);
+    }
+    T(x + w - 12 * k, y + h - 15 * k, 6.0f, kWhite, overlay::RIGHT, footer);
+}
+void DrawBusted() {
+    g_a = 1.0f;
+    g_k = u2hud::ScaleY() * kSize;
+    const float W = overlay::Width(), H = overlay::Height(), h = 34 * g_k, y = H * 0.80f;
+    overlay::Rect(0, y, W, h, RGBA(0, 0, 0, 130));
+    T(W * 0.5f, y + 8 * g_k, 18.0f, kOrange, overlay::CENTER, "BUSTED");
+}
+void DrawSpeedbreaker(float charge, float alpha, unsigned long colour) {
+    g_a = alpha;
+    g_k = u2hud::ScaleY() * kSize;
+    SpeedbreakerMeter(charge, colour);
+}
+
+void DrawShopHeat(int stage, const int leds[10], float x, float y) {
+    g_a = 1.0f;
+    g_k = u2hud::ScaleY() * kSize;
+    const float k = g_k, sw = 5 * k, sh = 10 * k, gap = 1.6f * k, w = 10 * sw + 9 * gap, x0 = x - w * 0.5f;
+    overlay::Rect(x0 - 6 * k, y - 17 * k, w + 12 * k, 34 * k, RGBA(0, 0, 0, 150));
+    char b[8];
+    sprintf_s(b, "x%d", stage);
+    T(x0, y - 12 * k, 6.0f, kSilver, overlay::LEFT, "HEAT");
+    T(x0 + w, y - 13 * k, 8.0f, kLime, overlay::RIGHT, b);
+    for (int i = 0; i < 10; ++i)
+        overlay::Rect(x0 + i * (sw + gap), y + 1 * k, sw, sh, leds[i] == 2 ? kLime : leds[i] == 1 ? kBlue : RGBA(60, 60, 60));
 }
 
 }  // namespace customhud

@@ -33,7 +33,8 @@ struct State {
     bool ctsPursuit = false;     // a pursuit (or its cooldown) that isn't bailed
     int ctsPursuitId = 0;        // changes with every new pursuit
     int costToState = 0;         // CalcTotalCostToState
-    bool custom = false;         // NF21: [HUD] MW_HUD = 0: MW's widgets keep running but the mod's custom HUD draws them
+    bool u2Colours = false;      // GitHub issue 4: MW's widgets in U2's green (mwfe::SetU2Colours)
+    bool custom = false;         // NF21: [HUD] MostWantedLayout = 0: MW's widgets keep running but the mod's custom HUD draws them
 };
 
 bool Init(const char* mwDir);   // loads HUD_SingleRace.fng from MW; false if MW's files are not there
@@ -43,6 +44,10 @@ bool Init(const char* mwDir);   // loads HUD_SingleRace.fng from MW; false if MW
 void DrawShopHeat(float current, float preview, float pivotX, float pivotY, float x, float y, float scale, float dt);
 bool ShopHeatReady();
 bool Ready();
+// NF25 (user 2026-12-24, "Make it optional"): no Most Wanted install. The HUD state runs as ever, without MW's screens:
+// the custom HUD (customhud.cpp) draws it, with MW's icons (shipped) and its own results and ticket pages (missing-data adaptation).
+void InitWithoutArt(const char* iconPack);   // iconPack: MW's icons shipped with the mod (mwfe::LoadIconPack)
+bool HasArt();   // MW's own screens and icons are loaded
 void Draw(const State& s, float dt);
 
 // MW's infraction bits (speed.exe 0x6460xx): the line shown is MW's own name for it.
