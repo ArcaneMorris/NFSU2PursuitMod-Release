@@ -30,6 +30,7 @@
 #include "mw_carfragments.h"
 #include <math.h>
 #include <algorithm>
+#include <map>
 
 void Log(const char* fmt, ...);
 using overlay::RGBA;
@@ -572,7 +573,7 @@ int g_carReacts = 0;   // B96: car contacts that reacted this second (1 s log)
 
 // RigidBody::ResolveObjectCollision for piece a against piece b (car: b == nullptr, c = the car), from
 // FindIntersection's result: normal n from b to a, point pt, depth = -mOverlap, aIntoB = PenetratesOther
-void Resolve(Body& a, Body* b, const Car* c, const Vec3& n, const Vec3& pt0, float depth, bool aIntoB,
+void Resolve(Body& a, Body* b, Car* c, const Vec3& n, const Vec3& pt0, float depth, bool aIntoB,
              void (*addCarVel)(void*, const Vec3&)) {
     if (depth <= 1e-6f) return;   // Separate: overlap <= Epsilon
     Vec3 pt = pt0;
@@ -647,6 +648,11 @@ void Resolve(Body& a, Body* b, const Car* c, const Vec3& n, const Vec3& pt0, flo
             Log("NF11 pieces: car hits %s (%s %.0f kg%s): car %.1f -> %.1f m/s, piece %.1f m/s, depth %.2f m", a.p->solid, a.p->smackable,
                 a.p->mass, ma.immobile ? ", immobile" : "", Len(c->vel), Len(mb.v), Len(a.v), depth);
         }
+        // B115: the car leaves this contact with its new velocity, as MW's body does; the next contact of the frame
+        // reacts to that. (Until 2026-12-28 every contact saw the frame's first velocity: each one gave the car the full
+        // change again, up to boxes x pieces x 4 steps times, and it was thrown back.)
+        static const bool stale = strstr(GetCommandLineA(), "-dbstalecarvel") != nullptr;   // hidden tests: the old way
+        if (!stale) c->vel = mb.v;
     }
 }
 
@@ -665,7 +671,7 @@ WBox CarBox(const Car& c, const Vec3& delta) {
 
 // RigidBody::OnObjectOverlap: each of a's boxes (set from its pose now: SetCollision) against each of b's (or the car's
 // box), FindIntersection(&geomA, &geomB, &geomA) and ResolveObjectCollision per intersecting pair
-void Objects(Body& a, Body* b, const Car* c, const WBox* carBox, std::vector<WBox>& ba, std::vector<WBox>& bb,
+void Objects(Body& a, Body* b, Car* c, const WBox* carBox, std::vector<WBox>& ba, std::vector<WBox>& bb,
              void (*addCarVel)(void*, const Vec3&)) {
     const int na = a.p->boxes, nb = b ? b->p->boxes : 1;
     for (int i = 0; i < na; ++i) {
@@ -764,6 +770,44 @@ bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, 
             if (Uses(w, kBoxObjects) && BoxBox(w, cb, &hit)) { if (smackable) *smackable = p.smackable; return true; }
     }
     return false;
+}
+
+// B116 (GitHub issue 5): the mod's support circles come from the intact mesh, whether MW's part collides with cars or not.
+// MW's bounds of the water tower (XO_RoseWaterTowerB_1b_DW_00): the legs FRAG01-04 have flags 0x4E (world, objects,
+// ground), the centre pole FRAG10-12 0x4A (no objects), so a car drives through the pole. A support counts when one of
+// the pieces' object boxes reaches car height (0.3-1.7 m over the base) at its circle; of the 21 breakers' supports only
+// that pole has none.
+bool SupportSolid(const mw::BreakerModel& md, int support) {
+    if (md.pieces <= 0) return true;
+    static std::map<const mw::BreakerModel*, unsigned> cache;   // bit k: support k
+    auto it = cache.find(&md);
+    if (it == cache.end()) {
+        unsigned bits = 0;
+        std::vector<WBox> boxes;
+        for (int i = 0; i < md.pieces; ++i) {
+            const mw::BreakerPiece& p = mw::kBreakerPieces[md.pieceFirst + i];
+            Body b;
+            b.p = &p;
+            memcpy(b.R, p.frame, sizeof b.R);
+            b.x = Vec3{p.frame[9], p.frame[10], p.frame[11] - md.lo[2]};
+            Boxes(b, boxes);
+            for (const WBox& w : boxes) {
+                if (!Uses(w, kBoxObjects)) continue;
+                const Vec3 e{fabsf(w.ax[0].x) * w.h[0] + fabsf(w.ax[1].x) * w.h[1] + fabsf(w.ax[2].x) * w.h[2],
+                             fabsf(w.ax[0].y) * w.h[0] + fabsf(w.ax[1].y) * w.h[1] + fabsf(w.ax[2].y) * w.h[2],
+                             fabsf(w.ax[0].z) * w.h[0] + fabsf(w.ax[1].z) * w.h[1] + fabsf(w.ax[2].z) * w.h[2]};
+                if (w.c.z - e.z > 1.7f || w.c.z + e.z < 0.3f) continue;
+                for (int k = 0; k < md.supports && k < 32; ++k) {
+                    const float* s = md.support[k];
+                    if (fabsf(w.c.x - s[0]) < e.x + s[2] + 0.1f && fabsf(w.c.y - s[1]) < e.y + s[2] + 0.1f) bits |= 1u << k;
+                }
+            }
+        }
+        it = cache.emplace(&md, bits).first;
+        for (int k = 0; k < md.supports && k < 32; ++k)
+            if (!(bits >> k & 1)) Log("B116: %s support %d has no MW box against cars: not solid", md.solid, k);
+    }
+    return support >= 32 || (it->second >> support & 1);
 }
 
 unsigned SpawnBody(int group, const mw::BreakerPiece& p, const float R[9], const Vec3& x, const Vec3& v, const Vec3& w, void* ignoreCar) {
@@ -968,7 +1012,7 @@ int Count(int breaker) {
     return int(std::count_if(g_bodies.begin(), g_bodies.end(), [&](const Body& b) { return b.breaker == breaker; }));
 }
 
-void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, const Vec3&)) {
+void Update(float dt, std::vector<Car> cars, void (*addCarVel)(void*, const Vec3&)) {   // (cars: a copy, B115)
     if (g_bodies.empty()) g_explosions.clear();
     if (g_bodies.empty() || dt <= 0) return;
     // KILL_OFF_SCREEN 8 (smackable): a piece off screen that long goes
@@ -978,6 +1022,8 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
     std::vector<WBox> ba, bb;
     const int steps = std::max(1, std::min(4, int(ceilf(dt * 60.0f))));
     const float h = dt / steps;
+    std::vector<Vec3> move;   // each car's move this frame
+    for (const Car& c : cars) move.push_back(c.vel * dt);
     for (int s = 0; s < steps; ++s) {
         g_time += h;
         // OnBeginFrame
@@ -999,12 +1045,13 @@ void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void*, con
                 if (Len(b.CgWorld() - ca) > a.p->radius + b.p->radius + 1.0f) continue;
                 Objects(a, &b, nullptr, nullptr, ba, bb, addCarVel);
             }
-            for (const Car& c : cars) {
+            for (size_t k = 0; k < cars.size(); ++k) {
+                Car& c = cars[k];
                 if (c.car == a.ignoreCar) continue;
                 if (Len(c.pos - ca) > a.p->radius + 4.0f) continue;
                 // mDelta: U2 moves the car once a frame, so its move since the last step is the frame's (vel x dt) in the
                 // first step and none in the others (U2 adaptation: the car's per-frame position, not MW's per-step)
-                const WBox cb = CarBox(c, s == 0 ? c.vel * dt : Vec3{});
+                const WBox cb = CarBox(c, s == 0 ? move[k] : Vec3{});
                 Objects(a, nullptr, &c, &cb, ba, bb, addCarVel);
             }
         }

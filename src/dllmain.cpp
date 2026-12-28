@@ -58,6 +58,18 @@ FILE* g_log = nullptr;
 // for a line that mentions an exception, from an unhandled-exception filter (chained to the previous one) and at unload.
 DWORD g_logFlushedAt = 0;
 bool g_logDirty = false;
+// DebugLog = 2 (GitHub issue 5): the short log. Each kind of line (one format string) at most once every 10 s.
+constexpr DWORD kShortLogGap = 10000;
+struct LogKind { const char* fmt; DWORD at; };
+LogKind g_logKinds[4096];
+bool ShortLogSkips(const char* fmt) {
+    if (g_cfg.debugLog != 2) return false;
+    const DWORD now = GetTickCount();
+    LogKind& k = g_logKinds[(DWORD(fmt) >> 2) % 4096];   // (two kinds in one slot: both are written)
+    if (k.fmt == fmt && now - k.at < kShortLogGap) return true;
+    k = {fmt, now};
+    return false;
+}
 LPTOP_LEVEL_EXCEPTION_FILTER g_prevCrashFilter = nullptr;
 LONG WINAPI CrashFlushLog(EXCEPTION_POINTERS* e) {
     if (g_log) fflush(g_log);
@@ -512,6 +524,16 @@ void Init(HMODULE self) {
     if (Matches(0x4392C5, "e80677ffff") && PatchCall(0x4392C5, reinterpret_cast<void*>(&arrest::SceneCarDriveHook), arrest::SceneCarDriveOriginal()))
         Log("NF11: scene car drive call hooked (original 0x%06X)", *arrest::SceneCarDriveOriginal());
     else Log("NF11: scene car drive hook unavailable (signature mismatch)");
+    // B114: a breaker moment takes only the player's car, never the opponents of a race (arrest.cpp)
+    if (Matches(0x43B135, "e87677ffff") && Matches(0x437A66, "e825761b00") &&
+        PatchCall(0x43B135, reinterpret_cast<void*>(&arrest::SceneBindHook), arrest::SceneBindOriginal()) &&
+        PatchCall(0x437A66, reinterpret_cast<void*>(&arrest::SceneEndRoutesHook), arrest::SceneEndRoutesOriginal()))
+        Log("B114: scene car binding hooked (originals 0x%06X, 0x%06X)", *arrest::SceneBindOriginal(), *arrest::SceneEndRoutesOriginal());
+    else Log("B114: scene car binding hook unavailable (signature mismatch)");
+    // B120: U2's race-over message for a result it has no text for (0xA074449F "Bad HUD string."): a bust says BUSTED
+    if (Matches(0x4C83B2, "689f4474a052e8") && PatchCall(0x4C83B8, reinterpret_cast<void*>(&pursuit::RaceOverTextHook), pursuit::RaceOverTextOriginal()))
+        Log("B120: race-over message hooked (original 0x%06X)", *pursuit::RaceOverTextOriginal());
+    else Log("B120: race-over message hook unavailable (signature mismatch)");
     // NF17: U2's HUD mask (0x600590's call of 0x600090) is 0 while photo mode is on: U2 hides its whole HUD itself
     photomode::InstallKeyFilter();
     if (Matches(0x600595, "e8f6faffff") &&
@@ -633,7 +655,7 @@ void Log(const char* fmt, ...) {
     va_end(ap);
     sprintf_s(line, "[%02d:%02d:%02d.%03d] %s", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, body);
     testsession::Record(line);
-    if (!g_log) return;
+    if (!g_log || (!strstr(body, "exception") && ShortLogSkips(fmt))) return;
     fprintf(g_log, "%s\n", line);
     g_logDirty = true;
     if (strstr(body, "exception")) { fflush(g_log); g_logDirty = false; g_logFlushedAt = GetTickCount(); return; }

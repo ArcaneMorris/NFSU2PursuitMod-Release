@@ -810,6 +810,60 @@ void __fastcall SceneCarDriveHook(void* scene, void*, int slot, void* anim) {
 }
 unsigned long* SceneCarDriveOriginal() { return &g_origSceneCarDrive; }
 
+// B114 (GitHub issue 5): in a race U2's scene build binds every car with a grid slot (0x432860) to its scene slots
+// 0x827BA8 + 0x14 x i, 0x435F40 takes them all out of the race (driver type 0, sim mode 5, body off) and the end 0x437A00
+// puts them back (0x5F6D50, then 0x5EF090 for the AI racers): the opponents stood still or jumped along the route for
+// each shot. MW's moment turns only the player's car over (EBecomeAICar 0x640120), the others race on. So during a
+// moment only slot 0 (the player, 0x4307F0(0, 1)) stays bound, and 0x5EF090 runs for the human players' cars only
+// (world +0x14 = their count, +0x18 = the end of the AI racers).
+// -dbscenebindall (hidden tests): the old behaviour, to compare.
+DWORD g_origSceneBind = 0x4328B0, g_origSceneEndRoutes = 0x5EF090;
+bool SceneBindAll() { static const bool on = strstr(GetCommandLineA(), "-dbscenebindall") != nullptr; return on; }
+void __fastcall SceneBindHook(void* scene) {
+    reinterpret_cast<void(__fastcall*)(void*)>(g_origSceneBind)(scene);
+    if (g_mo.phase != 1 || SceneBindAll()) return;   // phase 1: MomentTick's build
+    int freed = 0;
+    for (int i = 1; i < 8; ++i) {
+        int* slot = reinterpret_cast<int*>(0x827BA8 + 0x14 * i);
+        if (*slot >= 0) { *slot = -1; ++freed; }
+    }
+    if (freed) Log("NF11 moment scene: %d other racers left out of the scene (B114)", freed);
+}
+unsigned long* SceneBindOriginal() { return &g_origSceneBind; }
+void __fastcall SceneEndRoutesHook(void* self) {
+    int* end = nullptr;
+    int was = 0;
+    if (g_mo.phase == 2 && !SceneBindAll())
+        if (BYTE* world = game::Read<BYTE*>(0x890080)) {
+            end = reinterpret_cast<int*>(world + 0x18);
+            was = *end;
+            *end = *reinterpret_cast<int*>(world + 0x14);
+        }
+    reinterpret_cast<void(__fastcall*)(void*)>(g_origSceneEndRoutes)(self);
+    if (end) *end = was;
+}
+unsigned long* SceneEndRoutesOriginal() { return &g_origSceneEndRoutes; }
+
+// Race gaps for the log: each AI racer's race distance (car +0x8FC) less the player's, with its driver type.
+void LogRaceGaps(const char* when) {
+    if (!game::Read<BYTE>(0x88F2BE)) return;   // no race with route distances
+    BYTE* world = game::Read<BYTE*>(0x890080);
+    void* me = game::PlayerCar();
+    if (!world || !me) return;
+    char line[256] = "";
+    const float mine = game::ReadAt<float>(me, 0x8FC);
+    for (int i = *reinterpret_cast<int*>(world + 0x14), n = 0; i < *reinterpret_cast<int*>(world + 0x18) && n < 7; ++i, ++n) {
+        void* car = *reinterpret_cast<void**>(world + carpool::WorldCarsOffset() + i * 4);
+        if (!car) continue;
+        const game::Vec3 d = game::CarPos(car) - game::CarPos(me);
+        char one[64];
+        sprintf_s(one, " [%+.0f m along, %.0f m away, driver %d]", game::ReadAt<float>(car, 0x8FC) - mine,
+                  sqrtf(d.x * d.x + d.y * d.y), game::CarDriverType(car));
+        strcat_s(line, one);
+    }
+    Log("NF11 moment race gaps (%s): player at %.0f m;%s", when, mine, line);
+}
+
 void MomentTick() {
     if (!g_mo.phase) return;
     __try {
@@ -826,6 +880,7 @@ void MomentTick() {
                 return;
             }
             void* car = game::PlayerCar();
+            LogRaceGaps("shot starts");
             SaveCar(car);   // MW leaves the car where it is: U2's build moves it to the car track's start and stops it
             const int mode = game::ReadAt<int>(car, game::kCarSimMode);
             const int inst = reinterpret_cast<int(__thiscall*)(void*, int, int, int, int)>(0x43B240)(Player(), scene, 0, 0, 0);
@@ -884,7 +939,7 @@ void MomentTick() {
             if (++g_mo.released % 30 == 0)
                 Log("NF11 moment scene: released +%d frames, car %.1f %.1f %.1f sim mode %d driver type %d", g_mo.released, cp.x,
                     cp.y, cp.z, game::ReadAt<int>(car, game::kCarSimMode), game::CarDriverType(car));
-            if (g_mo.released >= 120) g_mo = Moment{};
+            if (g_mo.released >= 120) { LogRaceGaps("120 frames later"); g_mo = Moment{}; }
             return;
         }
         // MW NISActivity::UpdatePlaying: the moment runs until its camera track's length; only the Speedbreaker key ends
@@ -920,6 +975,7 @@ void MomentTick() {
         Log("NF11 moment scene: car released at %.1f %.1f %.1f, %.0f km/h, sim mode %d, driver type %d", g_mo.pos.x, g_mo.pos.y,
             g_mo.pos.z, sqrtf(g_mo.vel.x * g_mo.vel.x + g_mo.vel.y * g_mo.vel.y) * 3.6f, game::ReadAt<int>(car, game::kCarSimMode),
             game::CarDriverType(car));
+        LogRaceGaps("shot ends");
         g_mo.phase = 3; g_mo.released = 0;
     } __except (Filter(GetExceptionInformation(), "moment")) {
         if (g_mo.aiDrive) pursuit::MomentAiEnd("exception");

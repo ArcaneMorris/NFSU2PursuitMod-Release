@@ -34,6 +34,8 @@ void SpawnPieces(int group, int first, int count, float loZ, const Vec3& spot, f
 // the touched piece's MW smackable (P12: its COST_TO_STATE on the player's direct hit).
 bool CarTouches(const mw::BreakerModel& md, const Vec3& spot, float headingDeg, const Car& c, float dt,
                 const char** smackable = nullptr);
+// B116: false for a support MW gives no box against cars (BoundFlags without 0x4): the water tower's centre pole.
+bool SupportSolid(const mw::BreakerModel& md, int support);
 void Clear(int breaker);
 // B28/NF1: one MW smackable car fragment (ESpawnFragment handler 0x63B320): body rows R / position x (the car model frame in
 // the world), velocity v, spin w. ignoreCar: the car it came off (U2 adaptation: the piece code's car is one 4.6 x 1.9 x 1.4 m
@@ -50,7 +52,7 @@ int JointCount(void* car);
 void OnErase(int breaker);   // a spot was deleted: later spots move down one index
 int Count(int breaker);
 // One simulation step for all pieces; `addCarVel` changes a car's velocity on the ground plane.
-void Update(float dt, const std::vector<Car>& cars, void (*addCarVel)(void* car, const Vec3& dv));
+void Update(float dt, std::vector<Car> cars, void (*addCarVel)(void* car, const Vec3& dv));
 // Draws the pieces (overlay world view already set); tex = overlay ids per mw::kBreakerTextures entry.
 void Draw(const int* tex, const float view[16], const float proj[16]);
 

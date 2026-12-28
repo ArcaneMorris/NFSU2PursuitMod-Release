@@ -262,7 +262,7 @@ void Init(const char* mwDir, float volume) {
     }
 }
 
-void Update(float dt, const std::vector<Hitter>& hitters, void (*addCarVel)(void*, const Vec3&)) {
+void Update(float dt, std::vector<Hitter>& hitters, void (*addCarVel)(void*, const Vec3&)) {
     if (dt > 0) SpikeTyres(dt);
     // CARSFX_RoadNoise::ProcessUpdate: side 0 = tyres 0 / 3, side 1 = tyres 1 / 2; the blown transition follows the spike one
     for (int n = 0; n < 2; ++n) {
@@ -278,7 +278,7 @@ void Update(float dt, const std::vector<Hitter>& hitters, void (*addCarVel)(void
         if (p.type == 2) {
             const mw::RoadblockProp& d = Data(2);
             const Vec3 left{-p.fwd.y, p.fwd.x, 0};
-            for (const Hitter& h : hitters) {
+            for (Hitter& h : hitters) {
                 if (fabsf(h.pos.z - p.pos.z) > 4.0f || Len2D(h.pos - p.pos) > 8.0f) continue;
                 const Vec3 ahead = h.heading * 1.9f;
                 const Vec3 pts[3] = {h.pos, h.pos + ahead, h.pos - ahead};
@@ -303,6 +303,7 @@ void Update(float dt, const std::vector<Hitter>& hitters, void (*addCarVel)(void
                 if (h.player && g_playerContact) g_playerContact(p.rb, 2, closing);
                 Log("NF6 sawhorse of roadblock %d hit by %s: %.0f km/h, %.0f into it -> %.0f (car %.0f kg, sawhorse %.0f kg) -> %d pieces",
                     p.rb, h.player ? "the player" : "a cop", Len(h.vel) * 3.6f, closing * 3.6f, closing * keep * 3.6f, h.mass, d.mass, d.pieces);
+                h.vel = h.vel + bestN * (closing * (1.0f - keep));   // B115: the next contact of the frame meets the new speed
                 broke = true;
                 break;
             }

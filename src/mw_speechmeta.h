@@ -102,6 +102,7 @@ const SequenceMeta kSequences[] = {
     {"Setup_DispNoVehDescrip", 225, 50, 20.0f, 20.0f, 0.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, -1, 300.0f, true, false, false, false, false},
     {"AnytimeEvents_Disp911Report", 102, 100, 5.0f, 60.0f, 0.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, -1, 32000.0f, true, false, false, false, false},
     {"Setup_MoreDetails", 232, 50, 15.0f, 20.0f, 0.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, -1, 300.0f, false, false, true, false, false},
+    {"Setup_InitialCallForBU_MS", 205, 50, 5.0f, 20.0f, 0.0f, 0.0f, 2.0f, 0.0f, 550.0f, 0, 10, 1, 300.0f, false, false, true, false, false},
 };
 
 // speechtune (class 0xBC683501) "default"
@@ -116,6 +117,7 @@ constexpr float kPursuitInitDelay = 2.0f;  // +0x74
 constexpr float kRangeForSpotterBranch = 100.0f;  // +0x68
 constexpr float kSpeedDiffForBlowby = 60.0f;  // +0x34
 constexpr float kBlowbyInterval = 10.0f;  // +0x38
+constexpr float kAIRacerProximity = 145.0f;  // +0x44
 constexpr float kMinSpeedConsideredStopped = 5.0f;  // +0x8C
 constexpr float kMinTimeConsideredStopped = 2.0f;  // +0x90
 constexpr int kMinHavocForSuspectBehavior = 200;  // +0x88
@@ -3392,6 +3394,36 @@ const ClipText kClipText[] = {
     {271, 9, "Dispatch, this is Cross. Give me some cover units. I recognize the suspect."},
     {271, 10, "Dispatch, alert my SRU team with this chase and get me another unit on this call."},
     {271, 11, "Dispatch, I love my SRU team in this chase and get me another unit on this call now. Let's go!"},
+    {272, 0, "Dispatch, none of these suspects are stopping. Require immediate backup."},
+    {272, 1, "Uh, dispatch, none of these suspects are stopping. Uh, require immediate backup."},
+    {272, 2, "Dispatch, these guys aren't gonna stop. Send all available units to assist."},
+    {272, 3, "Dispatch, these guys are not stopping. Send all available units to assist. All available units to assist."},
+    {272, 4, "Dispatch, I require all available units to converge on my position."},
+    {272, 5, "Dispatch, I require all available units in my area to converge on my position. Repeat, converge on my position."},
+    {272, 6, "Dispatch requesting immediate assistance. These racers aren't stopping."},
+    {272, 7, "Uh, dispatch requesting immediate assistance. Uh, these guys aren't stopping."},
+    {272, 8, "I'm gonna need cover with these guys."},
+    {272, 9, "I'm gonna need a little cover with these guys. Need a little help out here."},
+    {273, 0, "I need cover for these racers."},
+    {273, 1, "I'm gonna need cover for these racers."},
+    {273, 2, "I got my hands full with these street racers. Send whatever cover you can."},
+    {273, 3, "Send whatever cover you can. I got my hands full with these street racers."},
+    {273, 4, "These guys are ignoring me. Need more units to shut this thing down."},
+    {273, 5, "We're gonna need more units if we wanna shut this thing down. These guys are ignoring me."},
+    {273, 6, "I'm not going to be able to take these racers out on my own."},
+    {273, 7, "I'm not gonna be able to take these racers out on my own."},
+    {273, 8, "I need backup with these Code 6 parties."},
+    {273, 9, "Code 6 parties need backup. Need backup."},
+    {274, 0, "I'm gonna need cover on this car."},
+    {274, 1, "Yeah, we're gonna need cover on this call."},
+    {274, 2, "Yeah, this guy's definitely Code 6. Uh, I could use some backup out here."},
+    {274, 3, "I got a definite Code 6 on this guy. Uh, we can use some backup out here."},
+    {274, 4, "This guy's not stopping. I'm gonna need a hand with him."},
+    {274, 5, "Uh, this guy's not stopping. I need a hand with him."},
+    {274, 6, "Uh, yeah, dispatch. I got our hands full here. Give me some backup."},
+    {274, 7, "Uh, dispatch, my hands are full here. Uh, give me some backup."},
+    {274, 8, "This thing's getting out of hand. 10-85. 10-85."},
+    {274, 9, "This thing's getting way out of hand. 10-85, 10-85."},
     {278, 0, "He's failing to stop. I'm Code 3."},
     {278, 1, "He's not stopping. I'm gonna go Code 3."},
     {278, 2, "He's running. Code 3 pursuit."},

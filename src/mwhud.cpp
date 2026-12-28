@@ -961,6 +961,8 @@ void Draw(const State& s, float dt) {
         Obj* heat[] = {hMasks, hRoot};
         float scale = s.minimapR > 0 ? s.minimapR * 1.43f / (75.5f * overlay::Height() / 480.0f) : 1.0f;
         mwfe::DrawPlaced(heat, 2, -221.1f, 139.27f, s.minimapX, s.minimapY, scale);
+    }
+    if (!s.custom && !s.race) {   // B118: not over U2's position / laps / times board
         Obj* roots[] = {bBar, bCool, bCounts, bTop};
         int anchors[] = {0, 0, 0, 1};
         float down[] = {0, 0, 0, 72.0f};   // the timer/bounty panel goes below U2's Bank box, which holds MW's spot
@@ -989,7 +991,7 @@ void Draw(const State& s, float dt) {
     Obj* left[] = {listUp ? iHeader : nullptr, iShieldFx, iIcons, iTotal, iLines[0], iLines[1], iLines[2], iLines[3]};
     int la[] = {-1, -1, -1, -1, -1, -1, -1, -1};
     float ld[] = {123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f, 123.0f};
-    if (!s.custom) mwfe::Draw(left, la, ld, 8);
+    if (!s.custom && !s.race) mwfe::Draw(left, la, ld, 8);
     if (s.copRadar) {   // top centre, where MW has it (the board takes the place during a pursuit)
         Obj* radar[] = {rBack, rAlt, rGroup};   // NF9: rAlt = the mirror's frame, under the detector group
         int ra[] = {0, 0, 0};
@@ -1017,7 +1019,7 @@ void Draw(const State& s, float dt) {
     // NF21 (user 2026-12-01): a destroyed unit keeps MW's animated message in the custom HUD, only its text in U2's
     // font and the custom HUD's colours (lime name, orange bounty line); other messages are the custom HUD's own
     mwfe::SetGameFont(mText, s.custom ? overlay::RGBA(202, 244, 138) : 0, s.custom ? overlay::RGBA(207, 128, 48) : 0);
-    if (!s.custom || g_msgCop) mwfe::Draw(mid, ma, md, 1);
+    if ((!s.custom || g_msgCop) && (!s.race || s.raceMessage)) mwfe::Draw(mid, ma, md, 1);
     mwfe::SetU2Colours(false);
     if (g_ctsShotAt > 0 && g_clock >= g_ctsShotAt) { g_ctsShotAt = -1; overlay::RequestShot(g_ctsShotPath); }
     // -bgtest -shots: a frame 1 s after an infraction is added, the list up (up to 4, scripts\shot_infr_NN.bmp)

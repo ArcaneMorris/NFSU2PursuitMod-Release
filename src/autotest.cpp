@@ -13,8 +13,10 @@
 #include "overlay.h"
 #include "arrest.h"
 #include "mwhud.h"
+#include "config.h"
 
 void Log(const char* fmt, ...);
+extern Config g_cfg;
 
 namespace autotest {
 namespace {
@@ -643,9 +645,79 @@ void PlayerDumpTick() {
         reinterpret_cast<void(__thiscall*)(void*, unsigned)>(0x5F46A0)(car, 3);
     }
 }
+// -race N (hidden runs, B114): a quick circuit race on U2 track N (4001-4179) with three opponents, started as the menu's
+// Quick Race does (0x53FC20, mode [0x83AAB4] = 0; the mode's settings, 0x14 bytes at 0x83AAC4: +0 players, +1 opponents,
+// +2 difficulty, +8 track, +0xA laps, +0xC direction). -racelaps N (default 2), -raceback: the route's other direction.
+int TestRace() {
+    static const int track = [] { const char* a = strstr(GetCommandLineA(), "-race "); return a ? atoi(a + 6) : 0; }();
+    return track;
+}
+void StartTestRace() {
+    const char* l = strstr(GetCommandLineA(), "-racelaps ");
+    *reinterpret_cast<int*>(0x83AAB4) = 0;
+    BYTE* r = reinterpret_cast<BYTE*>(0x83AAC4);
+    r[0] = 1; r[1] = 3;
+    *reinterpret_cast<WORD*>(r + 8) = WORD(TestRace());
+    *reinterpret_cast<WORD*>(r + 0xA) = WORD(l ? atoi(l + 10) : 2);
+    *reinterpret_cast<DWORD*>(r + 0xC) = strstr(GetCommandLineA(), "-raceback") ? 1 : 0;
+    g_cfg.raceTypes = {0, 1};   // this run only
+    Log("autotest: starting a quick race on track %d (0x53FC20)", TestRace());
+    reinterpret_cast<void(__cdecl*)()>(0x53FC20)();
+}
+// The race's own U2 driver on the player's car (Player::AutoPilotOn, driver type 3), again after a breaker's shot.
+void DriveRace(DWORD now) {
+    static DWORD last = 0;
+    if (game::Read<int>(game::kGameFlowManager) != 6 || !game::PlayerCar()) return;
+    // B118: -escapeafter N / -bustafter N: the outcome N s into the race's pursuit
+    static DWORD since = 0;
+    if (!pursuit::TestPursuitActive()) since = 0;
+    else if (!since) since = now;
+    else {
+        const char* e = strstr(GetCommandLineA(), "-escapeafter ");
+        const char* b = strstr(GetCommandLineA(), "-bustafter ");
+        if (e && now - since > DWORD(atoi(e + 13)) * 1000u) { pursuit::TestForceEscape(); since = 0; }
+        else if (b && now - since > DWORD(atoi(b + 11)) * 1000u) { pursuit::TestForceBust(); since = 0; }
+    }
+    // B120: after a bust U2's race-over screens: a frame every 2 s with the packages up; Enter on the standings, then on
+    // the post-race menu's Restart (or as -racefailkeys gives them)
+    static DWORD failedAt = 0, lastFail = 0; static int failShots = 0;
+    if (!pursuit::TestRaceResult()) failedAt = 0;
+    else {
+        if (!failedAt) { failedAt = lastFail = now; }
+        if (now - lastFail > 2000 && failShots < 30) {
+            lastFail = now;
+            const auto shown = reinterpret_cast<char(__cdecl*)(const char*)>(0x52CF60);
+            const bool results = shown("UI_PostRaceResults.fng") != 0, menu = shown("UI_PostRace.fng") != 0;
+            char name[64]; sprintf_s(name, "scripts\\shot_racefail_%02d.bmp", failShots++);
+            overlay::RequestShot(name);
+            Log("autotest: B120 %s: %.0f s after the finish (result %d), results %d, post-race menu %d, race state %d", name,
+                (now - failedAt) * 0.001f, pursuit::TestRaceResult(), int(results), int(menu), game::Read<int>(game::Read<DWORD>(0x890118)));
+            static int seen = 0;
+            seen = results || menu ? seen + 1 : 0;
+            if (seen >= 3) {   // U2's accept message to the screen (0x55DDA0), as its Enter key sends
+                seen = 0;
+                const char* pkg = menu ? "UI_PostRace.fng" : "UI_PostRaceResults.fng";
+                Log("autotest: B120 accept on %s", pkg);
+                // (the menu's Restart icon, 0x4BEC90: event 10; its career-event part 0x541580 has no event in a quick race)
+                if (menu) reinterpret_cast<void(__thiscall*)(void*, int, int)>(0x5F41E0)(game::Read<void*>(0x8900D8), 10, 0);
+                else reinterpret_cast<void(__cdecl*)(unsigned, const char*)>(0x55DDA0)(0x406415E3, pkg);
+            }
+        }
+        return;
+    }
+    if (arrest::MomentActive()) last = now + 2000;   // the car as the shot leaves it for 3 s
+    if (int(now - last) < 1000) return;
+    const DWORD player = game::Read<DWORD>(game::kPlayersByNumber);
+    if (!player || game::CarDriverType(game::PlayerCar()) == 3) return;
+    last = now;
+    AutoPilotOn(reinterpret_cast<void*>(player));
+    Log("autotest: race driver on (driver %d)", game::CarDriverType(game::PlayerCar()));
+}
+
 // Background runs: keep the player car driving (put on a road once, out of the garage, then driven by the mod) so the
 // pursuit has a moving suspect.
 void KeepDriving(DWORD now) {
+    if (TestRace()) { DriveRace(now); return; }
     static DWORD last = now;
     static bool placed = false;
     float dt = (now - last) / 1000.0f;
@@ -836,7 +908,7 @@ void Tick() {
                     *reinterpret_cast<BYTE*>(0x83AA1C));
                 LoadTestProfile();
                 ArmTestCar();
-                StartCareerFreeRoam();
+                if (TestRace()) StartTestRace(); else StartCareerFreeRoam();
                 g_step = 1;
                 g_t0 = now;
             } else if (now - g_t0 > 12000 && !bgtest::On()) {
@@ -892,7 +964,7 @@ void Tick() {
             static DWORD idleSince = 0;   // background runs: a lost pursuit starts again after 5 s, for more test time
             if (bgtest::On() && !pursuit::TestPursuitActive() && !strstr(GetCommandLineA(), "-norestart")) {   // -norestart: one pursuit only
                 if (!idleSince || arrest::Active()) idleSince = now;   // (not during a bust's arrest scene)
-                else if (now - idleSince > 5000) { Log("autotest: pursuit over, forcing a new one"); pursuit::ForceStart(); pursuit::SetHeat(TestHeat()); idleSince = 0; }
+                else if (now - idleSince > 5000 && !strstr(GetCommandLineA(), "-bustafter ")) { Log("autotest: pursuit over, forcing a new one"); pursuit::ForceStart(); pursuit::SetHeat(TestHeat()); idleSince = 0; }
             } else idleSince = 0;
             break;
         }

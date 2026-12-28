@@ -68,6 +68,8 @@ void __stdcall TrafficHideHook(void* car);
 unsigned long* TrafficHideOriginal();
 void __cdecl HudPassHook();   // NF11: breakers drawn in U2's frame before its HUD (0x5CBADC)
 unsigned long* HudPassOriginal();
+void __cdecl RaceOverTextHook(void* text, unsigned hash);   // B120: U2's race-over message (0x4C83B8)
+unsigned long* RaceOverTextOriginal();
 
 // U2's navigator -> physics copy (detour at 0x5A2A60): pursuit units get MW's AI controls written in first.
 void __fastcall NavBridge(void* self);
@@ -85,6 +87,8 @@ bool HasLightBar(void* car);   // B64: units and roadblock cars
 void ForceStart();
 bool TestPutPlayerOnRoad(float minDist, float maxDist);
 bool TestPursuitActive();
+int TestRaceResult();     // B120: U2's result of the player's race (0 = not finished)
+void TestForceBust();     // a bust now, whatever the bust rules say
 void TestForceEscape();   // the debug menu's forced escape (DB_COOLDOWN, chase state action 3)
 float VtHeat();      // P16 / NF3: MW IPerpetrator::GetHeat (heat level + fraction)
 bool VtPursued();    // MW IsBeingPursued

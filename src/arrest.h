@@ -53,5 +53,11 @@ bool MomentAiDriving();
 // Patched over U2's call 0x4392C5 (0x439240 -> 0x4309D0, the per-frame pose of a scene-bound car)
 void __fastcall SceneCarDriveHook(void* scene, void* edx, int slot, void* anim);
 unsigned long* SceneCarDriveOriginal();
+// B114: a breaker moment takes the player's car only (MW EBecomeAICar). Patched over U2's calls 0x43B135 (0x43B000 ->
+// 0x4328B0, binds every race car to the scene) and 0x437A66 (0x437A00 -> 0x5EF090, the racers put back on the route).
+void __fastcall SceneBindHook(void* scene);
+unsigned long* SceneBindOriginal();
+void __fastcall SceneEndRoutesHook(void* self);
+unsigned long* SceneEndRoutesOriginal();
 
 }  // namespace arrest

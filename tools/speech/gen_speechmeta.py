@@ -50,13 +50,15 @@ SEQUENCES = [   # EVT name -> attributes collection (lower case)
     'Setup_VehicleReport', 'Setup_DispVehDescrip', 'Setup_DispNoVehDescrip',
     # B26 the civilian-hit 911 call: EAXDispatch::Report911 (0x717560) and its completion (0x71EB68 -> 0x71DA50)
     'AnytimeEvents_Disp911Report', 'Setup_MoreDetails',
+    # B117 a race: the first backup call with AI racers near (vt+0x94 0x7185D0)
+    'Setup_InitialCallForBU_MS',
 ]
 # IDX bank indices of those sequences' groups (tools/test/nativespeech_resolve.bat prints them; for the transcript table)
 BANKS = [1, 2, 6, 7, 8, 9, 10, 11, 13, 14, 15, 18, 19, 20, 21, 22, 24, 25, 26, 30, 31, 33, 34, 35, 40, 41, 43, 44, 45,
          49, 50, 51, 52, 56, 57, 58, 59, 60, 70, 71, 72, 73, 74, 75, 76, 77, 78, 85, 86, 87, 92, 93, 94, 98, 99, 100,
          101, 102, 103, 104, 113, 114, 115, 116, 117, 118, 119, 120, 133, 134, 135, 136, 137, 146, 147, 148, 149, 150,
          151, 153, 154, 155, 156, 212, 213, 215, 216, 217, 221, 223, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234,
-         235, 237, 241, 242, 243, 244, 245, 246, 247, 248, 250, 251, 252, 253, 265, 266, 267, 271, 278, 279, 280, 281,
+         235, 237, 241, 242, 243, 244, 245, 246, 247, 248, 250, 251, 252, 253, 265, 266, 267, 271, 272, 273, 274, 278, 279, 280, 281,
          282, 283, 284, 286, 287, 288, 292, 294, 295, 296, 297, 298, 299, 300, 302, 303, 304, 305, 306, 307, 308, 309,
          310, 311, 312, 313, 314, 315, 316, 317, 318, 319, 320, 321, 322, 323, 324, 325, 326, 327, 328, 329, 330, 331,
          332, 333, 334, 335, 336, 337, 338, 339, 340, 341, 342, 343, 344, 350, 351, 352, 353, 357, 358, 359, 360, 364,
@@ -108,6 +110,7 @@ def main():
             'constexpr float kRangeForSpotterBranch = %s;  // +0x68' % fl(tune['RangeForSpotterBranch']),
             'constexpr float kSpeedDiffForBlowby = %s;  // +0x34' % fl(tune['SpeedDiffForBlowby']),
             'constexpr float kBlowbyInterval = %s;  // +0x38' % fl(tune['BlowbyInterval']),
+            'constexpr float kAIRacerProximity = %s;  // +0x44' % fl(tune['AIRacerProximity']),
             'constexpr float kMinSpeedConsideredStopped = %s;  // +0x8C' % fl(tune['MinSpeedConsideredStopped']),
             'constexpr float kMinTimeConsideredStopped = %s;  // +0x90' % fl(tune['MinTimeConsideredStopped']),
             'constexpr int kMinHavocForSuspectBehavior = %d;  // +0x88' % tune['MinHavocForSuspectBehavior'],

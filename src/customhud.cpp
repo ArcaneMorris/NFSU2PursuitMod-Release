@@ -373,11 +373,11 @@ void Draw(const mwhud::State& s) {
     g_k = u2hud::ScaleY() * kSize;
     if (g_a <= 0.0f) return;
     Minimap(s);
-    if (s.pursuit) Board(s);
-    Centre(s);
-    CostToState();
+    if (s.pursuit && !s.race) Board(s);   // B118: a U2 race keeps its own HUD
+    if (!s.race || s.raceMessage) Centre(s);
+    if (!s.race) CostToState();
     SpeedbreakerMeter(s.speedbreaker, kLime);
-    Infractions();
+    if (!s.race) Infractions();
     // -bgtest -shots: frames of the custom HUD 6 s and 20 s into each of the first pursuits
     static float lastTime = 0;
     static int shots = 0;

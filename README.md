@@ -118,15 +118,15 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | Setting | Default | What it does |
 |---|---|---|
 | `Enabled` | 1 | The mod on or off |
-| `DebugLog` | 1 | Writes `NFSU2Pursuit.log`; attach it to bug reports |
-| `RaceTypes` | 0 | Where pursuits can happen: 0 = career free roam |
+| `DebugLog` | 1 | Writes `NFSU2Pursuit.log`: 1 = full (attach it to bug reports), 2 = short, 0 = none |
+| `RaceTypes` | 0 | Where pursuits can happen: 0 = career free roam, 1 = circuit races. For both, write `0, 1`. Getting busted in a race loses it |
 
 **[Hotkeys]**
 
 | Setting | Default | What it does |
 |---|---|---|
 | `ToggleMod` | 120 (F9) | Mod on / off in game |
-| `Speedbreaker` | 71 (G) | Most Wanted's Speedbreaker |
+| `Speedbreaker` | 71 (G) | Most Wanted's Speedbreaker. If G is also your headlights key, try 75 (K) |
 | `Autopilot` | 117 (F6) | Underground 2's autopilot drives your car |
 | `PhotoMode` | 80 (P) | Photo mode on / off: the world stops, the HUD hides and a free camera flies within 100 m of your car. W/A/S/D move, Q/E down / up, arrow keys look, Z/X zoom, Shift faster, Ctrl slower, H hides the help line |
 | `PhotoShot` | 32 (Space) | In photo mode, saves a PNG to the game's `Photos` folder |
@@ -147,6 +147,8 @@ in decimal. Volumes go from 0 to 100; switches are 1 (on) or 0 (off).
 | `CopMass` | 0 | Cop car mass in kg; 0 = Most Wanted's 2200. Underground 2's cars are lighter than Most Wanted's (average 1333 against about 1498), so cops hit harder here; 1958 gives the same weight difference as in Most Wanted |
 | `MwCopRadar` | 1 | Most Wanted's radar detector: pings when a unit is ahead within 300 m |
 | `Speedbreaker` | 1 | Most Wanted's Speedbreaker: the world slows to 1/4 while its charge lasts; it recharges above 100 mph |
+| `ScreenFlash` | 100 | Strength of the screen flash when a chase starts or the heat rises, 0-100; 0 = off |
+| `BustedScene` | 1 | The arrest scene when you are busted; 0 = straight to the results |
 | `MwPursuitCamera` | 1 | The camera swings to a unit for 2 s when a pursuit starts |
 | `CopTrafficCars` | 4 | How many of the ~16 traffic cars are police cruisers |
 | `CopTopSpeedKmh` | 155 | Police top speed at heat 1 (km/h) |
@@ -294,4 +296,5 @@ project, not affiliated with or endorsed by EA.
 - The [nfsmw](https://github.com/dbalatoni13/nfsmw) decompilation project.
 - nlgxzef's [NFSU2 Unlimiter](https://github.com/nlgxzef/NFSU2Unlimiter), a reference for U2's data layouts.
 - ThirteenAG's [Ultimate ASI Loader](https://github.com/ThirteenAG/Ultimate-ASI-Loader).
-- [Wandering-Watcher](https://github.com/Wandering-Watcher) for the new police radio transcripts and the FusionFix report (v0.8.1).
+- [Wandering-Watcher](https://github.com/Wandering-Watcher) for the new police radio transcripts and the FusionFix report (v0.8.1), and for the pursuit breaker reports and new
+  settings (v0.8.5).

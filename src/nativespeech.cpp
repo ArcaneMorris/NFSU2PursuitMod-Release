@@ -342,8 +342,13 @@ void RBApproach(const Speaker* s) { Request_("StaticRoadblock_RBApproach", {uint
 void RBEngage(const Speaker* s, bool f) { Request_("StaticRoadblock_RBEngage", {uint32_t(s->voice), uint32_t(f ? 2 : 1)}, s); }   // vt+0x168 0x719830
 void RBAverted(const Speaker* s) { Request_("StaticRoadblock_RBAverted", {uint32_t(s->voice)}, s); }   // vt+0x170 0x719890
 void CallForRBSub(const Speaker* s) { Request_("StaticRoadblock_CallForRB_sub", {uint32_t(s->voice)}, s); }   // vt+0x174 0x719720
-// vt+0x16C 0x7198C0: second word 1 + controller +0x54 bit 11 (not traced: 0).
-void PursuitApproaching(const Speaker* s) { Request_("StaticRoadblock_PursuitApproaching", {uint32_t(s->voice), 1u}, s); }
+// Controller +0x54 bit 11, set by 0x720DC0 (0x720E94..0x720ED6): the nearest AI racer (list [0x92CE3C]) is within
+// AIRacerProximity (speechtune +0x44, 145 m) of the suspect. 1 + it is the "suspects" word of the lines below (2 = the
+// street-race clips). U2: the race's opponents (World.racerDist; free-roam rivals aren't racing, so they don't count).
+bool g_racerNear = false;
+uint32_t Suspects() { return g_racerNear ? 2u : 1u; }
+// vt+0x16C 0x7198C0.
+void PursuitApproaching(const Speaker* s) { Request_("StaticRoadblock_PursuitApproaching", {uint32_t(s->voice), Suspects()}, s); }
 // 0x7176D0(speaker, 1): {voice, vt+0x78 (2), (1 < 1) + 1, heat word: +0x15C < 2 ? 1 : 8 (+0x15C not traced: 1)}.
 void DispRBUpdate(const Speaker* s) { Request_("StaticRoadblock_DispRBUpdate", {uint32_t(s->voice), 2u, 1u, 1u}, s); }
 // 0x717AE0 on the dispatch speaker (+0xD8): voice 1.
@@ -605,8 +610,11 @@ void Bullhorn(const Speaker* s) { if (VehicleTypeOK()) Request_("Setup_Bullhorn"
 // vt+4 0x716E80: {voice, 1, speaker +0x34 + 1} (+0x34's writer isn't traced: taken as 0).
 void Acknowledge(const Speaker* s) { Request_("Acknowledge", {uint32_t(s->voice), 1u, 1u}, s); }
 // vt+0x94 0x7185D0: Setup_InitialCallForBU_MS {voice} with controller +0x54 bit 11 (an AI racer within AIRacerProximity,
-// 0x720DC0; U2 pursuits have no AI racers: never), else Setup_InitialCallForBU {voice, vt+0x78 (2)}.
-void InitialCallForBU(const Speaker* s) { Request_("Setup_InitialCallForBU", {uint32_t(s->voice), 2u}, s); }
+// 0x720DC0: g_racerNear), else Setup_InitialCallForBU {voice, vt+0x78 (2)}.
+void InitialCallForBU(const Speaker* s) {
+    if (g_racerNear) Request_("Setup_InitialCallForBU_MS", {uint32_t(s->voice)}, s);
+    else Request_("Setup_InitialCallForBU", {uint32_t(s->voice), 2u}, s);
+}
 // 0x7005B0: 1 / 2 / 4 / 0x20 / 0x40 -> 1, 8 -> 2, 0x10 -> 4, else 0.
 uint32_t BackupWord(int p) { return (p == 1 || p == 2 || p == 4 || p == 0x20 || p == 0x40) ? 1u : p == 8 ? 2u : p == 0x10 ? 4u : 0u; }
 void CallForBU(const Speaker* s, int p) { Request_("Backup_CallForBU", {uint32_t(s->voice), 2u, BackupWord(p)}, s); }   // vt+0x98 0x718640
@@ -1001,7 +1009,7 @@ float SinceLastHit() {
     for (const auto& s : g_speakers) if (s.hits > 0 && float(g_now - s.hitAt) < t) t = float(g_now - s.hitAt);
     return t;
 }
-// vt+0x80 0x717DC0: {voice, word, 1 + controller +0x54 bit 11 (0: no AI racers), class mask, callsign}. Word: a hit
+// vt+0x80 0x717DC0: {voice, word, 1 + controller +0x54 bit 11 (Suspects), class mask, callsign}. Word: a hit
 // within 5 s ([0x8B0E5C]) -> 0x10; no infraction (+0x1E8 < 1): high intensity -> 2; else bRandom > 0.5 with +0x14C > 0 ->
 // 4 or +0x150 > 1000 -> 8 (both zeroed by 0x720850 in modes 0 / 1: never); else AttmptVehStp (0x9A), Spotter (0x3A) and
 // 0xB2 never played -> 1, else 2. Infraction 1 / 2 -> intensity, 4 / 0x80 -> 8, 8 -> 0x10, 0x10 / 0x20 -> 4, 0x40 -> 2.
@@ -1020,16 +1028,16 @@ void AttmptVehStp(const Speaker* s) {
     else if (inf == 8) w = 0x10;
     else if (inf == 0x10 || inf == 0x20) w = 4;
     else if (inf == 0x40) w = 2;
-    Request_("Setup_AttmptVehStp", {uint32_t(s->voice), w, 1u, s->classWord, s->callsign}, s);
+    Request_("Setup_AttmptVehStp", {uint32_t(s->voice), w, Suspects(), s->classWord, s->callsign}, s);
 }
 void DispGoAhead() { Speaker d{1, nullptr}; Request_("Setup_DispGoAhead", {1u}, &d); }   // 0x717500 on +0xD8
-void SuspectConfirmed(const Speaker* s) { Request_("Setup_SuspectConfirmed", {uint32_t(s->voice), 1u}, s); }   // vt+0x138 0x718F30
+void SuspectConfirmed(const Speaker* s) { Request_("Setup_SuspectConfirmed", {uint32_t(s->voice), Suspects()}, s); }   // vt+0x138 0x718F30
 void DriverHistory(const Speaker* s) { Request_("AnytimeEvents_DriverHistory", {uint32_t(s->voice), 2u}, s); }   // vt+0x20 0x717020
-void InitPursuit(const Speaker* s) { Request_("Setup_InitPursuit", {uint32_t(s->voice), 1u}, s); }   // vt+0x88 0x718340
+void InitPursuit(const Speaker* s) { Request_("Setup_InitPursuit", {uint32_t(s->voice), Suspects()}, s); }   // vt+0x88 0x718340
 void SpotterWanted(const Speaker* s) { Request_("Setup_SpotterWanted", {uint32_t(s->voice)}, s); }   // vt+0x14C 0x719A90
-void Spotter(const Speaker* s) { Request_("Setup_Spotter", {uint32_t(s->voice), 1u}, s); }   // vt+0x118 0x717FC0
+void Spotter(const Speaker* s) { Request_("Setup_Spotter", {uint32_t(s->voice), Suspects()}, s); }   // vt+0x118 0x717FC0
 void Unit911Reply(const Speaker* s) { Request_("AnytimeEvents_Unit911Reply", {uint32_t(s->voice)}, s); }   // vt+0x120 0x718060
-void SpotterReply(const Speaker* s) { Request_("Setup_SpotterReply", {uint32_t(s->voice), 1u}, s); }   // vt+0x11C 0x718010
+void SpotterReply(const Speaker* s) { Request_("Setup_SpotterReply", {uint32_t(s->voice), Suspects()}, s); }   // vt+0x11C 0x718010
 // vt+0x140 0x7199D0: its own speed (vt+0x68) over 80 ([0x891040]) -> 2, else 1.
 void Spotted(const Speaker* s) { Request_("AnytimeEvents_Spotted", {uint32_t(s->voice), s->speedMph <= 80.0f ? 1u : 2u}, s); }
 void Interrupt(const Speaker* s) { Request_("Interrupts_Interrupt", {uint32_t(s->voice), 1u}, s); }   // vt+0x18 0x716FC0
@@ -1041,8 +1049,8 @@ void Bailout(const Speaker* s, uint32_t w = 1) {
 void FocusChange(const Speaker* s) { Request_("AnytimeEvents_FocusChange", {uint32_t(s->voice), Intensity()}, s); }   // vt+0x13C 0x719060
 void HeatJump(const Speaker* s, uint32_t w) { Request_("AnytimeEvents_HeatJump", {uint32_t(s->voice), w}, s); }   // vt+0x24 0x717050
 void DispJurisShift(uint32_t w) { Speaker d{1, nullptr}; Request_("AnytimeEvents_DispJurisShift", {1u, w}, &d); }   // 0x717820 on +0xD8
-// 0x717190 on +0xD8: {1, 1 + controller +0x54 bit 11 (0)}.
-void DispPursEscGen() { Speaker d{1, nullptr}; Request_("AnytimeEvents_DispPursEscGen", {1u, 1u}, &d); }
+// 0x717190 on +0xD8: {1, 1 + controller +0x54 bit 11}.
+void DispPursEscGen() { Speaker d{1, nullptr}; Request_("AnytimeEvents_DispPursEscGen", {1u, Suspects()}, &d); }
 // 0x701170: the suspect's MW location is known (+0x1A8 zone 1..0x50 from 0x766130, +0x1A4 street from 0x7011E0, written
 // by 0x71D080). U2 adaptation: those read MW's map tables, which U2 doesn't have: never known.
 bool KnownLocation() { return false; }
@@ -1098,8 +1106,8 @@ uint32_t CalcPlayerDirection() {
     if (dir != tracking) { tracking = dir; since = g_now; }
     return g_now - since > 3.0 ? dir : 0u;
 }
-// EAXDispatch::Report911 (0x717560) on +0xD8: {dispatch speaker, infraction, num_suspects 1 + +0x54 bit 11 (no AI
-// racers in U2: 1), encounter 1, direction, location, region, address group}. Location / region from MiscSpeech::
+// EAXDispatch::Report911 (0x717560) on +0xD8: {dispatch speaker, infraction, num_suspects 1 + +0x54 bit 11
+// (Suspects), encounter 1, direction, location, region, address group}. Location / region from MiscSpeech::
 // GetLocation (0x7018C0) of the last known road (+0x1C8), then the player's (+0x1A8, +0x1B0): U2 roads have no MW speech
 // road id, so none (0); direction = last known (+0x1C4, set only with a road id: 0), the player's (+0x1A4 =
 // CalcPlayerDirection), +0x1AC (road id only), else 1 << bRandom(4). Address group: region 1 college town -> 1, 2 / 4
@@ -1113,7 +1121,7 @@ void Report911(uint32_t infraction) {
     uint32_t group = 0x10;            // region 0: the switch's default
     if (RandN(3) == 2) group = 0x10;  // MW's draw, kept for the generator's sequence
     Speaker d{1, nullptr};
-    Request_("AnytimeEvents_Disp911Report", {1u, infraction, 1u, 1u, dir, 0u, 0u, group}, &d);
+    Request_("AnytimeEvents_Disp911Report", {1u, infraction, Suspects(), 1u, dir, 0u, 0u, group}, &d);
 }
 // 0x71DA50: Setup_MoreDetails by the given speaker, else 3 + bRandom(4.0) ([0x8959E4] = 3, ftol 0x7C4B80); returns it.
 int MoreDetails(int speaker) {
@@ -1137,13 +1145,22 @@ void Force911State() {
     if (g_onForce911) g_onForce911();
 }
 // 0x71D080's 911 part (0x71D5F0..0x71D6A1) and its tail (0x71D6A6..0x71D725): no pursuit (+0x138 kInactive), DISP911_ACTIVE
-// clear, cops enabled, free roam (is_Roaming; U2's free roam is always roaming, no D-Day race) and the 911 requirement ->
+// clear, cops enabled and either free roam (is_Roaming) with the 911 requirement, or a race (not roaming; U2's races have
+// none of MW's no-911 / D-Day flags 0x5FBD20 / 0x5FBE70) whose cop lockout (ICopMgr vt+0x38) has between 0 and 20 s
+// ([0x890968], [0x894B64]) left: somebody reports the street race 40 s in ->
 // Report911(IsHighIntensity 0x701510 ? Possible_Wanted 2 : Generic_Speeder 1), every update while it holds (the queued
 // request is refreshed). Then mSmoothedFWRoad = 0.9 x it + 0.1 x the unit linear velocity ([0x899124], [0x890CD4]).
 // U2: the velocity goes to MW's frame as wroad::ToMW (MW x = -y, y = z, z = x).
 void Update911() {
     const World& w = g_world;
-    if (!w.pursuit && !g_disp911 && w.copsEnabled && w.req911) { g_911Preview = false; Report911(HighIntensity() ? 2u : 1u); }
+    const bool wanted = w.racing ? w.lockout > 0.0f && w.lockout < 20.0f : w.req911;
+    static bool raceSaid = false;
+    if (!w.racing || w.lockout <= 0.0f) raceSaid = false;
+    else if (wanted && !raceSaid && !w.pursuit && !g_disp911 && w.copsEnabled) {
+        raceSaid = true;
+        Log("speech: the race is reported (cop lockout %.1f s left, nearest opponent %.0f m, suspects %u)", w.lockout, w.racerDist, Suspects());
+    }
+    if (!w.pursuit && !g_disp911 && w.copsEnabled && wanted) { g_911Preview = false; Report911(HighIntensity() ? 2u : 1u); }
     float v[3] = {-w.playerVel[1], w.playerVel[2], w.playerVel[0]};
     const float L = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     for (int i = 0; i < 3; ++i) g_smFw[i] = g_smFw[i] * 0.9f + (L > 0.0f ? v[i] / L : 0.0f) * 0.1f;
@@ -1456,14 +1473,14 @@ void ExtraCops(const char* name) { Request_(name, {}, nullptr); }
 void RegainVisual(const Speaker* s) { Request_("AnytimeEvents_RegainVisual", {uint32_t(s->voice), Intensity()}, s); }
 // 0x718090: out of mode 0 under TimeConsideredLostNoLOS (speechtune +0x7C) -> Spotted when vt+0x1E4 (+0x3E, units seeing
 // up to this one in 0x720DC0's loop) is not 0, else RegainVisual; longer -> ReInitPursuit {voice, +0x164 at 30 s
-// [0x894D58] ? 2 : 1, 1 + controller +0x54 bit 11 (0)}.
+// [0x894D58] ? 2 : 1, 1 + controller +0x54 bit 11}.
 void ReInitPursuit(const Speaker* s) {
     if (g_gap164 < mwspeech::kTimeConsideredLostNoLOS) {
         if (s->seenUpTo != 0) Spotted(s);
         else RegainVisual(s);
         return;
     }
-    Request_("Setup_ReInitPursuit", {uint32_t(s->voice), 30.0f <= g_gap164 ? 2u : 1u, 1u}, s);
+    Request_("Setup_ReInitPursuit", {uint32_t(s->voice), 30.0f <= g_gap164 ? 2u : 1u, Suspects()}, s);
 }
 // 0x70E570: every request list cleared.
 void ClearRequests() { g_queue.clear(); }
@@ -2546,6 +2563,11 @@ void ControllerTask() {   // the 0.1 s task (0x721560)
         TrackBlowby(s, it->ahead);
         ++i;
     }
+    // 0x720E94..0x720ED6: the racer bit; when it clears a random unit in the pursuit (0x7153B0(0, 0)) says vt+0x13C
+    const bool racerNear = w.racerDist <= mwspeech::kAIRacerProximity;
+    if (g_racerNear && !racerNear) if (Speaker* u = Active(false)) FocusChange(u);
+    if (g_racerNear != racerNear) Log("speech: opponents %s (nearest %.0f m)", racerNear ? "near: several suspects" : "gone: one suspect", w.racerDist);
+    g_racerNear = racerNear;
     int seenSoFar = 0;
     for (const auto& u : w.units) {   // +0x3E (0x720DC0's running count, in the mod's unit order)
         int& n = seenSoFar;

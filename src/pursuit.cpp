@@ -274,6 +274,8 @@ float g_evadeMeter = 0;
 float g_searchTimer = 0;     // MW AIPursuit +0x170 (P10): time since the last search-mode switch
 bool g_forceStop = false;    // NF2: the suspect's car force-stopped after a bust (MW EForceCarStop)
 bool g_engineCut = false, g_garageAfterBust = false;
+double g_raceFailAt = 0;     // B120: when (0 = no bust waiting)
+bool g_raceFailed = false;   // B120: busted in a race: the race is lost, the car stays stopped until it is restarted or left
 int g_nf2GarageStage = 0;
 bool g_engineProbe = false, g_engineProbeDone = false;
 DWORD g_engineProbeAt = 0;
@@ -385,6 +387,7 @@ float g_minDistToTarget = 3.4e38f;
 int g_civiHits = 0;          // towards a 911 call
 double g_lastTrafficHit = -1.0;   // P1: MW AIPerpVehicle::LastTrafficHitTime (perp +0x64, vt+0x54 GetLastTrafficHitTime), -1 = none
 float g_911Left = 0;         // MW perp +0x68: a 911 call's time left (Lifetime911), patrols that see the player engage
+float g_lockout = 0;         // B117: MW ICopMgr +0x58 (0x430D20, vt+0x38): seconds without police left (LockoutCops)
 bool g_911Req = false;       // B26: the 911 requirement met (MW SoundAI +0x14C >= NumCiviHitsFor911), until the report is said
 double g_lastCiviHit = -1000;
 int g_nearMisses = 0;
@@ -658,7 +661,10 @@ void LeavePursuit(const Cop& c, bool destroyed = false) {
 }
 
 bool MwHud() { return g_cfg.mwHud && mwhud::Ready(); }
+bool InRace() { return Read<int>(kRaceType) != 0; }   // 0 = career free roam
 void Center(const char* text, DWORD color, float seconds = 2.5f) {
+    // B118 (user 2026-12-28): no pursuit HUD over U2's race HUD, its messages included; a bust ends the drive, so it shows
+    if (InRace() && strcmp(text, "BUSTED")) { Log("race: message \"%s\" not shown", text); return; }
     if (MwHud()) { mwhud::Message(text); return; }   // MW's own message in the middle of the screen
     g_center = {text, color, g_now + seconds};
 }
@@ -4102,8 +4108,10 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
                 const CarInfo* ci = InfoFor(c.car);
                 if (ci && ci->usable && ci->inWorld && (!actor || c.dist < actor->dist)) actor = &c;
             }
+            if (!g_cfg.bustedScene && !selectedScene) actor = nullptr;   // GitHub issue 5: no scene, results after the message
             if (actor) Release(*actor, true); // restore its traffic driver/physics before scene ownership
-            const bool accepted = arrest::Start(g_heat, actor ? actor->car : nullptr, selectedScene);
+            const bool accepted = (g_cfg.bustedScene || selectedScene) && arrest::Start(g_heat, actor ? actor->car : nullptr, selectedScene);
+            if (!g_cfg.bustedScene && !selectedScene) Log("bust: BustedScene = 0, no arrest scene");
             const arrest::Status status = arrest::GetStatus();
             Log("DB15 integrated arrest: heat=%d scene=%s load-accepted=%d reason=%s", g_heat, status.scene, int(accepted), status.reason);
             // MW AIPursuit::Update at the bust (nfsmw AIPursuit.cpp :1940): every active, undestroyed vehicle of the
@@ -4120,10 +4128,15 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
             float fastest = 0.0f;
             for (auto& c : g_stopShort) { Vec3 v{}; if (BodyVelocity(c.car, &v)) fastest = std::max(fastest, Len(v)); }
             if (!g_stopShort.empty()) Log("bust: %d units on AIGoalStopShort until the arrest scene, fastest %.1f m/s", int(g_stopShort.size()), fastest);
+        } else if (InRace()) {
+            // B118 (user 2026-12-28): the race goes on, so an escape has no results page (it pauses the game): MW's ending
+            // piece plays, then U2's soundtrack comes back. The user's rule; what MW shows there isn't traced.
+            Log("race: escape without the results page");
         } else {
             mwhud::ShowResults(r);
         }
     }
+    if (!busted && InRace()) g_summary.show = false;
     ReleaseAll();
     // MW posts code 0xF at the bust itself (0x700F70): event 54's branch is routed through the playing node's router
     // to a ~10 s ending piece, and its sting follows near the arrest scene's end. (The 2026-10-29 deferral to U2's
@@ -4135,6 +4148,7 @@ void EndPursuit(bool busted, const char* selectedScene = nullptr) {
         g_garageAfterBust = Read<int>(kRaceType) == 0; // U2 adaptation: native garage return in career free roam
         Log("NF2: engine cut armed; garage return %d", int(g_garageAfterBust));
         g_forceStop = true;   // NF2
+        if (InRace()) g_lockout = 1e9f;   // B120: the race is lost: no more police in it (a restart sets its own lockout)
         Log("bust: the suspect's car is force-stopped (MW EForceCarStop)");
         if (g_cfg.fines && MwHud()) {   // MW's ticket: paid with Continue ("Pay with Cash"), see PayTicket
             int count = 0;
@@ -4219,7 +4233,8 @@ void ResetSilently() {
     g_engineCut = g_garageAfterBust = g_engineProbe = false;
     g_nf2GarageStage = 0;
     g_cutEngine = nullptr;
-    g_forceStop = false;
+    g_forceStop = g_raceFailed = false;
+    g_raceFailAt = 0;
     arrest::Cancel();
     g_arrestPending = g_arrestShown = false;
     g_startPending = false;
@@ -6177,6 +6192,11 @@ void UpdateNativeSpeech() {
     }
     w.req911 = g_911Req;
     w.copsEnabled = g_allowedHere;
+    w.racing = InRace();   // B117
+    w.lockout = g_lockout;
+    if (w.racing)
+        for (const auto& c : g_cars)
+            if (c.car && c.car != g_playerCar && c.cls == 2 && c.inWorld) w.racerDist = std::min(w.racerDist, c.dist);
     w.playerVel[0] = g_vel.x; w.playerVel[1] = g_vel.y; w.playerVel[2] = g_vel.z;
     w.heat = g_heat;
     w.speedMph = g_speed * 2.236989974975586f;   // 0x8967E0
@@ -7683,7 +7703,8 @@ void UpdateCopManager(float dt) {
     // on !allowed removes the units, stop-short units, fleeing units, patrols, wrecks and roadblock cars on this update
     // (MW: the cop manager's next 0.5 s task run; the mod's cop manager runs every frame)
     const bool nisHold = ArrestNisHolds();
-    const bool allowed = (g_allowedHere || g_forced) && !nisHold;
+    // B117: and while the cop lockout runs (0x410E20: [+0x58] > 0 -> false)
+    const bool allowed = (g_allowedHere || g_forced) && !nisHold && !(g_lockout > 0.0f && g_mode == Mode::Idle);
     {
         static bool s_held = false;
         if (nisHold && !s_held)
@@ -10116,6 +10137,63 @@ bool TickDebugPreview() {
     return false;
 }
 
+// B26: SoundAI::Force911State (0x70AD40) after dispatch's 911 report: perp vt+0x58 Set911CallTime(Lifetime911) (0x408FC0
+// keeps the larger) - patrols that see the player while it runs engage (0x429EF0); LockoutCops(false) ends a race start's
+// lockout (B117).
+void Arm911() {
+    if (g_lockout > 0.0f) Log("B117: police lockout lifted with %.1f s left", g_lockout);
+    g_lockout = 0.0f;
+    g_911Req = false;
+    g_911Left = std::max(g_911Left, H().lifetime911);
+    Log("911 call: report said, patrols that see you engage for %.0f s", g_911Left);
+}
+// B117 (user 2026-12-28: "no radio chatter about an illegal race and telling units to investigate"), MW's race start: the
+// race's prerace script runs Game.ResetCopsForRestart (0x60AB10; the same loop as in 0x5FE3E0), which calls ICopMgr
+// LockoutCops(true) (vt+0x2C 0x411410: +0x58 = 60 s [0x42700000]) for a player not in a pursuit. While it runs no police
+// spawns (VehicleSpawningEnabled 0x410E20); with under 20 s left dispatch reports the race (nativespeech Update911), and
+// the report's end arms the 911 timer and lifts the lockout (Force911): patrols come and engage on sight.
+// U2 adaptation: only where the police is allowed ([Pursuit] RaceTypes); the start is the world's entry in a race.
+void LockoutAtRaceStart(const char* why) {
+    g_lockout = 0.0f;
+    const int type = Read<int>(kRaceType);
+    if (type == 0 || std::find(g_cfg.raceTypes.begin(), g_cfg.raceTypes.end(), type) == g_cfg.raceTypes.end()) return;
+    g_lockout = 60.0f;
+    Log("B117: %s: police locked out for %.0f s", why, g_lockout);
+}
+// B120 (user 2026-12-28: "Getting busted in a race should fail the race, prompting you to restart"). MW's race scripts note
+// the bust (stategraph_basicrace_racing_handler_perpbusted: PlayerBusted) and end the race. U2 has the result itself:
+// RACING_CAR_ARRESTED (2, name table 0x80222C), never given by U2's own code. RaceStatus 0x608D70 (car, place, remote,
+// reason) -> 0x606CB0 finishes the player's racer, called as U2 does for its other lost races (0x6091D0: the last free
+// place 0x5EEFB0); U2 then shows its race-over message, the standings and its post-race menu with Restart.
+// Called when the arrest scene, results and ticket are done. False: no race is running (or the player had finished).
+bool FailRace(void* player) {
+    if (!InRace()) return false;
+    BYTE* status = Read<BYTE*>(0x890118);
+    BYTE* racer = ReadAt<BYTE*>(player, 0x1C);
+    if (!status || !racer) return false;
+    const int state = ReadAt<int>(status, 0), result = ReadAt<short>(racer, 0x10);
+    if (state != 4 || result != 0) {   // RCSTATE_RACE_IN_PROGRESS, RACING_CAR_NOT_FINISHED
+        Log("B120: busted, but the race isn't running for the player (race state %d, result %d)", state, result);
+        return false;
+    }
+    const int place = reinterpret_cast<int(__thiscall*)(void*)>(0x5EEFB0)(status);
+    reinterpret_cast<void(__thiscall*)(void*, void*, int, int, int)>(0x608D70)(status, player, place, 0, 2);
+    Log("B120: busted in a race: race lost (RACING_CAR_ARRESTED, place %d of %d; result now %d)", place,
+        ReadAt<int>(status, 0x24), int(ReadAt<short>(racer, 0x10)));
+    return true;
+}
+void TickLockout(float dt) {
+    if (g_lockout <= 0.0f) return;
+    if (g_mode != Mode::Idle) { g_lockout = 0.0f; return; }   // (a pursuit forced by key: MW has no police to start one)
+    g_lockout -= dt;
+    // U2 adaptation, as the free-roam 911 call: without MW speech the report's effect comes at once
+    if (g_lockout < 20.0f && g_allowedHere && !(g_cfg.chatter && nativespeech::Ready())) {
+        Radio("DISPATCH: STREET RACE REPORTED. UNITS INVESTIGATE.");
+        Arm911();
+    }
+    if (g_lockout <= 0.0f) { g_lockout = 0.0f; Log("B117: police lockout over"); }
+}
+
 void Tick(bool logic) {
     int flow = Read<int>(kGameFlowManager);
     void* player = flow == 6 ? PlayerCar() : nullptr;
@@ -10135,7 +10213,10 @@ void Tick(bool logic) {
         return;
     }
     static bool carHeatPending = false;   // NF23: the career car's own heat, once per entry
-    if (!g_active) { Log("entered gameplay, race type %d", Read<int>(kRaceType)); g_logTableSoon = true; carHeatPending = true; }
+    if (!g_active) {
+        Log("entered gameplay, race type %d", Read<int>(kRaceType)); g_logTableSoon = true; carHeatPending = true;
+        LockoutAtRaceStart("race start");
+    }
     g_active = true;
     if (player != g_playerCar) { g_playerCar = player; g_havePlayerSample = false; g_test.triggerArmed = 0; }
     if (carHeatPending) { carHeatPending = false; CarHeatOnEnter(); }
@@ -10154,7 +10235,11 @@ void Tick(bool logic) {
     // old one, away from the pursuit, and the 5 / 30 s log timers fell silent.
     static double s_simBase = 0, s_lastRaw = -1;
     const double raw = SimSeconds();
-    if (s_lastRaw >= 0 && raw < s_lastRaw) s_simBase += s_lastRaw - raw;
+    if (s_lastRaw >= 0 && raw < s_lastRaw) {
+        s_simBase += s_lastRaw - raw;
+        if (g_raceFailed) { g_raceFailed = g_forceStop = g_engineCut = false; Log("B120: race restarted, car released"); }
+        if (g_mode == Mode::Idle) LockoutAtRaceStart("race clock restarted");
+    }
     s_lastRaw = raw;
     double sim = raw + s_simBase;
     g_now = sim;
@@ -10191,6 +10276,7 @@ void Tick(bool logic) {
     RefreshCopBodies();
     if (g_startPending) FinishPursuitStart();   // first simulation step after hand-back; world records are fresh
     if (g_911Left > 0.0f) g_911Left -= dt;   // MW perp +0x68 (911 timer) runs down each update
+    TickLockout(dt);   // B117
     g_stage = "logging";
     static double tableLogAt = 0;
     if (g_logTableSoon) { g_logTableSoon = false; tableLogAt = g_now + 5.0; }
@@ -10210,7 +10296,12 @@ void Tick(bool logic) {
     // including render-only frames while the preparation holds the simulation.
     if (g_forceStop) {
         const bool screens = MwHud() ? (mwhud::ShowingResults() || g_arrestPending) : g_now < g_summary.until;
-        if (!screens || g_mode != Mode::Idle) { g_forceStop = false; Log("bust: force stop released"); }
+        // B120: 1.5 s after the last screen: U2's HUD is back by then, so its race-over message fades it out completely
+        const bool failing = !screens && !g_raceFailed && InRace() && g_mode == Mode::Idle;
+        if (failing && g_raceFailAt <= 0) g_raceFailAt = g_now + 1.5;
+        const bool waiting = failing && g_now < g_raceFailAt;
+        if (failing && !waiting) { g_raceFailAt = 0; g_raceFailed = FailRace(player); }
+        if ((!screens && !waiting && !g_raceFailed) || g_mode != Mode::Idle) { g_forceStop = false; Log("bust: force stop released"); }
         else SetNavControls(player, 0.0f, 1.0f, 0.0f, 0.0f, false);
     }
     if (g_engineCut && !g_forceStop && !g_arrestPending && !mwhud::ShowingResults() && !mwhud::ResultsWaiting()) {
@@ -10898,11 +10989,12 @@ void UpdateBreakers(float dt) {
         const bool box = fx < 8.0f && fy < 8.0f && !md->partSupports;   // MW's separate supports: their circles
         const StruckSmackable struck = StruckSupport(r.sequencer, md->partSupports != 0);
         const float need = struck.detach, pieceMass = struck.mass;
-        for (const BreakerHitter& h : hitters) {
+        for (BreakerHitter& h : hitters) {
             if (fabsf(h.pos.z - (st.ground ? st.groundZ : b.pos.z + b.lift)) > 4.0f || Len2D(h.pos - b.pos) > 40) continue;
             const Vec3 ahead = h.heading * 1.9f;
             const Vec3 pts[3] = {h.pos, h.pos + ahead, h.pos - ahead};
             float bestPen = 0; Vec3 bestN{}; int bestK = -1;
+            bool through = false;   // B116: driving through a support MW gives no box against cars
             for (const Vec3& p : pts) {
                 const float dx = p.x - b.pos.x, dy = p.y - b.pos.y;
                 if (box) {
@@ -10916,6 +11008,7 @@ void UpdateBreakers(float dt) {
                     if (pen > bestPen) { bestPen = pen; bestN = Vec3{nx * ca - ny * sa, nx * sa + ny * ca, 0}; bestK = 0; }
                 } else {
                     for (int k = 0; k < md->supports; ++k) {
+                        if (!pieces::SupportSolid(*md, k)) continue;   // B116
                         const float* sp = md->support[k];
                         const Vec3 c{b.pos.x + sp[0] * ca - sp[1] * sa, b.pos.y + sp[0] * sa + sp[1] * ca, b.pos.z};
                         Vec3 d = p - c; d.z = 0;
@@ -10925,6 +11018,18 @@ void UpdateBreakers(float dt) {
                     }
                 }
             }
+            // B116, named deviation (user 2026-12-28, live85: "The water tower breaker should activate when driving through
+            // the centre pole"): in MW's data the pole meets no car (pieces::SupportSolid), so only the legs fire the tower
+            // there. Here a car inside the pole's circle knocks it out at its whole speed; it still isn't blocked or slowed.
+            if (bestK < 0 && !box && Len2D(h.vel) > 0.5f)
+                for (int k = 0; k < md->supports && !through; ++k) {
+                    if (pieces::SupportSolid(*md, k)) continue;
+                    const float* sp = md->support[k];
+                    const Vec3 c{b.pos.x + sp[0] * ca - sp[1] * sa, b.pos.y + sp[0] * sa + sp[1] * ca, b.pos.z};
+                    for (const Vec3& p : pts) if (Len2D(p - c) < sp[2] + 0.9f) { through = true; bestK = k; }
+                    const Vec3 dir{h.vel.x, h.vel.y, 0};
+                    bestN = dir * (-1.0f / Len2D(dir));
+                }
             if (bestK < 0) continue;
             const float closing = -Dot(h.vel, bestN);   // speed into the solid
             const float hit = h.mass * (closing > 0 ? closing : 0.0f);
@@ -10935,7 +11040,11 @@ void UpdateBreakers(float dt) {
             // spawned pieces. U2 adaptation (named): the support circles above stay the hit / block test.
             const Vec3 spawnAt{b.pos.x, b.pos.y, st.ground ? st.groundZ : b.pos.z};
             const char* touched = nullptr;
-            if (hit > 0 && hit >= need && md->pieces > 0 && !pieces::CarTouches(*md, spawnAt, b.heading, PieceCar(h), dt, &touched))
+            // B116: a car on its way out of the circle that touches no piece isn't in contact: no block (at speed the car's
+            // front point passes a thin support's centre within a frame, before its box is found touching)
+            if (through) { if (hit < need) continue; touched = struck.name; }
+            if (!through && closing <= 0 && md->pieces > 0 && !pieces::CarTouches(*md, spawnAt, b.heading, PieceCar(h), dt)) continue;
+            if (!through && hit > 0 && hit >= need && md->pieces > 0 && !pieces::CarTouches(*md, spawnAt, b.heading, PieceCar(h), dt, &touched))
                 continue;   // not touching yet: no knock-out and no block this frame
             if (hit > 0 && hit >= need) {   // MW: the support detaches -> its script fires the breaker
                 if (h.player) PropertyHit("breaker support");   // B85: a direct hit on an MW smackable (Damage to Property)
@@ -10961,9 +11070,11 @@ void UpdateBreakers(float dt) {
                 AddCarVelXY(h.car, bestN * (closing * (1.0f - keep)));
                 Log("NF11 breaker %d hit by %s: %s %s %d, hit %.0f (detach %.0f), speed %.0f km/h, %.0f km/h into it -> %.0f "
                     "(car %.0f kg, %s %.0f kg%s) -> fires (radius %.0f m, %.0f s)",
-                    int(i + 1), h.player ? "the player" : "a cop", r.sequencer, box ? "box" : "support", bestK, hit, need,
+                    int(i + 1), h.player ? "the player" : "a cop", r.sequencer, box ? "box" : through ? "driven through support" : "support", bestK, hit, need,
                     Len(h.vel) * 3.6f, closing * 3.6f, closing * keep * 3.6f, h.mass, struck.name, pieceMass,
                     struck.noCar ? ", NO_CAR_EFFECT" : "", r.radius, r.duration);
+                const Vec3 atHit = h.vel;   // the speed of the hit (the moment's root angle below)
+                h.vel = h.vel + bestN * (closing * (1.0f - keep));   // B115: later contacts of the frame meet the new speed
                 BreakerStopCops(b.pos, r.radius, r.duration);
                 PlayBreakerMoment(r, b.pos);
                 // EPlayRaceNIS "Moment" at the spot; not while Speedbreaker is on (user, 2026-10-31: no crash camera
@@ -10973,14 +11084,18 @@ void UpdateBreakers(float dt) {
                 // 2026-11-13 a cop's knock-out played it with the player within 120 m (B58 adaptation).
                 const float away = Len(b.pos - g_playerPos);
                 static const bool noScene = bgtest::On() && strstr(GetCommandLineA(), "-nomomentscene");   // hidden test: as with Speedbreaker on (B70)
+                static const bool idleCam = bgtest::On() && strstr(GetCommandLineA(), "-dbidlecam");   // hidden test: the shot without a pursuit too
                 if (*r.moment && (speedbreaker::Active() || noScene)) Log("NF11 moment scene %s skipped: Speedbreaker on%s", r.moment, noScene ? " (-nomomentscene)" : "");
+                // user 2026-12-28 (live85): the breaker camera only during a pursuit (its cooldown included); without one the
+                // breaker falls with its sound and no shot. Whether MW's script asks for a pursuit isn't traced.
+                else if (*r.moment && h.player && g_mode == Mode::Idle && !idleCam) Log("NF11 moment scene %s skipped: no pursuit", r.moment);
                 else if (*r.moment && !h.player) Log("NF11 moment scene %s skipped: knocked out by a cop %.0f m away (B79)", r.moment, away);
                 else if (*r.moment) {
                     // root angle = the knocking car's direction of travel at the hit, not the spot heading (B57, after
                     // camera only / racer AI left the controls dead in live2-live7, user 2026-11-01: back to MW's scene
                     // driving the car; along the spot heading it drove the car off the road in live1). U2 adaptation:
                     // MW's marker angle comes from its map.
-                    float travel = Len2D(h.vel) > 1.0f ? atan2f(h.vel.y, h.vel.x) * 57.29578f : b.heading;
+                    float travel = Len2D(atHit) > 1.0f ? atan2f(atHit.y, atHit.x) * 57.29578f : b.heading;
                     // and along the road (user 2026-11-01, live8: hits at an angle sent the path off the road): the
                     // nearest U2 road's direction within 30 m, the way along it closer to the travel direction
                     roads::Point rp{};
@@ -11004,7 +11119,7 @@ void UpdateBreakers(float dt) {
                 pos[0] += bestN.x * bestPen; pos[1] += bestN.y * bestPen;
                 const float* vel = reinterpret_cast<const float*>(rb + kRbVelocity);
                 const float vn = vel[0] * bestN.x + vel[1] * bestN.y;
-                if (vn < 0) AddCarVelXY(h.car, bestN * -vn);
+                if (vn < 0) { AddCarVelXY(h.car, bestN * -vn); h.vel = h.vel + bestN * -vn; }   // (h.vel: B115)
                 static DWORD lastBlock = 0;
                 if (GetTickCount() - lastBlock > 1000) {
                     lastBlock = GetTickCount();
@@ -11030,6 +11145,7 @@ void UpdateBreakers(float dt) {
     std::vector<rbprops::Hitter> propHitters;
     for (const BreakerHitter& h : hitters) propHitters.push_back({h.car, h.pos, h.vel, h.heading, h.mass, h.player});
     rbprops::Update(dt, propHitters, AddCarVelXY);
+    for (size_t i = 0; i < hitters.size(); ++i) hitters[i].vel = propHitters[i].vel;   // B115
     std::vector<pieces::Car> cars;
     for (const BreakerHitter& h : hitters) cars.push_back(PieceCar(h));
     pieces::Update(dt, cars, AddCarVelXY);
@@ -11482,6 +11598,8 @@ void DrawMostWantedHud() {
     last = now;
     mwhud::State st{};
     st.show = true;
+    st.race = InRace();                          // B118: no pursuit HUD over U2's race HUD
+    st.raceMessage = st.race && g_arrestPending;   // but MW's BUSTED
     st.pursuit = g_mode != Mode::Idle;
     float progress = g_heat < MaxHeat() ? Clamp(g_heatFraction, 0.0f, 0.999f) : 0.0f;
     st.heat = float(g_heat) + progress;
@@ -11641,7 +11759,7 @@ void DrawGame() {
     if (!shown) { DrawMessages(s); DrawSummary(s); arrest::DrawTransition(); return; }
     if (g_cfg.minimap && !pursuitcam::HudHeld()) DrawMinimap(s);   // NF14: U2's minimap is hidden with its HUD
     if (g_cfg.mwHud && mwhud::Ready()) DrawMostWantedHud();
-    else if (g_mode != Mode::Idle) DrawPursuitBoard(s);
+    else if (g_mode != Mode::Idle && !InRace()) DrawPursuitBoard(s);
     DrawCareerStatus();
     DrawMessages(s);
     DrawSummary(s);
@@ -12148,6 +12266,11 @@ bool TestKeepPlayerDriving(float dt) {
     return TestPutPlayerOnRoad(60.0f, 150.0f);
 }
 bool TestPursuitActive() { return g_mode != Mode::Idle; }
+void TestForceBust() { if (g_mode == Mode::Idle) return; Log("autotest: -bustafter: forced bust"); EndPursuit(true); }
+int TestRaceResult() {   // U2's result of the player's racer (0 = not finished, 1 = normal, 2 = arrested)
+    BYTE* racer = g_playerCar && InRace() ? ReadAt<BYTE*>(g_playerCar, 0x1C) : nullptr;
+    return racer ? ReadAt<short>(racer, 0x10) : 0;
+}
 void TestForceEscape() { if (g_mode == Mode::Idle) return; Log("autotest: -escapeafter: forced escape (debug menu chase state action 3)"); EndPursuit(false); }
 float VtHeat() { return float(g_heat) + g_heatFraction; }
 bool VtPursued() { return g_mode != Mode::Idle; }
@@ -12281,6 +12404,8 @@ struct MomentAi {
     float thinkT = 0, thinkV = 0, heldWant = 0, heldPotential = 0, heldCurv = 0;
     float heldTgt[2] = {};
     bool thought = false;
+    bool raceGoal = false;      // B114: driving a path to the race route's point `goal`
+    float goal[2] = {};
     int resets = 0;
 } g_momentAi;
 constexpr float kMomentAiSkill = 1.0f;          // AIVehicleHuman::GetSkill
@@ -12297,6 +12422,47 @@ mwai::RacePotentials PlayerRacePotentials() {
     r.endGrip = sp.staticGrip * (1.0f + df * sp.top / 9.81f);
     r.top = sp.top;
     return r;
+}
+
+// B114 (GitHub issue 5): in a race MW's AIActionRace::Update (0x428720) asks for a path (FindPath 0x788F30) from its nav to
+// the vehicle's AITarget (position +0x10, direction +0x20: the race's next point) and drives that path (nav type 3); without
+// it the AI just follows the road it faces and could leave the race route or turn round. U2 adaptation (named): U2's races
+// have no such target, so it is the point of U2's race route kRaceTargetAhead metres past the player's race distance.
+// U2's route: [0x88F2BE] race with route distances, [0x88F2BC] circuit, [0x88F2B0] lap length; node +8 = distance along
+// the race, flag bit 27 = on the race route; bank +0x70 bit 1 = the bank runs against the race (its node directions
+// +0x18 / +0x1A too: checked in the route files); car +0x8FC = its race distance (99999 none). Farther than the nav's
+// look-ahead (30 + 0.7 x 100 m) plus a think's travel, near enough that the shortest way there is the race route.
+constexpr float kRaceTargetAhead = 200.0f;
+bool RaceTarget(void* car, const Vec3& from, Vec3* at, Vec3* dir) {
+    __try {
+        if (!Read<BYTE>(0x88F2BE)) return false;
+        const float mine = ReadAt<float>(car, 0x8FC), lap = Read<float>(0x88F2B0);
+        if (!(mine > -1000.0f && mine < 90000.0f)) return false;
+        const bool circuit = Read<BYTE>(0x88F2BC) != 0 && lap > 1.0f;
+        float bestErr = 1e9f, bestD = 1e9f;
+        const int nb = Read<int>(0x88D218);
+        for (int b = 0; b < nb && b < 4096; ++b) {
+            BYTE* bank = Read<BYTE*>(0x88D21C + b * 4);
+            if (!bank) continue;
+            const bool against = (ReadAt<DWORD>(bank, 0x70) & 2) != 0;
+            const int n = ReadAt<short>(bank, 0x34);
+            for (int i = 0; i < n; ++i) {
+                const BYTE* nd = bank + 0x8C + i * 0x38;
+                if (!(ReadAt<DWORD>(nd, 0xC) & 0x8000000)) continue;
+                float ahead = ReadAt<float>(nd, 8) - mine;
+                if (circuit) ahead -= lap * floorf(ahead / lap + 0.5f);
+                if (ahead <= 0.0f) continue;
+                const Vec3 p{ReadAt<float>(nd, 0), ReadAt<float>(nd, 4), ReadAt<short>(nd, 0x12) / 8.0f};
+                const float err = std::max(fabsf(ahead - kRaceTargetAhead), 15.0f), d = Len2D(p - from);   // (parallel roads: the nearer)
+                if (err > bestErr || (err == bestErr && d >= bestD)) continue;
+                const float dx = ReadAt<short>(nd, 0x18), dy = ReadAt<short>(nd, 0x1A), l = hypotf(dx, dy);
+                if (l < 1.0f) continue;
+                const float sgn = against ? -1.0f : 1.0f;
+                bestErr = err; bestD = d; *at = p; *dir = Vec3{dx / l * sgn, dy / l * sgn, 0};
+            }
+        }
+        return bestErr < 1e8f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool MomentAiBegin() {
@@ -12392,6 +12558,7 @@ void MomentAiDrive(float dt) {
     }
     // The think (every 0.5 s, see MomentAi): AIActionRace::Update - nav, target, potential speed, the ramp over the
     // think's span (actual acceleration = (speed - speed at the last think) / span) - held for the drive steps between.
+    if (g_mode == Mode::Idle) wroad::PathFinderService(1.0f);   // (UpdatePursuit runs it during a pursuit)
     m.thinkT += dt;
     if (!m.thought || m.thinkT >= 0.5f) {
         const float span = m.thinkT;
@@ -12404,8 +12571,22 @@ void MomentAiDrive(float dt) {
         nav.self = nearCount > 0 ? &self : nullptr;
         nav.others = nearCars;
         nav.otherCount = nearCount;
-        const float none[3] = {0, 0, 0};   // desired_direction = kZero (no route)
-        wroad::RaceNavPoint(nav, P, V, look, none);
+        float G[3] = {0, 0, 0};   // desired_direction = kZero without a route
+        Vec3 goal{}, goalDir{};
+        m.raceGoal = RaceTarget(car, Vec3{pos[0], pos[1], pos[2]}, &goal, &goalDir);
+        if (m.raceGoal) {   // B114: MW's race branch, a path to the target
+            float GA[3], GD[3];
+            ToMWv(goal.x, goal.y, goal.z, GA);
+            ToMWv(goalDir.x, goalDir.y, 0.0f, GD);
+            m.goal[0] = goal.x; m.goal[1] = goal.y;
+            // U2 adaptation: the first search runs at once (0x788FA0, MW's blocking FindPath) instead of over the next
+            // ticks: the shot is only 3 s long
+            if (!m.thought) wroad::FindPathNow(nav, GA, GD);
+            else if (!wroad::PathPending(nav)) wroad::FindPath(nav, GA, GD);
+            const float gl = std::max(hypotf(goal.x - pos[0], goal.y - pos[1]), 1e-3f);
+            ToMWv((goal.x - pos[0]) / gl, (goal.y - pos[1]) / gl, 0.0f, G);
+        }
+        wroad::RaceNavPoint(nav, P, V, look, G);
         nav.self = nullptr;
         nav.others = nullptr;
         nav.otherCount = 0;
@@ -12457,10 +12638,10 @@ void MomentAiDrive(float dt) {
         m.nextLog = g_now + 0.25;
         const Vec3 np = FromMW(nav.pos);
         Log("NF11 moment AI: +%.2f s car %.1f %.1f %.0f km/h heading %.0f deg; nav seg %d lane %+.1f %.0f m ahead (%s), curvature %.4f; "
-            "potential %.0f km/h, drive speed %.0f km/h; steer %+.2f gas %.2f brake %.2f%s", g_now - m.began, pos[0], pos[1],
+            "potential %.0f km/h, drive speed %.0f km/h; steer %+.2f gas %.2f brake %.2f%s; %s %.0f %.0f, nav type %d", g_now - m.began, pos[0], pos[1],
             spd * 3.6f, atan2f(hy, hx) * 57.29578f, nav.seg, nav.laneOff, hypotf(np.x - pos[0], np.y - pos[1]),
             "held think target", m.heldCurv, m.heldPotential * 3.6f, want * 3.6f, frac, gas, brake,
-            m.revGear ? ", reverse" : "");
+            m.revGear ? ", reverse" : "", m.raceGoal ? "race target" : "no race target", m.goal[0], m.goal[1], nav.navType);
     }
 }
 
@@ -12606,6 +12787,20 @@ void __cdecl HudPassHook() {
     reinterpret_cast<void(__cdecl*)()>(g_origHudPass)();
 }
 unsigned long* HudPassOriginal() { return &g_origHudPass; }
+
+// B120: U2's race-over message (its HUD update 0x4C7F00, default case 0x4C83B8 -> 0x50C900(text, hash)): a bust (result 2)
+// has only the placeholder 0xA074449F there. The player's lost race says MW's word for it (0x532B5186 "BUSTED").
+DWORD g_origRaceOverText = 0x50C900;
+void __cdecl RaceOverTextHook(void* text, unsigned hash) {
+    if (g_raceFailed && text) {
+        const char* s = mwhud::Str(0x532B5186);
+        if (!*s) s = mwhud::Str(0x9BB9CCC3);
+        reinterpret_cast<int(__cdecl*)(void*, const char*, ...)>(0x537BE0)(text, "%s", *s ? s : "BUSTED");
+        return;
+    }
+    reinterpret_cast<void(__cdecl*)(void*, unsigned)>(g_origRaceOverText)(text, hash);
+}
+unsigned long* RaceOverTextOriginal() { return &g_origRaceOverText; }
 
 // MW's chassis (SuspensionRacer, speed.exe 0x6AA020) sums the tyres' torque on the body and scales its yaw part (about
 // the body's up axis) by tires.YAW_SPEED before applying it; driver class 1 (traffic) gets x1.6 (0x8AAD98). MW's
@@ -12948,14 +13143,7 @@ void __fastcall AssignTrafficHook(void* self, void*, int ctx) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { Log("exception while assigning police traffic slots"); }
 }
 
-// B26: SoundAI::Force911State (0x70AD40) after dispatch's 911 report: perp vt+0x58 Set911CallTime(Lifetime911) (0x408FC0
-// keeps the larger) - patrols that see the player while it runs engage (0x429EF0); LockoutCops(false) has no U2 part
-// (the mod never locks its cops out).
-void Force911() {
-    g_911Req = false;
-    g_911Left = std::max(g_911Left, H().lifetime911);
-    Log("911 call: report said, patrols that see you engage for %.0f s", g_911Left);
-}
+void Force911() { Arm911(); }   // (the speech controller's callback)
 void NativeLine(const char* sequence, const char* text) {
     if (text) Radio("%s", text);
     else Log("radio: (native %s, no transcript)", sequence);
@@ -13559,12 +13747,16 @@ void TestBreakerDraw() {
                 if (ci->speed > 12.0f) { refPos = ci->pos; refHead = ci->heading; return true; }
         return false;
     };
+    static Vec3 aim;   // the support on the car's line
     auto place = [](float dist) {
+        aim = refPos + refHead * dist;
         const float hd = atan2f(refHead.y, refHead.x), ca = cosf(hd), sa = sinf(hd);
         float sx = 0, sy = 0;
         if (const mw::BreakerModel* md = BreakerModelFor(rec, model)) {
             float best = 1e9f;
+            static const bool pole = strstr(GetCommandLineA(), "-dbbreakerpole") != nullptr;   // B116: the tower's centre pole
             for (int k = 0; k < md->supports; ++k) {
+                if (pieces::SupportSolid(*md, k) == pole) continue;
                 const float* sp = md->support[k];
                 if (sp[0] * sp[0] + sp[1] * sp[1] < best) { best = sp[0] * sp[0] + sp[1] * sp[1]; sx = sp[0]; sy = sp[1]; }
             }
@@ -13573,7 +13765,8 @@ void TestBreakerDraw() {
         g_breakerSpots.back() = {rec, Vec3{p.x, p.y, refPos.z}, hd * 57.29578f, 0, model};
     };
     if (step == 0) {
-        if (now - at < 15000 || !pickRef()) return;
+        static const bool race = strstr(GetCommandLineA(), "-race ") || PlaceDist() > 45.0f;   // under way first: far out a turn takes the car off the line
+        if (now - at < 15000 || !pickRef() || (race && g_speed < 25.0f)) return;
         BreakerSpots();
         g_breakerSpots.push_back({rec, g_playerPos, 0, 0, model});
         g_breakerState.resize(g_breakerSpots.size());
@@ -13585,8 +13778,8 @@ void TestBreakerDraw() {
         return;
     }
     const bool haveRef = pickRef();
-    const float d = Len2D(g_breakerSpots.back().pos - refPos);
-    if (haveRef && g_breakerState.back().state == 0 && d > 6.0f && d < PlaceDist() + 5.0f) place(d);   // keep it on the car's line
+    const float d = Len2D(aim - refPos);
+    if (haveRef && g_breakerState.back().state == 0 && d > 6.0f && d < PlaceDist() + 40.0f) { place(std::min(d, PlaceDist())); g_breakerState.back().ground = false; }   // keep it on the car's line, its ground looked up again
     if (now - at >= 500) {
         char path[64]; sprintf_s(path, "scripts\\shot_bdraw_%02d.bmp", shots);
         overlay::RequestShot(path);
@@ -13941,6 +14134,18 @@ void TestNaturalBustAndReturn() {
         step = 2; at = now;
     } else if (step == 2) {
         if (g_arrestPending) sawArrest = true;
+        // -forcebust: the debug menu's bust 5 s in (tests of BustedScene; the arrest itself isn't under test)
+        static bool forced = false, results = false;
+        static DWORD bustAt = 0;
+        if (!forced && strstr(GetCommandLineA(), "-forcebust") && now - at > 5000 && g_mode != Mode::Idle) {
+            forced = true; bustAt = now; DebugDispatch(DB_BUST);
+        }
+        if (!results && mwhud::ShowingResults()) {
+            results = true;
+            Log("NF2NAT results page %.1f s after the bust: BustedScene=%d scene played=%d", (now - bustAt) / 1000.0f,
+                int(g_cfg.bustedScene), int(a.playbackStarted));
+            DebugDispatch(DB_CAPTURE);
+        }
         if (arrest::Playing() && captures < 3 && a.time > 1 + captures * 2.5f) { ++captures; DebugDispatch(DB_CAPTURE); }
         if (!DebugGarageVisible()) return;
         Log("NF2NAT integrated outcome: heat=%d actual-heat=%d scene=%s played=%d reason=%s captures=%d pass=%d", heat, a.heat, a.scene,

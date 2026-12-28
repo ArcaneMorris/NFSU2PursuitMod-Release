@@ -33,11 +33,13 @@
 #include "visualtreatment.h"
 #include "mw_visualtreatment.h"
 #include "game.h"
+#include "config.h"
 #include "bgtest.h"
 #include "overlay.h"
 #include "pursuit.h"
 #include "speedbreaker.h"
 
+extern Config g_cfg;
 void Log(const char* fmt, ...);
 
 namespace visualtreatment {
@@ -157,9 +159,10 @@ void UpdateHeat(float heat, bool pursued, bool nis) {
     g_isBeingPursued = int(pursued);
     g_currentTarget = target;
     g_uves = g_uvesTransition.Update(target);
+    g_uves *= g_cfg.screenFlash;   // GitHub issue 5 (mod option ScreenFlash; 1 = MW)
     BlendLooks(1.0f - g_uves, g_uves);
-    g_pulseBrightness = g_uvesPulse.Update(g_currentTarget);   // + CameraFlash (not triggered by these items)
-    const float uvesBlur = g_uvesRadialBlur.Update(g_currentTarget);
+    g_pulseBrightness = g_cfg.screenFlash * g_uvesPulse.Update(g_currentTarget);   // + CameraFlash (not triggered by these items)
+    const float uvesBlur = g_cfg.screenFlash * g_uvesRadialBlur.Update(g_currentTarget);
     g_pursuitBreakerBlend = g_pursuitBreaker.Update();
     float pbBlur = 0.0f;
     if (g_pursuitBreakerBlend > 0.0f) {

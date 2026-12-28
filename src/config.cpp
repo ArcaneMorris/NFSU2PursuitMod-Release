@@ -29,7 +29,8 @@ bool B(const char* sec, const char* key, bool def) { return I(sec, key, def ? 1 
 void LoadConfig(Config& c, const char* iniPath) {
     g_ini = iniPath;
     c.enabled = B("General", "Enabled", c.enabled);
-    c.debugLog = B("General", "DebugLog", c.debugLog);
+    c.debugLog = I("General", "DebugLog", c.debugLog);
+    if (c.debugLog < 0 || c.debugLog > 2) c.debugLog = 1;
     c.debugMenu = B("Debug", "DebugMenu", c.debugMenu);
     char buf[128];
     if (Str("General", "RaceTypes", "", buf, sizeof(buf)) && strspn(buf, " ") < strlen(buf)) {
@@ -82,6 +83,14 @@ void LoadConfig(Config& c, const char* iniPath) {
     c.mwCopRadar = B("Pursuit", "MwCopRadar", c.mwCopRadar);
     c.speedbreaker = B("Pursuit", "Speedbreaker", c.speedbreaker);
     c.mwPursuitCam = B("Pursuit", "MwPursuitCamera", c.mwPursuitCam);
+    c.screenFlash = F("Pursuit", "ScreenFlash", c.screenFlash * 100.0f) / 100.0f;
+    c.bustedScene = B("Pursuit", "BustedScene", c.bustedScene);
+    if (strstr(GetCommandLineA(), "-bgtest")) {   // hidden tests, without touching the ini
+        if (const char* t = strstr(GetCommandLineA(), "-screenflash ")) c.screenFlash = float(atof(t + 13)) / 100.0f;
+        if (strstr(GetCommandLineA(), "-skipbustscene")) c.bustedScene = false;
+        if (strstr(GetCommandLineA(), "-shortlog")) c.debugLog = 2;
+    }
+    c.screenFlash = c.screenFlash < 0.0f ? 0.0f : c.screenFlash > 1.0f ? 1.0f : c.screenFlash;
     c.copRacerAI = B("Pursuit", "CopRacerAI", c.copRacerAI);
     c.copPhysicsDriving = B("Pursuit", "CopPhysicsDriving", c.copPhysicsDriving);
     c.mwCopPhysics = B("Pursuit", "MWCopPhysics", c.mwCopPhysics);
@@ -145,11 +154,11 @@ const char kDefaultIni[] =
     "; Career progress (heat, bounty, unpaid fines) is kept in NFSU2PursuitStats.ini.\n"
     "\n[General]\n"
     "Enabled = 1\n"
-    "DebugLog = 1                 ; writes NFSU2Pursuit.log next to this file (attach it to bug reports)\n"
+    "DebugLog = 1                 ; NFSU2Pursuit.log next to this file: 1 = full (attach it to bug reports), 2 = short, 0 = none\n"
     "RaceTypes = 0                ; 0 = career free roam (Bayview). The F7 overlay shows the current race type\n"
     "\n[Hotkeys]\n"
     "ToggleMod = 120              ; F9 - mod on / off\n"
-    "Speedbreaker = 71            ; G - Most Wanted's Speedbreaker (one of MW's two keys; Right Ctrl shifts down in drags)\n"
+    "Speedbreaker = 71            ; G - Most Wanted's Speedbreaker (MW's own key). If G is also your headlights key, try 75 (K)\n"
     "Autopilot = 117              ; F6 - U2's autopilot drives your car\n"
     "PhotoMode = 80               ; P - photo mode: free camera, world held, HUD hidden (WASD, Q/E, arrows, Z/X zoom)\n"
     "PhotoShot = 32               ; Space - in photo mode, saves a PNG to the game's Photos folder\n"
@@ -174,6 +183,8 @@ const char kDefaultIni[] =
     "MwCopRadar = 1               ; MW's radar detector at the top: pings when a unit is ahead within 300 m (MW HUD)\n"
     "Speedbreaker = 1             ; MW's Speedbreaker: the world slows to 1/4 while its charge lasts (recharges above 100 mph)\n"
     "MwPursuitCamera = 1          ; MW's camera swing and zoom onto a unit for 2 s when a pursuit starts\n"
+    "ScreenFlash = 100            ; strength of MW's screen flash when a pursuit starts or the heat rises: 0-100, 0 = off\n"
+    "BustedScene = 1              ; MW's arrest scene when you are busted; 0 = straight to the results\n"
     "CopTrafficCars = 4           ; how many of the ~16 traffic cars are police cruisers\n"
     "CopTopSpeedKmh = 155         ; police top speed at heat 1 (km/h)\n"
     "CopTopSpeedPerHeat = 18      ; extra km/h per heat level above 1 (capped at 225)\n"
@@ -222,6 +233,12 @@ const char* const kRetired[][2] = {
 const char* const kRenamed[][3] = {
     {"HUD", "MostWantedHUD", "PursuitHUD"},
     {"HUD", "MW_HUD", "MostWantedLayout"},
+};
+
+// Options whose comment changed (GitHub issue 5): a line that still has the old default comment gets the new one, its value kept.
+const char* const kRecommented[][2] = {   // key, a piece of the old comment
+    {"DebugLog", "; writes NFSU2Pursuit.log next to this file"},
+    {"Speedbreaker", "(one of MW's two keys; Right Ctrl shifts down in drags)"},
 };
 
 namespace {
@@ -305,6 +322,16 @@ void UpdateConfig(const char* iniPath) {
             atoi(line.c_str() + line.find('=') + 1) == 5) {
             const char* def = strstr(kDefaultIni, "MaxHeat = ");
             line.assign(def, strcspn(def, "\n"));
+            changed = true;
+        }
+    for (std::string& line : lines)
+        for (const auto& r : kRecommented) {
+            if (_stricmp(KeyOf(line).c_str(), r[0]) || line.find(r[1]) == std::string::npos) continue;
+            const std::string value = Trim(line.substr(line.find('=') + 1, line.find(';') - line.find('=') - 1));
+            const char* def = strstr(kDefaultIni, (std::string("\n") + r[0] + " = ").c_str()) + 1;
+            line.assign(def, strcspn(def, "\n"));
+            const size_t v = line.find('=') + 2;
+            line.replace(v, line.find_first_of(" ;", v) - v, value);
             changed = true;
         }
     // missing options: inserted after the last option line of their section (a missing section goes at the end)

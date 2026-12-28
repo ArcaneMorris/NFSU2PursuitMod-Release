@@ -5,7 +5,7 @@
 struct Config {
     // [General]
     bool enabled = true;
-    bool debugLog = true;
+    int debugLog = 1;                  // 0 = no log, 1 = full, 2 = short (each kind of line at most every 10 s)
     std::vector<int> raceTypes = {0};  // race types where pursuits may happen (0 = career free roam)
     // [Hotkeys] (virtual-key codes)
     int keyToggle = VK_F9;
@@ -36,6 +36,8 @@ struct Config {
     bool speedbreaker = true;        // NF14: MW's Speedbreaker ([Pursuit] Speedbreaker)
     bool mwCopRadar = true;          // NF3: MW's radar detector at the top (needs PursuitHUD)
     bool mwPursuitCam = true;        // NF3: MW's camera swing / zoom onto a unit when a pursuit starts
+    float screenFlash = 1.0f;        // GitHub issue 5 [Pursuit] ScreenFlash: share of MW's flash (UVES) at a pursuit's start / heat rise (mod option)
+    bool bustedScene = true;         // GitHub issue 5 [Pursuit] BustedScene: MW's arrest scene; 0 = straight to the results (mod option)
     bool copDriver = true;           // units in a pursuit are driven by the mod along Bayview's roads
     bool copRacerAI = false;         // ...by U2's racer AI instead (driver type 3). Experimental: it builds no action
     bool copPhysicsDriving = true;   // [Pursuit] CopPhysicsDriving: units drive through U2's physics with MW's AI

@@ -69,6 +69,9 @@ struct World {
     float playerVel[3] = {0, 0, 0};
     bool copsEnabled = false;
     bool req911 = false;
+    bool racing = false;         // a U2 race (MW: not roaming, [0x91E000] +0x1960 != 0)
+    float lockout = 0.0f;        // seconds left of the cop lockout (ICopMgr +0x58, vt+0x38)
+    float racerDist = 65535.0f;  // the race's nearest opponent (0x720DC0 starts at [0x477FFF00])
 };
 
 // A unit's contact with the suspect (the collision callback 0x71B990's unit-suspect case). Vectors in the world frame;

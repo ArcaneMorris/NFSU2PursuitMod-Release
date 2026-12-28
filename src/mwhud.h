@@ -34,6 +34,8 @@ struct State {
     int ctsPursuitId = 0;        // changes with every new pursuit
     int costToState = 0;         // CalcTotalCostToState
     bool u2Colours = false;      // GitHub issue 4: MW's widgets in U2's green (mwfe::SetU2Colours)
+    bool race = false;           // B118: a U2 race: no board, infractions, Cost to State or messages over U2's race HUD
+    bool raceMessage = false;    // B118: the message shows all the same (BUSTED)
     bool custom = false;         // NF21: [HUD] MostWantedLayout = 0: MW's widgets keep running but the mod's custom HUD draws them
 };
 
