@@ -120,16 +120,34 @@ float HeadlightIntensity(unsigned hash, float t) {
     return 1.0f;
 }
 
+// B124: MW's flare pass (0x742950) sets the intensity of a broken light (render info +0x1624, VehicleFX bits; every bit
+// once the car is destroyed, copdamage::BrokenLights) to 0: LHEAD 1, RHEAD 2, LBRAKE 8, RBRAKE 0x10, CBRAKE 0x20, by the
+// flare's name (the same names in both games). U2's pass (0x615630) knows no broken lights, so a wreck kept its head
+// and brake light flares: they are taken out of the list for U2's pass.
+bool FlareBroken(unsigned hash, DWORD broken) {
+    switch (hash) {
+        case kLeftHeadlight: return (broken & 1) != 0;
+        case kRightHeadlight: return (broken & 2) != 0;
+        case 0x31A66786u: return (broken & 8) != 0;
+        case 0xBF700A79u: return (broken & 0x10) != 0;
+        case 0xA2A2FC7Cu: return (broken & 0x20) != 0;
+    }
+    return false;
+}
+
 void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot, unsigned flags, int pass, float scale) {
-    BYTE* pulled[8];
+    BYTE* pulled[16];
     int pulledN = 0;
-    __try {   // P15: the flashing headlights leave U2's pass
-        BYTE* car = g_cfg.enabled && g_cfg.lightBar ? *reinterpret_cast<BYTE**>(ri) : nullptr;
-        if (car && IsCopInfo(ri) && pursuit::HasLightBar(car)) {
+    bool flashing = false;
+    __try {   // P15: the flashing headlights leave U2's pass; B124: so do broken lights
+        BYTE* car = g_cfg.enabled ? *reinterpret_cast<BYTE**>(ri) : nullptr;
+        if (car && IsCopInfo(ri)) {
+            flashing = g_cfg.lightBar && pursuit::HasLightBar(car);
+            const DWORD broken = copdamage::BrokenLights(car);
             BYTE* head = ri + 0x3F0;
-            for (BYTE* n = *reinterpret_cast<BYTE**>(head); n && n != head && pulledN < 8;) {
+            for (BYTE* n = flashing || broken ? *reinterpret_cast<BYTE**>(head) : nullptr; n && n != head && pulledN < 16;) {
                 BYTE* next = reinterpret_cast<BYTE**>(n)[0];
-                if (n[0x2C] == kCopHeadlightType) {
+                if ((flashing && n[0x2C] == kCopHeadlightType) || FlareBroken(*reinterpret_cast<unsigned*>(n + 8), broken)) {
                     BYTE* prev = reinterpret_cast<BYTE**>(n)[1];
                     reinterpret_cast<BYTE**>(prev)[0] = next;
                     reinterpret_cast<BYTE**>(next)[1] = prev;
@@ -156,7 +174,7 @@ void __fastcall DrawHook(BYTE* ri, void* edx, void* view, float* pos, float* rot
             }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
-    if (pulledN) {
+    if (pulledN && flashing) {
         static int s_logged = 0;
         if (s_logged < 2) { ++s_logged; Log("P15: cop headlights flash (MW coplightflicker): %d headlight flares of car render info %p drawn by the mod", pulledN, ri); }
     }

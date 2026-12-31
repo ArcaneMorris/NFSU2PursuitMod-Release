@@ -72,10 +72,8 @@ U2_LIGHTMATS.update({n: h for h, n in MW_LAMP.items()})
 # B101 head lamps (live59: U2's HEADLIGHTREFLECTOR is a mirror bowl): the head lamp materials name the mod's cop-only
 # copies with MW's values (gen_lightmats.py COPIES, registered by copdamage.cpp's loader hook). BRAKELIGHT keeps U2's
 # (tail lamps user-confirmed live59).
-from gen_lightmats import COPIES as COP_COPIES, COP_COPY_PREFIX  # noqa: E402  (one list for both tools)
+from gen_lightmats import CARSKIN, COP_PAINT, COPIES as COP_COPIES, COP_COPY_PREFIX  # noqa: E402  (one list for both tools)
 for _n in COP_COPIES:
-    if _n != 'PLAINNOTHING':   # (its copy: classify() below, after the rules that move MW's PLAINNOTHING meshes elsewhere)
-        MW_LAMP[bhash(_n)] = COP_COPY_PREFIX + _n
     U2_LIGHTMATS[COP_COPY_PREFIX + _n] = bhash(COP_COPY_PREFIX + _n)
 DRIVER_COP = 0xBF19330C   # MW's police driver texture (CARS\TEXTURES.BIN, B93)
 FIX_SUV_DRIVER = '--mwsuvdriver' not in sys.argv
@@ -117,9 +115,15 @@ def classify(matname, mw_lightmat=0, mw_flags=0x4180):
     """(U2 light material, group flags) of an MW mesh. No cop mesh points to U2's PLAINNOTHING (user 2026-12-22): MW's own
     PLAINNOTHING meshes name the copy MW_PLAINNOTHING (gen_lightmats.py COPIES)."""
     lm, flags = classify_u2(matname, mw_lightmat, mw_flags)
-    if lm == 'PLAINNOTHING' and not PLAIN_FALLBACK:
-        lm = COP_COPY_PREFIX + lm
-    return lm, flags
+    if PLAIN_FALLBACK or lm.startswith(COP_COPY_PREFIX):
+        return lm, flags
+    # NF5 (2026-12-31): MW's own light material of the mesh, as the cop copy with MW's values (U2's materials of the same
+    # name reflect differently: U2's TRAFFIC paint, MOLDINGS for every metal). The rules above still pick the group flags,
+    # and the material of the meshes MW itself gives PLAINNOTHING but that they move elsewhere (B50, RIM_KIT00_BLACK).
+    own = COP_PAINT if mw_lightmat == CARSKIN else U2_LIBRARY.get(mw_lightmat)
+    if own in COP_COPIES and own != 'PLAINNOTHING':
+        lm = own
+    return (COP_COPY_PREFIX + lm if lm in COP_COPIES else lm), flags
 
 
 def classify_u2(matname, mw_lightmat=0, mw_flags=0x4180):

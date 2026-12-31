@@ -12,6 +12,7 @@ void Shutdown();
 // (nativespeech, MW perp +0x20C) posts the "Event" codes (0x4F0770, table 0x8EE7E8) and the "Control" value; the
 // .mpf's own events (conditions, branches, variables, callbacks) run here as PathFinder runs them.
 void Begin();
+void NewWorld();                // B125: a world load; PFEATrax is made anew and draws its theme (0x4F8830)
 void PostCode(int code);        // PFEATrax "Event" code 0..20 (10..13 moods -> MPF 49..52, 14 escape 53, 15 busted 54, 17 start 28)
 void Swap();                    // PFEATrax "Swap" (0x4DFC40): code 18 -> MPF event 30
 void SetIntensity(int value);   // 0..127: "Control" (0x4DFB80), the PathFinder controller the branches read

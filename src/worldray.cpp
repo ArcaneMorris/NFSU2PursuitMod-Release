@@ -3,6 +3,9 @@
 #include <math.h>
 #include <algorithm>
 #include <cstddef>
+#include <stdio.h>
+#include <string>
+#include <vector>
 
 void Log(const char* fmt, ...);
 
@@ -198,6 +201,55 @@ void Dump(const Vec3& p, const Vec3& fwd) {
         }
         Log("raytest   ray %3d deg left of forward: plain %.1f flag2 %.1f flag8 %.1f m", k * 45, dist[0], dist[1], dist[2]);
     }
+}
+
+// U2 barrier groups: count [0x88FF90], 0x20 B records [0x88FF94] (+0 name hash, +8 enabled), index 0 = no group. U2 raises
+// +8 only while it gathers for a car that lists the group (0x5E5890; list filled by 0x5F54A0 for driver types 1 / 2).
+void LogAround(const char* what, void* car, const Vec3& p, float r) {
+    struct Near { float d; int group, cat; float nx, ny, nz, z0, z1; };
+    std::vector<Near> best;
+    auto take = [&](int group) {
+        ForPacks(p.x - r, p.y - r, p.x + r, p.y + r, [&](BYTE* pack) {
+            Gather(pack, p.x - r, p.y - r, p.x + r, p.y + r, [&](const BYTE* poly, int cat) {
+                const float* nn = reinterpret_cast<const float*>(poly + 0x70);
+                if (fabsf(nn[2]) >= 0.5f) return;
+                Near q{fabsf(nn[0] * p.x + nn[1] * p.y + nn[2] * p.z - *reinterpret_cast<const float*>(poly + 0x7C)), group, cat,
+                       nn[0], nn[1], nn[2], 1e9f, -1e9f};
+                for (int i = 0; i < *reinterpret_cast<const char*>(poly + 9) && i < 4; ++i) {
+                    const float z = *reinterpret_cast<const float*>(poly + 0x38 + 0x10 * i);
+                    q.z0 = std::min(q.z0, z); q.z1 = std::max(q.z1, z);
+                }
+                if (q.d > r || q.z1 < p.z - 1.0f || q.z0 > p.z + 2.0f) return;
+                for (const Near& o : best)   // a group pass sees the ungrouped polygons again
+                    if (fabsf(o.d - q.d) < 1e-3f && fabsf(o.nx - q.nx) < 1e-3f && fabsf(o.z0 - q.z0) < 1e-3f) return;
+                best.push_back(q);
+            });
+        });
+    };
+    take(0);
+    const int groups = *reinterpret_cast<int*>(0x88FF90);
+    BYTE* const table = *reinterpret_cast<BYTE**>(0x88FF94);
+    int on = 0;
+    for (int g = 1; table && g < groups && g < 256; ++g) {
+        BYTE* rec = table + 0x20 * g;
+        const BYTE was = rec[8];
+        if (was) { ++on; continue; }
+        rec[8] = 1; take(g); rec[8] = was;
+    }
+    std::sort(best.begin(), best.end(), [](const Near& a, const Near& c) { return a.d < c.d; });
+    const int n = std::min<int>(6, int(best.size()));
+    char b[700]; int len = 0; b[0] = 0;
+    for (int i = 0; i < n && len < 600; ++i)
+        len += sprintf_s(b + len, sizeof b - len, " | %.1f m %s%s n %.2f %.2f %.2f z %.1f..%.1f", best[i].d,
+                         best[i].group ? "OFF group " : "solid", best[i].group ? std::to_string(best[i].group).c_str() : best[i].cat == CAT_F2 ? " f2" : best[i].cat == CAT_F8 ? " f8" : " plain",
+                         best[i].nx, best[i].ny, best[i].nz, best[i].z0, best[i].z1);
+    char lst[120]; int ll = 0; lst[0] = 0;
+    const int cnt = car ? *reinterpret_cast<int*>(static_cast<BYTE*>(car) + 0x8B4) : -1;
+    for (int i = 0; i < cnt && i < 6; ++i) {
+        BYTE* rec = *reinterpret_cast<BYTE**>(static_cast<BYTE*>(car) + 0x8B8 + 4 * i);
+        ll += sprintf_s(lst + ll, sizeof lst - ll, " %d", int((rec - table) / 0x20));
+    }
+    Log("B126 %s at %.1f %.1f %.1f: car lists %d groups%s, %d of %d on; walls%s", what, p.x, p.y, p.z, cnt, lst, on, groups, n ? b : " none");
 }
 
 }  // namespace worldray

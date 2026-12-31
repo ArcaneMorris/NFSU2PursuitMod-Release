@@ -94,6 +94,9 @@ float VtHeat();      // P16 / NF3: MW IPerpetrator::GetHeat (heat level + fracti
 bool VtPursued();    // MW IsBeingPursued
 bool TestCopInView(float maxDist, const char** name);
 bool TestWreckNearest(float maxDist);
+// NF5 -copshot: the nearest car of a kind (0 cop, 1 traffic) within maxDist of the player whose model isn't in `done`
+// (";MODEL;" list).
+bool TestNearestCar(int kind, float maxDist, const char* done, void** car, float* pos3, float* heading3, char* model24);
 void* TestZonePick(float maxDist, float minDot);   // B28/NF1 -dmgzonetest: nearest unit in view
 bool TestZoneDamage(void* car, int zone);           // B28/NF1 -dmgzonetest
 // L32: MW EBecomeAICar / EBecomePlayerCar for a breaker moment (arrest.cpp) and the AI drive each frame

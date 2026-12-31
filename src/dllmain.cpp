@@ -375,6 +375,11 @@ void __cdecl FrameHook() {
         if (g_cfg.copDriver) {
             roads::Load(routes);
             DWORD t0 = GetTickCount();
+            char stream[MAX_PATH];
+            sprintf_s(stream, "%s..\\TRACKS\\STREAML4RA.BUN", g_dir);
+            if (const char* ab = strstr(GetCommandLineA(), "-b126 ")) wroad::g_b126 = atoi(ab + 6);   // hidden-test A/B
+            if (wroad::LoadWalls(stream)) Log("wwalls: read in %u ms", GetTickCount() - t0);   // B126
+            t0 = GetTickCount();
             if (wroad::Build(routes)) Log("wroad: built in %u ms", GetTickCount() - t0);
         }
     }

@@ -212,6 +212,12 @@ float g_volume = 0.7f;
 constexpr int kStop = -2;  // g_pending: an immediate branch to node -1 (stop now)
 int g_theme = -1;          // >= 0 while the backend plays (the PFEATrax theme, or a preview's)
 int g_pfTheme = 0;         // PFEATrax +0x144 = [0x9121E8]: the theme, PursuitID - 1
+unsigned g_seed = 0;       // MW's bDefaultSeed
+unsigned MwRandom(unsigned range) {   // bRandom
+    const unsigned result = g_seed, next = result ^ 0x1d872b41u, temp = next ^ (next >> 5);
+    g_seed = temp ^ (next ^ (temp << 0x1b));
+    return result % range;
+}
 bool g_interactive = false;   // PFEATrax +0x148 == 1 (0x4DF1F2: interactive pursuit music)
 unsigned g_lastValue = 0;  // PFEATrax +0x128: the last posted table value (0x4F0770 acts on a change only)
 bool g_advanceTheme = false;  // PFEATrax +0x114 bit 0x10 (codes 19 / 20)
@@ -553,25 +559,32 @@ bool Init(const char* pfdataDir, float volume) {
     }
     g_running = 1;
     g_thread = CreateThread(nullptr, 0, AudioThread, nullptr, 0, nullptr);
-    // PFEATrax ctor 0x4F8733: (bRandom(4) + 1) & 3. MW's bRandom (nfsmw bWare/Src/bMath.cpp) on bDefaultSeed, which
+    // PFEATrax ctor 0x4F8830 (the draw 0x4F8A13): (bRandom(4) + 1) & 3. MW's bRandom (nfsmw bWare/Src/bMath.cpp) on bDefaultSeed, which
     // Main.cpp seeds at boot with bGetTicker() + 0x12345678 (bSetRandomSeed draws once). U2 adaptation: the ticker is
     // QueryPerformanceCounter's low word, and the seed starts fresh here (MW's earlier draws on it aren't replayed).
     // Until 2026-11-10 this was the unseeded CRT rand(): its first value 41 gave theme 2 on every boot (live20).
     {
-        auto bRandom = [](unsigned range, unsigned* seed) -> unsigned {
-            const unsigned result = *seed, next = result ^ 0x1d872b41u, temp = next ^ (next >> 5);
-            *seed = temp ^ (next ^ (temp << 0x1b));
-            return result % range;
-        };
         LARGE_INTEGER ticker{};
         QueryPerformanceCounter(&ticker);
-        unsigned seed = unsigned(ticker.LowPart) + 0x12345678u;
-        bRandom(1, &seed);   // bSetRandomSeed
-        g_pfTheme = int((bRandom(4, &seed) + 1) & 3);
+        g_seed = unsigned(ticker.LowPart) + 0x12345678u;
+        MwRandom(1);   // bSetRandomSeed
+        g_pfTheme = int((MwRandom(4) + 1) & 3);
     }
     Log("music: Most Wanted pursuit music ready (%d nodes, %d segments, %d events, theme %d)", int(g_nodes.size()),
         int(g_sampleOffset.size()), int(g_events.size()), g_pfTheme);
     return g_thread != nullptr;
+}
+
+// B125: MW makes SFXObj_PFEATrax anew with each world it loads, and its ctor draws the theme again. Until 2026-12-31 the mod
+// drew it once per launch, so a session with several races kept one theme (live86: theme 2 for all five chases). Chases
+// within one world still share a theme, as in MW, unless codes 19 / 20 move it on.
+void NewWorld() {
+    if (!g_out) return;
+    EnterCriticalSection(&g_lock);
+    const bool free = g_theme < 0;   // never under a running theme
+    if (free) g_pfTheme = int((MwRandom(4) + 1) & 3);
+    LeaveCriticalSection(&g_lock);
+    if (free) Log("music: world loaded, pursuit theme %d", g_pfTheme);
 }
 
 void Shutdown() {
@@ -590,7 +603,7 @@ void Shutdown() {
 
 // PFEATrax switching to interactive pursuit music (0x4DF1F2..0x4DF2AA): PursuitID = theme + 1, +0x148 = 1, then the
 // mood's "Init" message (the caller: nativespeech::MusicInit). MW's theme (+0x144) is (bRandom(4) + 1) & 3 once, in
-// the PFEATrax ctor (0x4F8733); it advances only with codes 19 / 20.
+// the PFEATrax ctor (0x4F8830); it advances only with codes 19 / 20.
 void Begin() {
     testsession::AudioEvent("MUSIC", "REQUEST", g_pfTheme, "GAMEPLAY PURSUIT START (PFEATRAX INTERACTIVE)");
     if (!g_out) { testsession::AudioEvent("MUSIC", "REJECTED", g_pfTheme, "BACKEND UNAVAILABLE"); return; }

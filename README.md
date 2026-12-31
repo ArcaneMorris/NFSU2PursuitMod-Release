@@ -16,6 +16,7 @@ what hasn't been fully playtested yet. The latest version is on the [Releases](.
   under the Bank box shows your stage, bounty and heat limit, and what the next stage needs.
 - Each car keeps its own heat. New visual parts cool a car down, and so do race wins and escapes in another car. The
   shops show Most Wanted's heat meter with your heat before and after the parts you're looking at.
+- Cop cars with Most Wanted's paint, chrome and glass, reflections of the city and a shadow on the road.
 - Police light bars, sirens and flashing headlights. Damaged cop cars smoke from the engine; wrecks smoke heavily.
 - The police are Bayview's: BPD shield and lettering on the cop cars, the arrest-scene officers, the ticket and the
   texts.

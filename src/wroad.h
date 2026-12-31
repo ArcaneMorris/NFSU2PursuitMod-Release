@@ -67,6 +67,11 @@ extern std::vector<Profile> g_profiles;  // [0x9B38B8]
 extern const Profile kDefaultProfile;    // 0x9B3830
 
 bool Build(const char* routesPath);
+// B126, wwalls.cpp: U2's permanent walls (free-roam track stream), loaded before Build. WallAlong: the first wall on
+// a -> b (U2 frame) as a fraction of the way, 2 when none (or no walls loaded).
+bool LoadWalls(const char* streamPath);
+float WallAlong(const float* a, const float* b);
+extern int g_b126;   // hidden-test A/B (-b126 N): 1 spans end at walls, 2 RejoinRoad, 4 the nav doesn't outrun its trail; all on
 bool Loaded();
 
 // U2 world (x, y, z up) <-> MW's simulation frame (index 1 up), MW's own swizzle of its world: sim = (-y, z, x). A
@@ -207,6 +212,8 @@ struct Nav {
     void PositionUpdate(const Segment& s);                  // 0x7753E0
     bool LaneChangeStep(float dist);                        // 0x7660A0
     void PushPoint(float minDist);                          // 0x76EC70
+    const float* leash = nullptr;   // B126: the car (MW frame) while RaceNavPoint advances the nav
+    void SpanToWalls(const float* edge, float* out) const;  // B126 (U2 walls)
     void SetLateral(const float* carPos);                   // 0x777770
 };
 
@@ -229,6 +236,8 @@ float RaceNavPoint(Nav& nav, const float* carPos, const float* carVel, float L, 
 // one over 70 m away is re-placed (ResetDriveToNav(2), type 2, advance L, 0x776600(1)), as is one the vehicle is over
 // 2 m outside of when a fresh nav at the vehicle fits it better. MW frame; dir = the vehicle's heading.
 void KeepNavAhead(Nav& nav, const float* pos, const float* dir, const float* vel, float L);
+// B126: the last step of KeepNavAhead alone, for a car with a permanent wall between it and its aim; true when re-placed.
+bool RejoinRoad(Nav& nav, const float* pos, const float* dir, const float* vel, float L, const float* wantDir);
 
 // ---- A vehicle's road tracking (every AIVehicle: +0x140 / +0x428 navs kept by 0x442420; IVehicleAI vt+0xA8..0xB8) ----
 // A stored road place (0x10 bytes): segment, travel direction (index of the node it heads for), t along the travel

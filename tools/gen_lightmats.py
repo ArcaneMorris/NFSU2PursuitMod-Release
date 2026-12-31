@@ -25,7 +25,27 @@ WANTED = ['DRIVER']
 # PLAINNOTHING (user 2026-12-22: no cop model may point to it, after B1 / B50 / B93 / B101 all drew parts black through it):
 # the meshes MW itself gives PLAINNOTHING (BODY_PLAINNOTHING wheel wells / underbody, TIRE_KIT00_BACK) name a copy with
 # MW's values, so any PLAINNOTHING left in a cop model is an error (check_lightmats.py). MW draws them black too.
-COPIES = ['HEADLIGHTREFLECTOR', 'HEADLIGHTGLASS', 'PLAINNOTHING']
+# NF5 reflections (2026-12-31): every light material MW's cop meshes use whose values differ from U2's (BOTTOM is the same in
+# both, DRIVER is overwritten above; CALIPER / BRAKEDISC meshes aren't in the converted models). DRIVERHEAD is the cops'
+# body paint: MW names those meshes CARSKIN (0xD6D6080A), which its CarRenderInfo (ctor 0x75F5D0, +0xD8) replaces with the
+# car type's stock base paint: part 0x350429BC for all 11 cop types -> light material DRIVERHEAD.
+# U2's pool for them holds 220 (0x5BB700); its own library takes 186.
+COPIES = ['HEADLIGHTREFLECTOR', 'HEADLIGHTGLASS', 'PLAINNOTHING', 'DRIVERHEAD', 'ALUMINUM', 'BRAKELIGHT', 'CARBONFIBER',
+          'CARBONFIBER2', 'CHROME', 'CLEARPLASTIC', 'DECAL', 'DIABLOHP', 'DULLPLASTIC', 'GRILL', 'INTERIOR', 'LICENSEPLATE',
+          'MAGCHROME', 'MAGGUNMETAL', 'MAGSILVER', 'MOLDINGS', 'RUBBER', 'WINDOWMASK', 'WINDSHIELD']
+CARSKIN = 0xD6D6080A
+COP_PAINT = 'DRIVERHEAD'
+# MW values -> U2's shader units (both games' IDI_CAR_FX disassembled, NF5):
+# reflection: MW ps_2_0 = envmap x saturate(min + range x facing^power) x alpha x 0.5 (setter 0x6C76E0 x1.0; the
+#   ps_1_1 technique x0.5 in the setter instead); U2 ps_1_1 = envmap x (min + range x facing^power) x alpha x 2 (setter
+#   0x5BD4A0 x0.5, shader x2 x2): U2 value = MW x 0.25.
+#   MW saturates (min 2.0 / 3.0 materials: glass, chrome), U2's shader doesn't: env_curve() writes the capped curve.
+# alpha: MW's setter uses a quarter of the range (0x8910F0 = 0.25), U2's all of it.
+# alpha by name: MW 0x6BE1B0 / U2 0x5BB5B0 set +0x50 / +0x54 of glass names when the record loads (same values in both
+#   games); the copies have other names, so the values are written here.
+ENV_SCALE, ALPHA_RANGE = 0.25, 0.25
+ALPHA_BY_NAME = {'CLEARPLASTIC': (0.4, 0.8), 'HEADLIGHTGLASS': (0.4, 0.8), 'WINDOWMASK': (0.3, 1.0), 'MOLDINGS': (0.3, 1.0),
+                 'WINDSHIELD': (0.3, 1.0)}
 COP_COPY_PREFIX = 'MW_'
 U2_SIZE, MW_SIZE, FLOATS_AT = 0xA0, 0xA8, 0x30
 
@@ -56,6 +76,38 @@ def fl(x):
     return t + ('f' if '.' in t or 'e' in t else '.0f')
 
 
+def env_curve(lo, hi, power):
+    """(min, max, power) whose lo + (hi - lo) x f^power follows MW's saturate(lo + (hi - lo) x f^power) best (f = facing,
+    0.01..1 as both vertex shaders clamp it), and the RMS error left."""
+    if max(lo, hi) <= 1.0:
+        return (lo, hi, power), 0.0
+    if lo == hi:
+        return (1.0, 1.0, power), 0.0
+    fs = [0.01 + 0.99 * i / 198 for i in range(199)]
+    mw = [min(1.0, max(0.0, lo + (hi - lo) * f ** power)) for f in fs]
+
+    def err(a, b, q):
+        return (sum((a + (b - a) * f ** q - m) ** 2 for f, m in zip(fs, mw)) / len(fs)) ** 0.5
+    best = (err(lo, hi, power), lo, hi, power)          # MW's own numbers, when the cap hardly shows
+    a, b = min(1.0, lo), min(1.0, hi)                   # the capped ends, and the power that fits between them
+    for i in range(1, 400):
+        best = min(best, (err(a, b, i * 0.05), a, b, i * 0.05))
+    return best[1:], best[0]
+
+
+def to_u2(name, vals):
+    """MW's 28 floats (+0x30..) in U2's shader units (above)."""
+    v = list(vals)
+    lo, hi = ALPHA_BY_NAME.get(name, (v[8], v[9]))      # +0x50 / +0x54
+    v[8], v[9] = lo, lo + (hi - lo) * ALPHA_RANGE
+    (lo, hi, power), e = env_curve(v[20], v[24], v[19])  # +0x80 envmap min scale, +0x90 max scale, +0x7C power
+    if (lo, hi, power) != (v[20], v[24], v[19]):
+        print('  %-19s envmap %.2f..%.2f ^%.2f -> %.2f..%.2f ^%.2f (capped as MW, error %.2f)' % (
+            name, v[20], v[24], v[19], lo, hi, power, e))
+    v[19], v[20], v[24] = power, lo * ENV_SCALE, hi * ENV_SCALE
+    return v
+
+
 def main():
     mw =sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, '..', '..', 'Need For Speed Most Wanted Black Edition')
     u2 = sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, '..', '..', 'Need for Speed - Underground 2')
@@ -68,8 +120,8 @@ def main():
         h = bhash(name)
         assert struct.unpack_from('<I', m, 0x0C)[0] == h == struct.unpack_from('<I', u, 0x0C)[0], name
         assert COP_COPY_PREFIX + name not in u2r, name
-        (rows if name in WANTED else copies).append((name, h, struct.unpack_from('<%df' % ((U2_SIZE - FLOATS_AT) // 4), m, FLOATS_AT),
-                                                    struct.unpack_from('<2f', m, U2_SIZE)))
+        vals = to_u2(name, struct.unpack_from('<%df' % ((U2_SIZE - FLOATS_AT) // 4), m, FLOATS_AT))
+        (rows if name in WANTED else copies).append((name, h, vals, struct.unpack_from('<2f', m, U2_SIZE)))
     out = os.path.join(HERE, '..', 'src', 'mw_lightmats.h')
     with open(out, 'w', newline='\n') as f:
         f.write('// Generated by tools/gen_lightmats.py from MW GLOBAL/GLOBALB.BUN. Do not edit.\n'
@@ -82,7 +134,8 @@ def main():
             f.write('    {"%s", 0x%08Xu, {%s}},   // MW +0xA0 %g %g dropped (U2 record 0xA0)\n' % (
                 name, h, ', '.join(fl(v) for v in vals), *dropped))
         f.write('};\n'
-                '// B101: cop-only copies: U2\'s record <source> registered again as <copy> with MW\'s values of <source>.\n'
+                '// B101: cop-only copies: U2\'s record <source> registered again as <copy> with MW\'s values of <source>\n'
+                '// (NF5: reflection and alpha in U2 shader units, gen_lightmats.py to_u2).\n'
                 'struct CopyMaterial { const char* source; unsigned int sourceHash; const char* copy; unsigned int copyHash;'
                 ' float values[%d]; };\n'
                 'inline const CopyMaterial kCopMaterials[] = {\n' % ((U2_SIZE - FLOATS_AT) // 4))

@@ -273,9 +273,96 @@ void PhotoTest() {
     if (step < 14 && (step < 4 || step > 11 || step == 8)) overlay::RequestShot(path);
 }
 
+char g_copShotDone[512] = ";";   // -copshot: the models photographed
+
+// NF5 -copshot: hidden run. Each cop model within 30 m of the player (then one traffic car and the player's own car, for
+// comparison) is held and photographed from 5 sides: scripts\\shot_cs_<MODEL>_<n>.bmp. Test tool, not a port.
+void CopShotTest() {
+    static const bool on = bgtest::On() && strstr(GetCommandLineA(), "-copshot") != nullptr;
+    if (!on) return;
+    static char done[512] = ";";
+    static char model[24];
+    static Vec3 at{}, fwd{};
+    static int view = -1;
+    static bool shot = false;
+    static DWORD stepAt = 0, inWorldAt = 0;
+    static int taken = 0;
+    const DWORD now = GetTickCount();
+    if (Read<int>(game::kGameFlowManager) != 6 || !game::PlayerCar()) { inWorldAt = 0; return; }
+    if (!inWorldAt) inWorldAt = now;
+    if (view < 0) {
+        if (now - inWorldAt < 15000 || now - stepAt < 1500 || !CanEnter()) return;
+        void* car = nullptr;
+        // (-breakerkill: a wreck rolls on for up to 35 m)
+        bool got = pursuit::TestNearestCar(0, strstr(GetCommandLineA(), "-breakerkill") ? 80.0f : 30.0f, done, &car, &at.x, &fwd.x, model);
+        if (!got && strstr(GetCommandLineA(), "-dbmodeltest all")) return;   // the cop models only
+        if (!got && taken >= 1 && !strstr(done, ";traffic;") && pursuit::TestNearestCar(1, 30.0f, done, &car, &at.x, &fwd.x, model)) {
+            strcat_s(done, "traffic;");
+            got = true;
+        }
+        if (!got && taken >= 1 && !strstr(done, ";player;")) {
+            car = game::PlayerCar();
+            at = game::CarPos(car);
+            const BYTE* cam = Read<const BYTE*>(game::kView1Camera);
+            fwd = at - game::ReadAt<Vec3>(cam, 0x40);
+            const float l = sqrtf(fwd.x * fwd.x + fwd.y * fwd.y);
+            fwd = {fwd.x / l, fwd.y / l, 0};
+            strcpy_s(model, "player");
+            got = true;
+        }
+        if (!got) return;
+        strcat_s(done, model);
+        strcat_s(done, ";");
+        Enter();
+        if (!g_mover) { Log("copshot: could not enter"); stepAt = now; return; }
+        g_scripted = true;
+        g_script = Input{};
+        view = 0;
+        shot = false;
+        stepAt = now;
+        Log("copshot: %s at %.1f %.1f %.1f", model, at.x, at.y, at.z);
+    }
+    // yaw off the nose (deg), distance, eye height over the car's centre, field of view
+    static const float kViews[5][4] = {{35, 5.8f, 1.3f, 50}, {90, 6.0f, 0.9f, 50}, {145, 5.8f, 1.5f, 50}, {20, 9.0f, 4.5f, 40}, {-60, 5.0f, 0.3f, 50}};
+    const float* v = kViews[view];
+    const float a = atan2f(fwd.y, fwd.x) + v[0] / 57.29578f;
+    const Vec3 eye{at.x + cosf(a) * v[1], at.y + sinf(a) * v[1], at.z + v[2]};
+    const Vec3 d = at - eye;
+    *reinterpret_cast<Vec3*>(kEye) = eye;
+    g_yaw = atan2f(d.y, d.x);
+    g_pitch = atan2f(d.z, sqrtf(d.x * d.x + d.y * d.y));
+    g_fov = v[3];
+    if (!shot && now - stepAt > 500) {   // the environment map and the car's detail level settle on the new camera
+        char path[80];
+        sprintf_s(path, "scripts\\shot_cs_%s_%d.bmp", model, view);
+        overlay::RequestShot(path);
+        shot = true;
+        stepAt = now;
+    } else if (shot && now - stepAt > 250) {
+        shot = false;
+        stepAt = now;
+        if (++view == 5) {
+            view = -1;
+            ++taken;
+            g_scripted = false;
+            Cancel();
+            strcat_s(g_copShotDone, model);
+            strcat_s(g_copShotDone, ";");
+            Log("copshot: %s done (%d cars)", model, taken);
+        }
+    }
+}
+
 }  // namespace
 
 bool Active() { return g_mover != nullptr; }
+
+bool TestCopShotDone(const char* model) {
+    char key[32];
+    sprintf_s(key, ";%s;", model);
+    _strupr_s(key);
+    return strstr(g_copShotDone, key) != nullptr;
+}
 
 // ---- key filter: U2 binds the photo-mode key (P by default) to its own pause, so the press that opens photo mode also
 // opened U2's pause menu (user, live42). In gameplay the photo-mode key is taken out of U2's DirectInput keyboard reads
@@ -544,6 +631,7 @@ void Cancel() {
 void Tick() {
     __try {
         PhotoTest();
+        CopShotTest();
         if (g_beganAt && !g_mover) { Cancel(); return; }   // the camera faulted
         if (g_mover) {
             // world exit, a scene, or U2's own pause menu / overlays (its HUD mask drops to 0) end photo mode

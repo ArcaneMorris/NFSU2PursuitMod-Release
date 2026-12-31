@@ -22,5 +22,8 @@ void LogStats();
 // Test aid (-raytest): logs the polygons around p per category and 8 horizontal rays from p, the first along fwd
 // (then every 45 deg to the left).
 void Dump(const Vec3& p, const Vec3& fwd);
+// B126 diagnostic: the nearest steep polygons within r of p, those of switched-off barrier groups too, and the barrier
+// groups U2 collides `car` with (car +0x5C4 pack: count +0x2F0, group records +0x2F4).
+void LogAround(const char* what, void* car, const Vec3& p, float r);
 
 }  // namespace worldray

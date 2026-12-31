@@ -140,6 +140,7 @@ struct Cop {
     Vec3 lastPos;        // last frame's position (U2's traffic teleporter shows up as a jump)
     bool havePos;
     float behindFor;     // seconds out of sight and far behind the suspect
+    double rejoinLog;    // B126: last RejoinRoad log line
     float mwStuckTime;   // MW AIActionGetUnstuck (0x4115C0): seconds into the current 3 s window, its start point,
     float mwStuckX, mwStuckY;   // the reversing time left, and last frame's gas
     float mwReverse, mwLastGas;
@@ -2203,6 +2204,26 @@ int NavCarsNear(void* self, const float* pos, wroad::NavCar* out, int max, void*
     return n;
 }
 
+int g_rejoins = 0;   // B126: RejoinRoad re-placements this session (log)
+
+// B126 diagnostic: what stopped a police car: the walls around it and every car body near it, hidden cars' too (their
+// drawn position +0x60, the body's own +0x3C +0xB0, its disable count +0x17, the rigid body's +0x20).
+void LogStuckAround(const char* what, void* car, const Vec3& p) {
+    worldray::LogAround(what, car, p, 6.0f);
+    for (int i = 0; i < kMaxCars; ++i) {
+        void* o = CarAt(i);
+        if (!o || o == car) continue;
+        BYTE* body = ReadAt<BYTE*>(o, kCarBody);
+        BYTE* rb = RigidBody(o);
+        const Vec3 at = CarPos(o), bp = body ? *reinterpret_cast<Vec3*>(body + 0xB0) : at, rp = rb ? *reinterpret_cast<Vec3*>(rb + 0x20) : bp;
+        const float d = std::min(Len2D(at - p), std::min(Len2D(bp - p), Len2D(rp - p)));
+        if (d > 12.0f) continue;
+        Log("B126   car slot %d %p class %d driver %d sim %d: drawn %.1f %.1f %.1f, body %.1f %.1f %.1f off-count %d, rigid %.1f %.1f %.1f, %.1f m",
+            i, o, CarClass(o), CarDriverType(o), ReadAt<int>(o, kCarSimMode), at.x, at.y, at.z, bp.x, bp.y, bp.z, body ? int(body[0x17]) : -1,
+            rp.x, rp.y, rp.z, d);
+    }
+}
+
 // MW 0x412310: from the unit's position (vt+0x20, no height offset) a world ray (0x7854B0, flag 2) along its velocity,
 // min(speed + 10, 80) m long; the push from the hit's distance and normal (mwai::WallPush). U2 adaptation: worldray::Hit
 // on U2's flag-2 wall polygons (P8; until then the road edges stood in), normal as MW's barrier test gives it.
@@ -2622,6 +2643,18 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 wroad::FindPath(nav, GA, nullptr);
             }
             wroad::RaceNavPoint(nav, P, V, look, G);
+            {   // B126: back onto the car's own road when a permanent wall stands between it and its aim
+                float F[3];
+                ToMWv(bhx, bhy, 0.0f, F);
+                const float was = nav.margin;
+                if (wroad::RejoinRoad(nav, P, F, V, look, G)) {
+                    ++g_rejoins;
+                    if (g_now - c.rejoinLog > 5.0) {
+                        c.rejoinLog = g_now;
+                        Log("B126 unit %d: walled off its road (%.1f m outside), nav back on the car's road, seg %d (%d so far)", c.unit, was, nav.seg, g_rejoins);
+                    }
+                }
+            }
             P14AvoidStats(c, nearPtrs, nearCount, nav.cutMask, nav.sideR != 0);
             nav.self = nullptr;
             nav.others = nullptr;
@@ -3254,8 +3287,32 @@ void DriveCop(Cop& c, const CarInfo& ci, float dt) {
                 Log("unit %d bump dv %.1f at %.0f km/h (%s), nearest car %.1f m (%s), road off %+.1f (dist %.1f) w14 %.1f w16 %.1f, pos %.0f %.0f",
                     c.unit, bdv, sqrtf(c.bumpV[0] * c.bumpV[0] + c.bumpV[1] * c.bumpV[1]) * 3.6f,
                     c.headOnRam ? "HeadOnRam" : c.ramming ? "Ram" : direct ? "OffRoad" : "Race", nd, nk, off, rd, w14, w16, pos[0], pos[1]);
+                {   // B126: how the unit met it: velocity before / after, its last aim, and the permanent wall on the way there
+                    const float up[3] = {pos[0], pos[1], pos[2]}, ua[3] = {c.heldSeek[0], c.heldSeek[1], pos[2]};
+                    const float al = hypotf(ua[0] - up[0], ua[1] - up[1]), wt = wroad::WallAlong(up, ua);
+                    Log("B126 hit unit %d: v %.1f %.1f -> %.1f %.1f, facing %.2f %.2f, aim %.0f m at %.0f %.0f, wall on the way %.1f m, nav seg %d type %d "
+                        "side %d/%d margin %.1f, avoid W %.2f, unstick %d", c.unit, c.bumpV[0], c.bumpV[1], vel[0], vel[1], bhx, bhy, al, ua[0], ua[1],
+                        wt <= 1.0f ? wt * al : -1.0f, c.nav ? c.nav->seg : -1, c.nav ? c.nav->navType : -1, c.nav ? c.nav->sideL : 0,
+                        c.nav ? c.nav->sideR : 0, c.nav ? c.nav->margin : 0.0f, c.avWall, int(c.mwReverse > 0.0f));
+                }
+                if (bdv > 8.0f && nd > 6.0f) LogStuckAround("hit", c.car, {pos[0], pos[1], pos[2]});
             }
             c.bumpV[0] = vel[0]; c.bumpV[1] = vel[1]; c.bumpV[2] = vel[2];
+        }
+        {   // B126 diagnostic, 10 s summary: units on the chase, how often a permanent wall lies between the car and its aim,
+            // and how often a unit on full gas stands still
+            static int s_n = 0, s_wall = 0, s_stand = 0;
+            static double s_at = 0;
+            const float up[3] = {pos[0], pos[1], pos[2]}, ua[3] = {c.heldSeek[0], c.heldSeek[1], pos[2]};
+            if (c.thinkHeld) {
+                ++s_n;
+                s_wall += wroad::WallAlong(up, ua) <= 1.0f;
+                s_stand += c.mwLastGas > 0.9f && spd < 1.0f;
+            }
+            if (g_now - s_at > 10.0) {
+                if (s_n) Log("B126 aims: %d unit updates, wall between car and aim %.2f %%, standing on full gas %.2f %%", s_n, 100.0 * s_wall / s_n, 100.0 * s_stand / s_n);
+                s_at = g_now; s_n = s_wall = s_stand = 0;
+            }
         }
         // MW AIActionGetUnstuck (0x4115C0): while the driver is trying to move, every 3 s (0x890604) check how far the
         // car got; under 3 m, back up for 2 s (AIVehicle reversing, which the steering and gas/brake follow).
@@ -4521,31 +4578,6 @@ bool ReadCar(void* car, RawCar* out) {
 
 double g_lastUnusableLog[kMaxCars] = {};
 
-// Cop car shadows (live43, user: "the cop car casts no shadow"). U2 draws a car's shadow with the texture the
-// CarRenderInfo ctor (0x638190) looks up as "<car>_SHADOWIG" (0x6387EB, "%s_SHADOWFE" in the front end; hash 0x43DB50,
-// FindTextureInfo 0x4901D0(hash, 0, 0)) into +0x33C; none of the MW cop cars has one (nor has MW: its cop TEXTURES.BIN
-// hold no <car>_SHADOW*, MW PC shades car shadows with its shadow-map effects, car_shadow_map.efx), so +0x33C stays 0 and
-// U2 draws none. U2 adaptation: an empty +0x33C on a cop gets the always-loaded shadow of the U2 traffic car of its build
-// (CARS/TEXTURES.BIN: 4DR_SEDAN_SHADOWIG for the sedans, COUPE_SHADOWIG for the GTO / sport cars, SUV_SHADOWIG for the SUVs).
-void LogCopShadow(const char* model, const char* donor, void* tex) {
-    static std::set<std::string> logged;
-    if (logged.insert(model).second) Log("cop shadow: %s takes U2's %s (texture %p)", model, donor, tex);
-}
-void CopShadow(void* car, const char* model) {
-    __try {
-        BYTE* ri = ReadAt<BYTE*>(car, 0x554);   // CarRenderInfo (copdamage kCarRenderInfo)
-        if (!ri || *reinterpret_cast<void**>(ri + 0x33C)) return;
-        const char* donor = !_strnicmp(model, "COPSUV", 6) ? "SUV_SHADOWIG"
-                          : !_strnicmp(model, "COPGTO", 6) || !_strnicmp(model, "COPSPORT", 8) ? "COUPE_SHADOWIG" : "4DR_SEDAN_SHADOWIG";
-        DWORD h = 0xFFFFFFFF;   // bStringHash (0x43DB50)
-        for (const char* p = donor; *p; ++p) h = h * 33 + BYTE(*p);
-        void* tex = reinterpret_cast<void*(__cdecl*)(DWORD, int, int)>(0x4901D0)(h, 0, 0);
-        if (!tex) return;
-        *reinterpret_cast<void**>(ri + 0x33C) = tex;
-        LogCopShadow(model, donor, tex);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {}
-}
-
 void SampleWorld(float dt) {
     for (int i = 0; i < kMaxCars; ++i) {
         CarInfo& ci = g_cars[i];
@@ -4593,7 +4625,6 @@ void SampleWorld(float dt) {
             const char* n = TypeName(t);
             if (n) strncpy_s(ci.model, n, _TRUNCATE);
             ci.copModel = carpool::IsCopType(t) || (n && !_stricmp(n, g_cfg.copModel));   // any MW cop car type
-            if (ci.copModel && ci.inWorld) CopShadow(car, ci.model);
         }
         bool aiKind = ci.driverType == 2 || ci.driverType == 3 || ci.driverType == 4;
         bool modelOk = !g_cfg.copModelOnly || g_typeOffset < 0 || ci.copModel;
@@ -7745,6 +7776,17 @@ void UpdateCopManager(float dt) {
             const CarInfo* ci = InfoFor(car);
             BYTE* nav = ReadAt<BYTE*>(car, 0x30);
             if (!tick || !ci || !nav) continue;
+            {   // B126: a patrol that should drive and stands: what is around it
+                static std::map<void*, double> s_stood, s_said;
+                auto pd = g_patrolDrive.find(car);
+                const bool stands = ci->speed < 0.5f && pd != g_patrolDrive.end() && pd->second.want > 2.0f && g_now - f->second > 5.0;
+                if (!stands) s_stood.erase(car);
+                else if (!s_stood.count(car)) s_stood[car] = g_now;
+                else if (g_now - s_stood[car] > 2.0 && g_now - s_said[car] > 15.0) {
+                    s_said[car] = g_now;
+                    LogStuckAround("patrol stands", car, ci->pos);
+                }
+            }
             if (g_now - f->second > 20.0) {
                 double& late = s_lastLate[car];
                 if (g_now - late < 2.0) continue;
@@ -8541,6 +8583,7 @@ void UpdatePursuit(float dt) {
                 c.unit, c.stalled, c.dist, AIGoalType(ai), car[0x998], car[0x999], *reinterpret_cast<int*>(car + 0x974),
                 car[0x550], *reinterpret_cast<int*>(car + 0x5CC), act, act ? *reinterpret_cast<DWORD*>(act) : 0,
                 act ? *reinterpret_cast<int*>(act + 0x14) : -1);
+            LogStuckAround("stalled", c.car, ci->pos);
             car[kCarAIDriving] = 1;      // a hard hit switches U2's traffic driver off (+0x550 = 0)
             car[0x999] = 0;
             if (ai) RefreshAction(ai);
@@ -10216,6 +10259,7 @@ void Tick(bool logic) {
     static bool carHeatPending = false;   // NF23: the career car's own heat, once per entry
     if (!g_active) {
         Log("entered gameplay, race type %d", Read<int>(kRaceType)); g_logTableSoon = true; carHeatPending = true;
+        music::NewWorld();   // B125
         LockoutAtRaceStart("race start");
     }
     g_active = true;
@@ -12304,6 +12348,30 @@ bool TestCopInView(float maxDist, const char** name) {
     return false;
 }
 
+// Test hook (NF5 -copshot): see pursuit.h.
+bool TestNearestCar(int kind, float maxDist, const char* done, void** car, float* pos3, float* heading3, char* model24) {
+    static const bool breakerKill = strstr(GetCommandLineA(), "-breakerkill") != nullptr;
+    const CarInfo* best = nullptr;
+    for (const CarInfo& c : g_cars) {
+        if (!c.car || !c.inWorld || !c.model[0] || c.dist > maxDist || c.copModel != (kind == 0)) continue;
+        if (kind == 0 && breakerKill) {   // -breakerkill: only once the breaker zone wrecked it, 2 s later (at rest)
+            const Wreck* w = nullptr;
+            for (const auto& x : g_wrecks) if (x.car == c.car) w = &x;
+            if (!w || w->destroyedFor < 2.0f) continue;
+        }
+        char key[32];
+        sprintf_s(key, ";%s;", c.model);
+        if (strstr(done, key) || (best && best->dist <= c.dist)) continue;
+        best = &c;
+    }
+    if (!best) return false;
+    *car = best->car;
+    memcpy(pos3, &best->pos, 12);
+    memcpy(heading3, &best->heading, 12);
+    strcpy_s(model24, 24, best->model);
+    return true;
+}
+
 // Test hook (-wrecktest): wrecks the nearest unit within maxDist in front of the camera (as a destroy by damage), so
 // hidden runs put wrecks in view. Returns true if one was destroyed.
 bool TestWreckNearest(float maxDist) {
@@ -13925,14 +13993,18 @@ void TestDebugCopControls() {
 // B50 fixture (hidden, U2 test adaptation): -bgtest -debugmenu -shots -dbmodeltest MODEL - a debug session, the player
 // car stopped on a road, and the debug menu's cop spawn (DB7: one MODEL car 15 m in front) so that pursuitcam's
 // -modelinspect view (same MODEL) photographs it from four sides. No pursuit, no gameplay claim.
+// MODEL "all" (with -copshot): every cop model in turn, each dismissed once photographed. -breakerkill: a pursuit
+// breaker's zone (BreakerStopCops, 5 m, 1 s) falls on the placed cop, so the photos show the full damage.
 void TestDebugModelView() {
     const char* arg = strstr(GetCommandLineA(), "-dbmodeltest ");
     if (!bgtest::On() || !arg) return;
     static int step = 0, attempts = 0;
+    static bool all = false;
+    static const bool breakerKill = strstr(GetCommandLineA(), "-breakerkill") != nullptr;
     static DWORD at = GetTickCount(), began = at;
     const DWORD now = GetTickCount();
     if (step == 99) return;
-    if (now - began > 120000) { Log("DBMODEL FAIL timeout step=%d", step); step = 99; return; }
+    if (now - began > (all ? 300000u : 120000u)) { Log("DBMODEL FAIL timeout step=%d", step); step = 99; return; }
     if (!g_active || now - at < 2000 || !DebugWorldReady()) return;
     if (step == 0) {
         if (now - at < 5000) return;
@@ -13940,6 +14012,7 @@ void TestDebugModelView() {
         if (sscanf_s(arg + 13, "%15s", model, unsigned(sizeof(model))) != 1) { step = 99; return; }
         int idx = -1;
         for (int i = 0; i < 10; ++i) if (!_stricmp(kTestCopModels[i], model)) idx = i;
+        if (!_stricmp(model, "all")) { all = true; idx = 0; }
         if (idx < 0) { Log("DBMODEL FAIL unknown model %s", model); step = 99; return; }
         g_debug = true; g_test.row = DB_COP;
         DebugDispatch(DB_SESSION);
@@ -13952,11 +14025,30 @@ void TestDebugModelView() {
         Log("DBMODEL fixture: %s, 1 car, FRONT 15 m", model);
         step = 1; at = now;
     } else if (step == 1) {
-        if (!g_testCops.empty()) { Log("DBMODEL placed: %p", *g_testCops.begin()); g_debug = false; step = 99; return; }   // (panel off for the photos)
+        if (!g_testCops.empty()) {
+            void* car = *g_testCops.begin();
+            Log("DBMODEL placed: %p %s", car, kTestCopModels[g_test.copModel]);
+            g_debug = false;   // panel off for the photos
+            if (breakerKill) BreakerStopCops(CarPos(car), 5.0f, 1.0f);
+            step = all ? 2 : 99; at = now;
+            return;
+        }
         if (++attempts > 20) { Log("DBMODEL FAIL no placement"); step = 99; return; }
         g_test.copSide = (attempts - 1) % 4; g_test.copDistance = 12 + ((attempts - 1) / 4) * 3;
         DebugDispatch(DB_COP); at = now;
         if (!g_testCops.empty()) g_debug = false;   // panel off before pursuitcam's views start
+    } else if (step == 2) {   // "all": the next model once this one is photographed
+        const char* model = kTestCopModels[g_test.copModel];
+        const bool done = photomode::TestCopShotDone(model);
+        if (!done && now - at < 40000) return;
+        if (!done) Log("DBMODEL FAIL no photos of %s", model);
+        const std::vector<void*> cars(g_testCops.begin(), g_testCops.end());
+        for (void* car : cars) DebugDismissCop(car);
+        g_testCops.clear();
+        if (g_test.copModel == 9) { Log("DBMODEL all done"); step = 99; return; }
+        ++g_test.copModel; g_test.copSide = 0; g_test.copDistance = 15; attempts = 0;
+        g_debug = true;
+        step = 1; at = now;
     }
 }
 

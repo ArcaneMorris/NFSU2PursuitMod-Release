@@ -32,6 +32,23 @@ CARTEXTURES_CACHE_HASH = 0x0287BF4F
 MAX_SKIN = 512
 
 
+# NF5 shadows (2026-12-31): U2 draws a car's soft ground shadow with <CAR>_SHADOWIG, which it requests for every car it
+# loads (0x631E20 "%s_SHADOW%s"; CarRenderInfo +0x33C, ctor 0x638190). MW's cops have none (MW PC draws shadow maps), so
+# each cop gets U2's own shadow art of the traffic car of its build under its own name (U2 adaptation).
+SHADOW_DONORS = (('COPSUV', 'SUV'), ('COPGTO', 'COUPE'), ('COPSPORT', 'COUPE'), ('COP', '4DR_SEDAN'))
+
+
+def cop_shadow(slot, u2map):
+    donor = next(d for p, d in SHADOW_DONORS if slot.startswith(p))
+    t = u2map[bhash(donor + '_SHADOWIG')]
+    raw = bytearray(jdlz.decompress(t.block))
+    name = slot + '_SHADOWIG'
+    i = len(raw) - 0x9C
+    raw[i + 0x0C:i + 0x24] = name.encode().ljust(0x18, b'\0')
+    struct.pack_into('<I', raw, i + 0x24, bhash(name))
+    return Texture(bhash(name), jdlz.compress(bytes(raw)), len(raw), t.flags)
+
+
 def cop_skins(mw_skin, atlas, slot, template, u2map, replace, small_info=None):
     """<slot>_SKIN1..8 = MW's own <CAR>_SKIN1 record (pixels + info, MW's size, format and mip count; B1: the skins
     used to be resized to the template's 128x128), renamed (info name +0x0C, hash +0x24); the template's flags.
@@ -136,7 +153,7 @@ def main():
         model = model or slot
         atlas, skin, coptex = cop_skin.load(os.path.join(mw, 'CARS', model), model)
         skins = cop_skins(skin, atlas, slot, template, u2map, replace, small_info)
-        for t in skins + [t for t in coptex if t.hash != skin.hash]:
+        for t in skins + [cop_shadow(slot, u2map)] + [t for t in coptex if t.hash != skin.hash]:
             if t.hash in added:
                 print('  %s: texture %#010x already added by an earlier car' % (slot, t.hash))
                 continue

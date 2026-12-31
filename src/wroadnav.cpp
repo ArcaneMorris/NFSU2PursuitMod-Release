@@ -969,12 +969,44 @@ void Nav::Advance(float dist, const float* wantDir, float speed) {
     if (dist > 0.0f) {
         float chunk = step * 1.1f;   // 0x8910C4
         do {
+            // B126, U2 adaptation: the trail holds 32 points (~1.3 x the look-ahead). Where the road doubles back beside a
+            // median the nav ran round the bend and down the other side, the points at the car were overwritten and the car
+            // steered at the nav through the median. While a permanent wall hides the nav from the car, it waits before it
+            // would drop the point the car is at.
+            if (leash && buf->count == buf->cap && bufIndex == 0) {
+                float a[3], b[3];
+                ToU2(leash, a);
+                ToU2(pos, b);
+                b[2] = a[2];
+                if (WallAlong(a, b) <= 1.0f) return;
+            }
             float d = dist <= chunk ? dist : chunk;
             Step(d, wantDir);
             PushPoint(step);
             dist -= d;
         } while (dist > 0.0f);
     }
+}
+
+// B126, U2 adaptation (no MW counterpart): MW's network was authored with its spans inside its walls; the mod's are U2's
+// road widths, which reach across medians and ramp dividers, so the corner cut (0x776600) aimed cars through them. A
+// permanent wall between the nav position and a span edge moves that edge to MW's own margin from the wall (half width +
+// 1.5 m, 0x8B5A78), never past the nav position.
+void Nav::SpanToWalls(const float* edge, float* out) const {
+    Copy3(out, edge);
+    if (!(g_b126 & 1)) return;
+    const float d[3] = {edge[0] - pos[0], edge[1] - pos[1], edge[2] - pos[2]};
+    const float l = Len3(d), m = width + 1.5f;
+    if (l < 0.01f) return;
+    const float k = (l + m) / l, beyond[3] = {pos[0] + d[0] * k, pos[1] + d[1] * k, pos[2] + d[2] * k};
+    float a[3], b[3];
+    ToU2(pos, a);
+    ToU2(beyond, b);
+    const float t = WallAlong(a, b);
+    if (t > 1.0f) return;
+    const float keep = std::max(t * (l + m) - m, 0.05f) / l;
+    if (keep >= 1.0f) return;
+    for (int i = 0; i < 3; ++i) out[i] = pos[i] + d[i] * keep;
 }
 
 // 0x76EC70: append the nav position to the path buffer once it is `minDist` from the last entry (a step back over
@@ -997,8 +1029,11 @@ void Nav::PushPoint(float minDist) {
     e.pad[0] = 0;
     float tt = t > 0.0f ? (t < 1.0f ? t : 1.0f) : 0.0f;   // 0x764C20
     e.t = WORD(lrintf(tt * 65535.0f));
-    e.a[0] = posL[0]; e.a[1] = posL[2];
-    e.b[0] = posR[0]; e.b[1] = posR[2];
+    float eL[3], eR[3];
+    SpanToWalls(posL, eL);
+    SpanToWalls(posR, eR);
+    e.a[0] = eL[0]; e.a[1] = eL[2];
+    e.b[0] = eR[0]; e.b[1] = eR[2];
     float ax = e.a[0] - pos[0], az = e.a[1] - pos[2], bx = e.b[0] - pos[0], bz = e.b[1] - pos[2];
     float across[2] = {-(bz - az), bx - ax};
     Norm2(across, e.dir);
@@ -1687,6 +1722,38 @@ void KeepNavAhead(Nav& nav, const float* pos, const float* dir, const float* vel
     nav.Update(true, pos, vel);
 }
 
+// B126, U2 adaptation: a police car whose way to its aim a permanent wall blocks gets MW's own cure for AI racers (the end
+// of 0x42F140, unchanged): over 2 m outside its road span, a fresh nav at the car on a road (not a connector) that is
+// neither in the trail nor on the path, and that fits the car better, puts the drive-to nav back on the car's road. MW's
+// police action (0x428720) has no such check: 0x414960 runs the nav on past the car when the road bends back towards it,
+// onto the road beyond the median, and the car then steers at the wall between the two.
+bool RejoinRoad(Nav& nav, const float* pos, const float* dir, const float* vel, float L, const float* wantDir) {
+    const float m = nav.margin;
+    if (!(g_b126 & 2) || !nav.valid || m <= 2.0f) return false;   // 0x890D3C
+    float a[3], b[3];
+    ToU2(pos, a);
+    ToU2(nav.hasBuffer && (nav.sideL || nav.sideR) ? nav.aim : nav.pos, b);
+    b[2] = a[2];
+    if (WallAlong(a, b) > 1.0f) return false;
+    Nav fresh;
+    fresh.navType = 2;
+    fresh.mode = nav.mode;
+    fresh.laneSel = nav.laneSel;
+    fresh.width = nav.width;
+    fresh.skipConnectors = nav.skipConnectors;
+    fresh.EnableBuffer(nav.hasBuffer);
+    fresh.PlaceAt(pos, dir, false, 1.0f);
+    if (!fresh.valid) return false;
+    if ((g_segs[fresh.seg].flags & kSegConnector) || nav.InBuffer(fresh.seg, false) || nav.InPath(fresh.seg)) return false;
+    fresh.Update(false, pos, vel);
+    if (!(fresh.margin < m)) return false;
+    nav.ResetDriveTo(pos, dir, 2);
+    nav.navType = 2;
+    nav.Advance(L, wantDir, 0.0f);
+    nav.Update(true, pos, vel);
+    return true;
+}
+
 float RaceNavPoint(Nav& nav, const float* carPos, const float* carVel, float L, const float* wantDir) {
     if (nav.atEnd) return 0.0f;
     float d[3] = {nav.pos[0] - carPos[0], nav.pos[1] - carPos[1], nav.pos[2] - carPos[2]};
@@ -1699,7 +1766,11 @@ float RaceNavPoint(Nav& nav, const float* carPos, const float* carVel, float L, 
     float disc = b * b - ((d[0] * d[0] + d[2] * d[2]) - L * L) * a * 4.0f;   // 0x890E98
     if (0.0f <= disc && 1e-5f < a + a) {   // 0x8910CC
         float s = (sqrtf(disc) - b) / (a + a);
-        if (0.0f < s) nav.Advance(s, wantDir, L);
+        if (0.0f < s) {
+            nav.leash = (g_b126 & 4) ? carPos : nullptr;   // B126
+            nav.Advance(s, wantDir, L);
+            nav.leash = nullptr;
+        }
     }
     nav.Update(true, carPos, carVel);
     return dist;

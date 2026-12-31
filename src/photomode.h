@@ -9,7 +9,9 @@
 namespace photomode {
 
 void Tick();      // each frame from the frame hook: keys, entry / exit, the -phototest script
-bool Active();    // the photo camera is on screen
+bool Active();
+bool TestCopShotDone(const char* model);   // NF5 -copshot: this model has been photographed
+    // the photo camera is on screen
 void Draw();      // inside the overlay draw callback while Active(): the help line and the "saved" note
 void Cancel();    // leaves photo mode (world exit, mod shutdown)
 void InstallKeyFilter();   // hide the photo-mode key from U2's keyboard (action-mapped) in gameplay: U2 binds P to its pause

@@ -1348,7 +1348,7 @@ void Update() {
             const DWORD* t = reinterpret_cast<const DWORD*>(ri + 0x638);
             // FindTextureInfo 0x4901D0(hash, 0, 0) (as B43 proved TREAD resident): is the cracked glass loaded?
             const void* glass = reinterpret_cast<void*(__cdecl*)(DWORD, int, int)>(0x4901D0)(kWindowDamage0, 0, 0);
-            Log("B28: car %p WINDOW_DAMAGE0 texture %p, broken lights 0x%X", it->first, glass, s.lightDamage);
+            Log("B28: car %p WINDOW_DAMAGE0 texture %p, broken lights 0x%X", it->first, glass, BrokenLights(it->first));
             Log("B28: car %p damage zones 0x%08X applied: %d of MW's part slots damaged; glass entries 13 %08X->%08X, 14 "
                 "%08X->%08X, 19 %08X->%08X", it->first, s.zones, damaged, t[13 * 4], t[13 * 4 + 1], t[14 * 4], t[14 * 4 + 1],
                 t[19 * 4], t[19 * 4 + 1]);
