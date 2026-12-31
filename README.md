@@ -257,6 +257,7 @@ right after the problem. Its first line names the mod version and build.
 | [FusionFix](https://github.com/ThirteenAG/WidescreenFixesPack) (the successor of WidescreenFix, by the same author) | supported since v0.8.1; the pursuit HUD follows its layout and its HUD aspect ratio option |
 | [NFSU2 Extra Options](https://github.com/ExOptsTeam/NFSU2ExOpts) | used during development |
 | NFSU2Fix | used during development |
+| [NFSU2 Unlimiter](https://github.com/nlgxzef/NFSU2Unlimiter) | supported since v0.8.6 (tested with v4.0.0.1002); with its `CarSoundTuner` on, police cars have no engine sound |
 | Other mods | not tested; mods that change cops, traffic or the HUD may conflict |
 
 ## For developers

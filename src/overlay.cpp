@@ -596,10 +596,17 @@ bool LoadGameFont(const char* bundle) {
         if (Rd(r + 0x24) != texHash) continue;
         const uint32_t off = Rd(r + 0x30), size = Rd(r + 0x38);
         const int w = *reinterpret_cast<const uint16_t*>(r + 0x44), h = *reinterpret_cast<const uint16_t*>(r + 0x46);
-        const BYTE* fmt = formats && i < nFormats ? formats + i * 0x20 + 0x18 : nullptr;
-        const TexFormat tf = fmt && !memcmp(fmt, "DXT1", 4) ? TEX_DXT1 : fmt && !memcmp(fmt, "DXT5", 4) ? TEX_DXT5 : TEX_DXT3;
-        if (off + size > nPixels) break;
-        g_gameFont = CreateTexture(w, h, tf, pixels + off, size);
+        // B121 (GitHub issue 7): the D3D format is at +0x14 of U2's 0x33310005 record (MW: +0x18); read at +0x18, a
+        // replaced font stored as DXT5 was decoded as U2's own DXT3 and every letter became noise. Without a format
+        // record the info's compression byte +0x4A tells (0x22 DXT1, 0x24 DXT3, 0x26 DXT5). Any other format: 5x8 font.
+        char fmt[5] = "?";
+        if (formats && i < nFormats) memcpy(fmt, formats + i * 0x20 + 0x14, 4);
+        else if (r[0x4A] == 0x22 || r[0x4A] == 0x24 || r[0x4A] == 0x26) sprintf_s(fmt, "DXT%d", (r[0x4A] - 0x20) / 2 * 2 - 1);
+        const bool known = !strcmp(fmt, "DXT1") || !strcmp(fmt, "DXT3") || !strcmp(fmt, "DXT5");
+        Log("overlay: U2 font texture %dx%d, format %s (0x%08X, info byte 0x%02X), %u bytes", w, h, known ? fmt : "not supported",
+            Rd(reinterpret_cast<const BYTE*>(fmt)), r[0x4A], size);
+        if (!known || size > nPixels || off > nPixels - size) break;
+        g_gameFont = CreateTexture(w, h, fmt[3] == '1' ? TEX_DXT1 : fmt[3] == '5' ? TEX_DXT5 : TEX_DXT3, pixels + off, size);
         g_ggW = float(w); g_ggH = float(h);
         break;
     }

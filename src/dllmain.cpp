@@ -299,10 +299,31 @@ void FocusLog() {
     }
 }
 
+// B122 / B123: U2's entry point calls its main function (0x75BE2B -> 0x580E00) once every ASI is loaded.
+DWORD g_origMain = 0;
+void AfterAsis() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    carpool::AfterAsis();
+    testsession::AfterAsis();
+}
+__declspec(naked) void MainThunk() {
+    __asm {
+        pushad
+        pushfd
+        call AfterAsis
+        popfd
+        popad
+        jmp dword ptr [g_origMain]
+    }
+}
+
 void __cdecl FrameHook() {
     g_lastFrameTick = GetTickCount();
     FocusLog();
     testsession::OnFrame();
+    if (!g_origMain) AfterAsis();   // (only if the entry point's call wasn't there)
     FrameStats();
     if (!g_cfg.enabled || !g_cfg.mwHud || game::Read<int>(game::kGameFlowManager)!=6 || !mwhud::ResultsWaiting()) rewardaudio::Stop();
     else rewardaudio::Tick(!bgtest::On() && GetForegroundWindow()!=game::Read<HWND>(game::kGameHwnd));
@@ -638,7 +659,10 @@ void Init(HMODULE self) {
         Log("eModel::Init hooked: model names go to models.log every 20 s");
     // P7: last, so the stubs copy the code as the other hooks left it
     if (g_cfg.carPool) carpool::MoveWorldCars();
-    Log("ready. F9 toggles the mod, F8 starts a pursuit, F7 shows the debug overlay");
+    if (*reinterpret_cast<const BYTE*>(0x75BE2B) != 0xE8 || !PatchCall(0x75BE2B, reinterpret_cast<void*>(&MainThunk), &g_origMain))
+        Log("U2's main call not found: hooks on other mods' code wait for the first frame");
+    Log(g_cfg.debugMenu ? "ready. F9 toggles the mod, F7 opens the debug menu, F8 starts a pursuit (in free roam)"
+                        : "ready. F9 toggles the mod, F7 shows the debug overlay (F8 needs DebugMenu = 1 in the ini)");
 }
 
 }  // namespace

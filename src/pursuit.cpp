@@ -4324,7 +4324,7 @@ int g_copTypeIndex = -1;
 // context, 1 in the last); the streamer still picks at most 7 traffic models per session.
 void EnableServiceVehicles(char* base) {
     static const BYTE kVan[5] = {3, 3, 3, 3, 1};
-    for (int i = 0; i < 128; ++i) {
+    for (int i = 0; i < 256; ++i) {
         const char* n = TypeName(i);
         if (!n) break;
         // (not the BUS: U2 never shipped it in traffic; in live test 4 it bounced and blocked streets, untextured, its
@@ -4346,7 +4346,7 @@ void KeepCopModelLoaded() {
     char* base = Read<char*>(kCarTypeTable);
     if (base && base != servicesFor && g_cfg.serviceVehicles) { EnableServiceVehicles(base); servicesFor = base; }
     if (!base || base == doneFor || !g_cfg.copModel[0]) return;
-    for (int i = 0; i < 128; ++i) {
+    for (int i = 0; i < 256; ++i) {
         const char* n = TypeName(i);
         if (!n) break;
         if (_stricmp(n, g_cfg.copModel)) continue;
@@ -4386,7 +4386,7 @@ void AssignCopSlots(BYTE* streamer, int ctx) {
     for (int i = 0; i < n; ++i) {
         BYTE* slot = slots + i * kEventCarStride;
         int t = *reinterpret_cast<int*>(slot + 0x10);
-        if (t < 0 || t >= 128 || *reinterpret_cast<int*>(types + t * kCarTypeStride + kCarTypeUsage) != 2) continue;
+        if (t < 0 || t >= 256 || *reinterpret_cast<int*>(types + t * kCarTypeStride + kCarTypeUsage) != 2) continue;
         byType[*reinterpret_cast<int*>(slot + 0x908)].push_back(slot);
         ++traffic;
     }
@@ -4407,10 +4407,10 @@ void AssignCopSlots(BYTE* streamer, int ctx) {
         BYTE* h = streamer + 0x900;
         int g = 0;
         char models[256] = "";
-        for (BYTE* e = *reinterpret_cast<BYTE**>(h); e && e != h && g < 64; e = *reinterpret_cast<BYTE**>(e), ++g) {
+        for (BYTE* e = *reinterpret_cast<BYTE**>(h); e && e != h && g < 255; e = *reinterpret_cast<BYTE**>(e), ++g) {
             auto it = byType.find(*reinterpret_cast<int*>(e + 0x10));
             *reinterpret_cast<int*>(e + 0x910) = it == byType.end() ? 0 : int(it->second.size());
-            wsprintfA(models + lstrlenA(models), " %d", *reinterpret_cast<int*>(e + 0x10));
+            if (lstrlenA(models) < 240) wsprintfA(models + lstrlenA(models), " %d", *reinterpret_cast<int*>(e + 0x10));
         }
         Log("traffic: streamer 0x%08X lists models%s", DWORD(streamer), models);
         BYTE* cop = types + g_copTypeIndex * kCarTypeStride;   // U2's runtime re-ride (0x420030) never gives it to traffic
@@ -4444,7 +4444,7 @@ void AssignCopSlots(BYTE* streamer, int ctx) {
         for (BYTE* slot : kv.second) *reinterpret_cast<int*>(slot + 0x908) = kv.first;
     BYTE* head = streamer + 0x900;
     int guard = 0;
-    for (BYTE* e = *reinterpret_cast<BYTE**>(head); e && e != head && guard < 64; e = *reinterpret_cast<BYTE**>(e), ++guard) {
+    for (BYTE* e = *reinterpret_cast<BYTE**>(head); e && e != head && guard < 255; e = *reinterpret_cast<BYTE**>(e), ++guard) {
         auto it = byType.find(*reinterpret_cast<int*>(e + 0x10));
         *reinterpret_cast<int*>(e + 0x910) = it == byType.end() ? 0 : int(it->second.size());
     }
@@ -6024,7 +6024,7 @@ void PlayerCarWords(nativespeech::World& w) {
             const char* a = strstr(GetCommandLineA(), "-dbcartype ");
             if (a && bgtest::On()) sscanf_s(a + 11, "%31s", forced, unsigned(sizeof(forced)));
         }
-        if (types && type >= 0 && type < 46) {   // U2's own 46 types (carpool adds the cop types after them)
+        if (types && type >= 0 && type < carpool::BaseTypeCount()) {   // the game's own types (carpool adds the cop types after them)
             const BYTE* info = types + type * kCarTypeStride;
             const char* name = forced[0] ? forced : reinterpret_cast<const char*>(info);
             for (const auto& t : mwcarspeech::kCarTypes)
@@ -6045,7 +6045,7 @@ void PlayerCarWords(nativespeech::World& w) {
             memcpy(logged, now, sizeof(now));
             const DWORD* paint = reinterpret_cast<const DWORD* const*>(ride + 0x590)[63];
             Log("P9 car words: type %d %s%s%s, VerbalType 0x%X (ok %d), paint part 0x%08X -> colour 0x%X, custom 0x%X, %s", type,
-                types && type >= 0 && type < 46 ? reinterpret_cast<const char*>(types + type * kCarTypeStride) : "?",
+                types && type >= 0 && type < carpool::BaseTypeCount() ? reinterpret_cast<const char*>(types + type * kCarTypeStride) : "?",
                 forced[0] ? " -> words of -dbcartype " : "", forced, w.carType,
                 int(w.carTypeOK), paint ? paint[0] : 0u, w.carColour, w.carCustom, w.kph ? "km/h" : "mph");
         }
@@ -9500,8 +9500,9 @@ void DebugTransitions() {
     }
 }
 bool DebugGuard(const char* action) {
-    if (!g_test.active) { DebugResult(action, "UNAVAILABLE: DEBUG MENU NOT READY YET (WAIT FOR FREE ROAM, NEEDS DebugMenu = 1)"); return false; }
+    // B123 (GitHub issue 7): the career copy's own state first; "not ready yet" hid that it would never be ready
     if (!testsession::Ready()) { DebugResult(action, testsession::Reason()); return false; }
+    if (!g_test.active) { DebugResult(action, "UNAVAILABLE: DEBUG MENU NOT READY YET (WAIT FOR FREE ROAM)"); return false; }
     if (!DebugWorldReady()) { DebugResult(action, "UNAVAILABLE: WAIT FOR WORLD STREAMING/NATIVE SCENE/CAMERA/RESULTS/PAUSE"); return false; }
     return true;
 }

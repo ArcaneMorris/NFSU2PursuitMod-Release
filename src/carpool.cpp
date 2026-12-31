@@ -49,13 +49,15 @@ bool g_dryRun = false;   // first pass: only check that every site holds what U2
 // U2 has exactly 46 car types (GlobalB chunk 0x34600, CarTypeInfo* at 0x8A1CCC, 0x890 bytes each), all in use, and its
 // streaming traffic manager (0x81E810) holds exactly 15 per-model records, one per traffic type. Each MW cop car that
 // has been converted (CARS\<NAME>, built by tools/convert_cop.py on 4DR_SEDAN02's layout) gets a type after U2's 46:
-// a copy of 4DR_SEDAN02's entry under its own name, in a larger table with room for kMaxTypes - 46 cop cars. The
-// manager moves to a buffer with a record for every traffic type plus every cop type (one per type with usage 2,
-// 0x41AAF0, no bounds check).
+// a copy of 4DR_SEDAN02's entry under its own name, in a larger table. The manager moves to a buffer with room for a
+// record per type (0x41AAF0 fills one per type with usage 2, no bounds check).
+// B122 (GitHub issue 6): NFSU2Unlimiter adds car types too. It loads after this mod, counts the types when GlobalB's
+// chunk is loaded (loader table 0x7FA898), and replaces the traffic manager, the car texture lists and the skin release.
+// AfterAsis runs when every ASI is loaded and builds on what is there then.
 constexpr DWORD kTypeTable = 0x8A1CCC;
-constexpr int kTypeStride = 0x890, kTypes = 46, kMaxTypes = 64, kMaxCopTypes = kMaxTypes - kTypes;
+constexpr int kTypeStride = 0x890, kTypes = 46, kMaxCopTypes = 18;
 constexpr DWORD kManager = 0x81E810;                  // StreamingTrafficCarManager
-constexpr int kRecordsAt = 0x910, kRecordSize = 0x920, kRecords = 15, kNewRecords = kRecords + kMaxCopTypes;
+constexpr int kRecordsAt = 0x910, kRecordSize = 0x920, kRecords = 15, kNewRecords = 255;   // (one per car type at most)
 constexpr DWORD kManagerCtor = 0x41AA60, kRecordCtor = 0x412700;
 constexpr const char* kCopTemplate = "4DR_SEDAN02";
 // every "mov ecx, 0x81E810" but the manager's own static constructor (0x77A991) and destructor (0x7819A1)
@@ -67,7 +69,9 @@ const DWORD kTypeCountLimits[] = {0x610150, 0x61C671, 0x6372B4};
 
 BYTE* g_manager = nullptr;
 BYTE* g_types = nullptr;
-int g_copTypes = 0;                                   // cop car types added, indices kTypes .. kTypes + g_copTypes - 1
+int g_baseTypes = kTypes;                             // the game's own car types (46; more with NFSU2Unlimiter)
+int g_copTypes = 0;                                   // cop car types added, indices g_baseTypes .. + g_copTypes - 1
+bool g_typesFailed = false;                           // B122: no cop types possible: the mod is off, nothing is added
 
 DWORD NameHash(const char* s);
 
@@ -212,6 +216,33 @@ bool PatchDword(DWORD at, DWORD expect, DWORD with);
 bool PatchByte(DWORD at, BYTE expect, BYTE with);
 
 // The manager's records are filled when the world first loads (0x41AAF0), so it moves at startup, empty.
+// B122: another mod that already moved it (NFSU2Unlimiter: room for 255 records, 15 of them constructed) keeps its own.
+bool AdoptTrafficManager() {
+    const DWORD live = *reinterpret_cast<const DWORD*>(kManagerRefs[0]);
+    for (DWORD at : kManagerRefs)
+        if (*reinterpret_cast<const DWORD*>(at) != live) { Log("cartypes: traffic manager references disagree at 0x%06X", at); return false; }
+    BYTE* m = reinterpret_cast<BYTE*>(live);
+    // room: writable memory of one module or block (a DLL's untouched data pages are write-copy, so in several regions)
+    const DWORD need = kRecordsAt + kNewRecords * kRecordSize;
+    constexpr DWORD kWritable = PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+    void* owner = nullptr;
+    DWORD end = live;
+    MEMORY_BASIC_INFORMATION mem{};
+    while (end < live + need && VirtualQuery(reinterpret_cast<void*>(end), &mem, sizeof(mem)) && mem.State == MEM_COMMIT &&
+           (mem.Protect & kWritable) && !(mem.Protect & PAGE_GUARD) && (!owner || mem.AllocationBase == owner)) {
+        owner = mem.AllocationBase;
+        end = DWORD(mem.BaseAddress) + DWORD(mem.RegionSize);
+    }
+    if (end < live + need) {
+        Log("cartypes: another mod's traffic manager at 0x%08X has no room for %d models", live, kNewRecords);
+        return false;
+    }
+    for (int i = kRecords; i < kNewRecords; ++i)   // still empty: U2 lists its models later (0x41AAF0)
+        reinterpret_cast<void*(__thiscall*)(void*)>(kRecordCtor)(m + kRecordsAt + i * kRecordSize);
+    g_manager = m;
+    Log("cartypes: using the traffic model manager another mod moved to 0x%08X", live);
+    return true;
+}
 bool MoveTrafficManager() {
     g_manager = static_cast<BYTE*>(VirtualAlloc(nullptr, kRecordsAt + kNewRecords * kRecordSize, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
     if (!g_manager) return false;
@@ -256,29 +287,40 @@ bool PatchByte(DWORD at, BYTE expect, BYTE with) { return PatchBytes(at, &expect
 // append MW's TREAD/TIRE_BACK via native unique/bounded append 0x610530.
 // Its callers retain U2's normal stream reference counting and release paths.
 // B28/NF1: also MW's WINDOW_DAMAGE0, which no solid names: copdamage.cpp swaps it in for damaged glass (ManageGlassDamage).
-void __cdecl CopTextureUsage(DWORD* usage, int* ride, void* frontend, int flags) {
-    reinterpret_cast<void(__cdecl*)(DWORD*, int*, void*, int)>(0x631E20)(usage, ride, frontend, flags);
-    if (!ride || *ride < kTypes || *ride >= kMaxTypes) return;
+// B122: the three calls may go to another mod's builder (NFSU2Unlimiter: same struct, 109 permanent textures instead of
+// 69), which AfterAsis leaves in g_usageBuilder; the room is read from the unload's temporary-layer offset (0x63A071:
+// +0x31C + 4 x room).
+DWORD g_usageBuilder = 0x631E20, g_skinRelease = 0x639F20, g_skinCreate = 0x6335D0;
+bool IsCop(int type) { return type >= g_baseTypes && type < g_baseTypes + g_copTypes; }
+int TempCountAt() { return *reinterpret_cast<const int*>(0x63A071); }
+int TempLayersAt() { return *reinterpret_cast<const int*>(0x63A07B); }
+int PermRoom() {
+    const int room = (TempCountAt() - 0x31C) / 4;
+    return room >= 0x45 && room < 0x8A ? room : 0x45;
+}
+void AddCopTextures(DWORD* usage, int* ride) {
+    const int kRoom = PermRoom();
+    if (!ride || !IsCop(*ride)) return;
     const BYTE* types = *reinterpret_cast<BYTE**>(kTypeTable);
     const char* name = reinterpret_cast<const char*>(types + *ride * kTypeStride);
     if (strncmp(name, "COP", 3)) return;
     int count = int(usage[0x8A]);
-    if (count < 0 || count > 0x45) return;
+    if (count < 0 || count > kRoom) return;
     const int before = count;
     // + MW's DRIVER_COP (B93 driver, 2026-11-25): the DRIVER_A solid keeps MW's texture, added to CARS\TEXTURES.BIN
     for (DWORD hash : {0x03C906EFu, 0xE38806E3u, 0x0A155545u, 0xBF19330Cu}) {
-        if (count == 0x45) { Log("B43 requests: %s texture list full", name); break; }
-        count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, hash);
+        if (count == kRoom) { Log("B43 requests: %s texture list full", name); break; }
+        count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, kRoom, hash);
     }
     // B110 (2026-12-22): copsuvpatrol drives MW's COPSUV model (pvehicle MODEL), whose solids name COPSUV_BADGING (K-9, shield)
     // and COPSUV_TIRE; U2 requests <type>_BADGING / _TIRE, so both were missing unless a COPSUV was loaded too.
     if (!strcmp(name, "COPSUVPATROL")) {
         for (DWORD hash : {0x80CF5B0Au, 0x54666C52u}) {
-            if (count == 0x45) { Log("B110: %s texture list full", name); break; }
-            count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, hash);
+            if (count == kRoom) { Log("B110: %s texture list full", name); break; }
+            count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, kRoom, hash);
         }
         static bool logged = false;
-        if (!logged) { logged = true; Log("B110: %s requests COPSUV_BADGING / COPSUV_TIRE (list %d of 69)", name, count); }
+        if (!logged) { logged = true; Log("B110: %s requests COPSUV_BADGING / COPSUV_TIRE (list %d of %d)", name, count, kRoom); }
     }
     // B101: MW's lamp replacement names (nfsmw World/CarInfo.cpp ~1783: base "<model>_KIT00_HEADLIGHT" / "_KIT00_BRAKELIGHT",
     // ReplaceHeadlightHash = _OFF / _ON / _DAMAGE0, glass _GLASS_OFF / _GLASS_ON / _GLASS_DAMAGE0, same for the brake
@@ -301,14 +343,24 @@ void __cdecl CopTextureUsage(DWORD* usage, int* ride, void* frontend, int flags)
         }
         for (int i : {0, 1, 3, 4}) {
             for (DWORD h : {usage[0xAC + i], usage[0xB2 + i]}) {
-                if (count == 0x45) { Log("B101: %s texture list full", name); break; }
-                count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, 0x45, h);
+                if (count == kRoom) { Log("B101: %s texture list full", name); break; }
+                count += reinterpret_cast<int(__cdecl*)(DWORD*, int, int, DWORD)>(0x610530)(usage, count, kRoom, h);
             }
         }
     }
     usage[0x8A] = DWORD(count);
     if (strstr(GetCommandLineA(), "-wheelaudit"))
         Log("B43 requests: %s %d -> %d (MW TREAD/TIRE_BACK, B28 WINDOW_DAMAGE0, B93 DRIVER_COP)", name, before, count);
+}
+void __cdecl CopTextureUsage(DWORD* usage, int* ride, void* frontend, int flags) {
+    reinterpret_cast<void(__cdecl*)(DWORD*, int*, void*, int)>(g_usageBuilder)(usage, ride, frontend, flags);
+    AddCopTextures(usage, ride);
+}
+// B122: NFSU2Unlimiter replaces the whole LoadedSkin constructor (call 0x6378AE) and builds the list (+8) inside it
+void* __fastcall SkinCreateHook(BYTE* skin, void*, int* ride, int frontend, int player) {
+    void* r = reinterpret_cast<void*(__thiscall*)(void*, int*, int, int)>(g_skinCreate)(skin, ride, frontend, player);
+    AddCopTextures(reinterpret_cast<DWORD*>(skin + 8), ride);
+    return r;
 }
 
 // B55 diagnostic (playtest 12: SkinLayer 221 -> 102 when COPGTO unloaded, no purge release in that window): every
@@ -337,9 +389,9 @@ int AuditLayers(const char* when, const unsigned char* skip) {
             const BYTE* model = *reinterpret_cast<const BYTE* const*>(r + 0x95C);
             if (!model || model == skip || model[0x308] != 2) continue;
             for (int part = 0; part < 2; ++part) {
-                const int count = *reinterpret_cast<const int*>(model + (part ? 0x430 : 0x318));
-                const BYTE* const* layers = reinterpret_cast<const BYTE* const*>(model + (part ? 0x434 : 0x31C));
-                for (int i = 0; i < count && i < 0x45; ++i) {
+                const int count = *reinterpret_cast<const int*>(model + (part ? TempCountAt() : 0x318));
+                const BYTE* const* layers = reinterpret_cast<const BYTE* const*>(model + (part ? TempLayersAt() : 0x31C));
+                for (int i = 0; i < count && i < (part ? 0x45 : PermRoom()); ++i) {
                     if (!layers[i]) continue;
                     int k = 0;
                     while (k < n && refs[k].layer != layers[i]) ++k;
@@ -353,7 +405,8 @@ int AuditLayers(const char* when, const unsigned char* skip) {
     char line[400];
     line[0] = 0;
     for (int k = 0; k < n; ++k) {
-        const short users = *reinterpret_cast<const short*>(refs[k].layer + 0xC);
+        short users = 0;
+        __try { users = *reinterpret_cast<const short*>(refs[k].layer + 0xC); } __except (EXCEPTION_EXECUTE_HANDLER) { continue; }
         if (users >= refs[k].refs) continue;
         ++shortLayers;
         missing += refs[k].refs - users;
@@ -375,7 +428,7 @@ int __fastcall UnloadReleaseSkins(void* loader, void*, BYTE* model) {
     const int count = *reinterpret_cast<int*>(model + 0x318);
     wsprintfA(when, "before unload %s", nm);
     AuditLayers(when, nullptr);
-    const int r = reinterpret_cast<int(__thiscall*)(void*, BYTE*)>(0x639F20)(loader, model);
+    const int r = reinterpret_cast<int(__thiscall*)(void*, BYTE*)>(g_skinRelease)(loader, model);
     wsprintfA(when, "after unload %s", nm);
     const int after = AuditLayers(when, model);
     Log("B55 unload: %s model %p released %d skin layers (freed textures %d), %d layers short after", nm, model, count, r, after);
@@ -397,11 +450,12 @@ int __fastcall PurgeReleaseSkins(void* loader, void*, BYTE* model) {
     const int count = *reinterpret_cast<int*>(model + 0x318);
     BYTE** layers = reinterpret_cast<BYTE**>(model + 0x31C);
     bool frees = false;
-    for (int i = 0; i < count && i < 0x45 && !frees; ++i) {
+    const int room = PermRoom();
+    for (int i = 0; i < count && i < room && !frees; ++i) {
         BYTE* layer = layers[i];
         if (!layer || layer[0xE] != 2) continue;
         int mine = 0;
-        for (int j = 0; j < count && j < 0x45; ++j) mine += layers[j] == layer;
+        for (int j = 0; j < count && j < room; ++j) mine += layers[j] == layer;
         frees = *reinterpret_cast<short*>(layer + 0xC) <= mine;
     }
     static int kept = 0, released = 0;
@@ -413,7 +467,7 @@ int __fastcall PurgeReleaseSkins(void* loader, void*, BYTE* model) {
     ++released;
     char nm[20];
     Log("B55 purge: model %p (%s) releases its %d skin layers", model, ModelPackName(model, nm), count);
-    const int r = reinterpret_cast<int(__thiscall*)(void*, BYTE*)>(0x639F20)(loader, model);
+    const int r = reinterpret_cast<int(__thiscall*)(void*, BYTE*)>(g_skinRelease)(loader, model);
     AuditLayers("after purge", model);
     return r;
 }
@@ -697,18 +751,6 @@ bool PatchLimits() {
     ok &= PatchDword(0x5ED69F, kOldSlots, DWORD(g_slots));
     ok &= PatchByte(0x601640, 0x16, kSlots);              // add-slot: count < 22
     ok &= PatchByte(0x61C744, 0x16, kSlots);              // CarLoadedRideInfoSlotPool
-    for (DWORD at : {0x633608u, 0x636855u, 0x638472u}) {
-        const BYTE call = 0xE8;
-        ok &= PatchBytes(at, &call, &call, 1);
-        ok &= PatchDword(at + 1, 0x631E20u - (at + 5), DWORD(&CopTextureUsage) - (at + 5));
-    }
-    ok &= PatchDword(0x63A21F, 0x639F20u - 0x63A223u, DWORD(&PurgeReleaseSkins) - 0x63A223u);   // B55 purge release
-    ok &= PatchDword(0x639FC4, 0x639F20u - 0x639FC8u, DWORD(&UnloadReleaseSkins) - 0x639FC8u);  // B55 unload audit
-    // B55 / P7: car-model memory (pool 4). Track load 0x57A580 grows it to table 0x7FA9D4[mode] KB (0x610750; boot 0x7FA9D8
-    // = 9000 via 0x610720); the purge 0x63A1B0 runs when 0x63A280 finds pool 4 short. MW sizes the same pool at 50000 KB
-    // (0x8F7EF0, 0x666EC1 -> 0x75C550). U2 adaptation: only entry 0 (the city, where pursuits run) gets MW's size; the
-    // grown part comes from the malloc-backed main pool.
-    ok &= PatchDword(0x7FA9D4, 11000, 50000);
     // the six 22-entry arrays and every instruction that addresses them
     static const struct { DWORD base; DWORD refs[7]; } kArrays[6] = {
         {0x89CCF8, {0x5F0DD0, 0x5F4548}},
@@ -728,8 +770,67 @@ bool PatchLimits() {
     Log("carpool: car limit raised to %d slots (car table at 0x%08X)", kSlots, DWORD(g_arrays));
     g_isectOk = EnlargeIntersections();
     if (g_isectOk) Log("carpool: traffic intersections hold %d cars", kIsectCars);
-    MoveTrafficManager();
     return ok;
+}
+
+namespace {
+bool HookCall(DWORD site, void* fn, DWORD* previous) {
+    if (*reinterpret_cast<const BYTE*>(site) != 0xE8) { Log("carpool: no call at 0x%06X", site); return false; }
+    *previous = site + 5 + *reinterpret_cast<const DWORD*>(site + 1);
+    PatchDwordNow(site + 1, DWORD(fn) - (site + 5));
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(site), 5);
+    return true;
+}
+constexpr DWORD kCarInfoLoader = 0x7FA898, kU2CarInfoLoader = 0x636BE0;   // loader table entry of GlobalB's car data
+DWORD g_nextCarInfoLoader = 0;                                           // set: the types go in through the loader
+int __cdecl CarInfoLoaderHook(DWORD* chunk);
+
+void TypesFail(const char* why) {
+    if (g_typesFailed) return;
+    g_typesFailed = true;
+    g_copTypes = 0;
+    g_cfg.enabled = false;
+    Log("cartypes: NO POLICE CARS POSSIBLE: %s. Pursuits are switched off so the game can run", why);
+}
+}  // namespace
+
+// B122: everything another ASI may have replaced is hooked here, on top of what is there when all of them are loaded
+// (U2's entry point calling its main function), whatever the load order.
+void AfterAsis() {
+    static bool done = false;
+    if (done || !g_slots) return;
+    done = true;
+    DWORD builders[3] = {};
+    const DWORD sites[3] = {0x633608, 0x636855, 0x638472};
+    bool ok = true;
+    for (int i = 0; i < 3; ++i) ok &= HookCall(sites[i], reinterpret_cast<void*>(&CopTextureUsage), &builders[i]);
+    ok = ok && builders[0] == builders[1] && builders[1] == builders[2];
+    if (builders[1]) g_usageBuilder = builders[1];
+    DWORD purge = 0;
+    ok &= HookCall(0x639FC3, reinterpret_cast<void*>(&UnloadReleaseSkins), &g_skinRelease);   // B55 unload audit
+    ok &= HookCall(0x63A21E, reinterpret_cast<void*>(&PurgeReleaseSkins), &purge);            // B55 purge release
+    DWORD create = 0x6378AE + 5 + *reinterpret_cast<const DWORD*>(0x6378AF);
+    if (create != g_skinCreate) ok &= HookCall(0x6378AE, reinterpret_cast<void*>(&SkinCreateHook), &g_skinCreate);
+    // B55 / P7: car-model memory (pool 4). Track load 0x57A580 grows it to table 0x7FA9D4[mode] KB (0x610750; boot 0x7FA9D8
+    // = 9000 via 0x610720); the purge 0x63A1B0 runs when 0x63A280 finds pool 4 short. MW sizes the same pool at 50000 KB
+    // (0x8F7EF0, 0x666EC1 -> 0x75C550). U2 adaptation: only entry 0 (the city, where pursuits run) gets MW's size; the
+    // grown part comes from the malloc-backed main pool.
+    if (*reinterpret_cast<const int*>(0x7FA9D4) < 50000) PatchDwordNow(0x7FA9D4, 50000);
+    const bool foreign = g_usageBuilder != 0x631E20 || g_skinRelease != 0x639F20 || g_skinCreate != 0x6335D0;
+    if (foreign) Log("carpool: another mod's car textures kept (list 0x%08X, release 0x%08X, skin 0x%08X, room %d)", g_usageBuilder,
+                     g_skinRelease, g_skinCreate, PermRoom());
+    if (!ok) { TypesFail("the car texture code is not U2 v1.2's nor one this mod knows"); return; }
+    const bool managerMoved = *reinterpret_cast<const DWORD*>(kManagerRefs[0]) != kManager;
+    if (!(managerMoved ? AdoptTrafficManager() : MoveTrafficManager())) { TypesFail("the traffic model manager could not be extended"); return; }
+    // Another mod counts the car types when GlobalB's chunk loads: the cop types must be in the chunk it sees.
+    // (-cartypeloader: hidden test of this way in without such a mod)
+    const DWORD loader = *reinterpret_cast<const DWORD*>(kCarInfoLoader);
+    if (loader != kU2CarInfoLoader || (strstr(GetCommandLineA(), "-bgtest") && strstr(GetCommandLineA(), "-cartypeloader"))) {
+        g_nextCarInfoLoader = loader;
+        PatchDwordNow(kCarInfoLoader, DWORD(&CarInfoLoaderHook));
+        Log("cartypes: car data loader 0x%08X wrapped (%s): cop cars go in as the car types load", loader,
+            GetModuleHandleA("NFSU2Unlimiter.asi") ? "NFSU2Unlimiter" : loader == kU2CarInfoLoader ? "test" : "another mod");
+    }
 }
 
 void AddCopType();
@@ -853,7 +954,7 @@ void FillCopType(BYTE* t, const char* name, int index, const BYTE* templ, const 
     static const struct { int from, to; } kHandling[] = {
         {0x1E0, 0x224}, {0x230, 0x270}, {0x280, 0x2C0}, {0x2C0, 0x340}, {0x3A0, 0x3A4}};
     const char* physicsFrom = kCopTemplate;
-    for (int i = 0; i < kTypes; ++i) {
+    for (int i = 0; i < g_baseTypes; ++i) {
         const BYTE* r = old + i * kTypeStride;
         if (!g_cfg.copPhysics[0] || _stricmp(reinterpret_cast<const char*>(r), g_cfg.copPhysics)) continue;
         for (auto& h : kHandling) memcpy(t + h.from, r + h.from, h.to - h.from);
@@ -977,21 +1078,16 @@ void FillCopType(BYTE* t, const char* name, int index, const BYTE* templ, const 
         mw->tireGrip[0], mw->tireGrip[2], f[1] * 0.9f, f[9] * 0.9f, f[0], f[2] * 0.9f, f[3] * 0.9f, f[4], f[5], physicsFrom);
 }
 
-// Once GlobalB has loaded the 46 types, the cop cars are added after them, in a table of our own, and U2's loops over
-// the table are extended to them. Done before the world first loads, while U2 only reads the table. The cars: the
-// configured CopModel first, then every car of MW's heat rosters (mw_tables.h) and mw_copcars.h whose converted
-// geometry is installed.
-void AddCopType() {
-    static bool done = false;
-    if (done || !g_manager) return;
-    BYTE* old = *reinterpret_cast<BYTE**>(kTypeTable);
-    if (!old) return;
-    done = true;
-    int from = -1;
-    for (int i = 0; i < kTypes; ++i)
-        if (!_stricmp(reinterpret_cast<const char*>(old + i * kTypeStride), kCopTemplate)) from = i;
-    if (from < 0) { Log("cartypes: template %s missing; no cop car types", kCopTemplate); return; }
-    char names[kMaxCopTypes][16], seen[32][16];
+// The cop cars to add after the game's `base` types: the configured CopModel first, then every car of MW's heat rosters
+// (mw_tables.h) and mw_copcars.h whose converted geometry is installed. from = the template's type, -1 if missing.
+int CollectCopTypes(const BYTE* old, int base, char names[kMaxCopTypes][16], int* from) {
+    *from = -1;
+    for (int i = 0; i < base; ++i)
+        if (!_stricmp(reinterpret_cast<const char*>(old + i * kTypeStride), kCopTemplate)) *from = i;
+    if (*from < 0) return 0;
+    // U2's loops compare the type index with a signed byte (0x610150: cmp eax, imm8; jl)
+    const int room = std::min(kMaxCopTypes, 127 - base);
+    char seen[32][16];
     int n = 0, numSeen = 0;
     auto consider = [&](const char* vehicle) {
         char name[16], path[64];
@@ -1000,48 +1096,123 @@ void AddCopType() {
         CharUpperA(name);
         for (int i = 0; i < numSeen; ++i) if (!lstrcmpA(seen[i], name)) return;
         if (numSeen < 32) lstrcpyA(seen[numSeen++], name);
-        for (int i = 0; i < kTypes; ++i)
+        for (int i = 0; i < base; ++i)
             if (!_stricmp(reinterpret_cast<const char*>(old + i * kTypeStride), name)) {
-                Log("cartypes: %s is one of U2's own car types; nothing to add", name);
+                Log("cartypes: %s is one of the game's own car types; nothing to add", name);
                 return;
             }
         wsprintfA(path, "CARS\\%s\\GEOMETRY.BIN", name);
         if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { Log("cartypes: %s not converted (no %s)", name, path); return; }
-        if (n == kMaxCopTypes) { Log("cartypes: no room for %s (%d cop types)", name, kMaxCopTypes); return; }
+        if (n >= room) { Log("cartypes: no room for %s (%d car types + %d cop types)", name, base, n); return; }
         lstrcpyA(names[n++], name);
     };
     consider(g_cfg.copModel);
     for (const auto& h : mw::kHeat)
         for (int i = 0; i < h.numCopTypes; ++i) consider(h.cops[i].vehicle);
     for (const auto& c : mwcars::kCopCars) consider(c.name);   // + MW's Rhino SUVs (copsuv, copsuvl), not in the rosters
-    if (!n) return;
-    bool ok = true;
-    for (int pass = 0; pass < 2 && ok; ++pass) {
-        g_dryRun = pass == 0;
-        for (DWORD at : kTypeBytesLimits) ok &= PatchDword(at, kTypes * kTypeStride, (kTypes + n) * kTypeStride);
-        for (DWORD at : kTypeCountLimits) ok &= PatchByte(at, kTypes, BYTE(kTypes + n));
-        if (pass == 0 && ok) {
-            // B99 (live51 / live54 crash in the crib's Car List): U2's Car List builder 0x4E0160 sets an item's +0x918 to
-            // [0x8A1CCC] + type x 0x890 and its scroll handler 0x4B04C0 reads +0x844 of it (0x4B0601); one item had type -1,
-            // i.e. the entry before the table (both crash pointers = base - 0x890). In GlobalB that reads the bytes before
-            // U2's table; before a fresh VirtualAlloc it is an unmapped page. So the table keeps one leading entry holding
-            // the same 0x890 bytes that precede U2's table, and index -1 reads what it reads in the unmodded game.
-            BYTE* block = static_cast<BYTE*>(VirtualAlloc(nullptr, (kMaxTypes + 1) * kTypeStride, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-            ok = block != nullptr;
-            if (!ok) break;
-            g_types = block + kTypeStride;
-            __try { memcpy(block, old - kTypeStride, kTypeStride); }
-            __except (EXCEPTION_EXECUTE_HANDLER) { Log("cartypes: bytes before U2's table unreadable; leading entry left zero"); }
-            memcpy(g_types, old, kTypes * kTypeStride);
-            for (int k = 0; k < n; ++k)
-                FillCopType(g_types + (kTypes + k) * kTypeStride, names[k], kTypes + k, old + from * kTypeStride, old);
+    return n;
+}
+
+// A table of our own: the game's types, then the cop cars.
+// B99 (live51 / live54 crash in the crib's Car List): U2's Car List builder 0x4E0160 sets an item's +0x918 to
+// [0x8A1CCC] + type x 0x890 and its scroll handler 0x4B04C0 reads +0x844 of it (0x4B0601); one item had type -1,
+// i.e. the entry before the table (both crash pointers = base - 0x890). In GlobalB that reads the bytes before
+// U2's table; before a fresh VirtualAlloc it is an unmapped page. So the table keeps one leading entry holding
+// the same 0x890 bytes that precede U2's table, and index -1 reads what it reads in the unmodded game.
+bool BuildTypeTable(const BYTE* old, int base, const char names[kMaxCopTypes][16], int n, int from) {
+    BYTE* block = static_cast<BYTE*>(VirtualAlloc(nullptr, (base + n + 2) * kTypeStride, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (!block) return false;
+    __try { memcpy(block, old - kTypeStride, kTypeStride); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { Log("cartypes: bytes before U2's table unreadable; leading entry left zero"); }
+    g_baseTypes = base;
+    g_types = block + kTypeStride;
+    memcpy(g_types, old, base * kTypeStride);
+    for (int k = 0; k < n; ++k) FillCopType(g_types + (base + k) * kTypeStride, names[k], base + k, old + from * kTypeStride, old);
+    return true;
+}
+
+// The loops over the types end after the cop cars: U2's own limits are raised, limits another mod already set to the
+// whole table stay; anything else is a mod that counts differently.
+bool RaiseTypeLimits(int total) {
+    for (int pass = 0; pass < 2; ++pass) {
+        for (DWORD at : kTypeBytesLimits) {
+            const int live = *reinterpret_cast<const int*>(at);
+            if (live == total * kTypeStride) continue;
+            if (live != kTypes * kTypeStride) { Log("cartypes: car type limit at 0x%06X is 0x%X", at, live); return false; }
+            if (pass) PatchDwordNow(at, total * kTypeStride);
+        }
+        for (DWORD at : kTypeCountLimits) {
+            const int live = *reinterpret_cast<const BYTE*>(at);
+            if (live == total) continue;
+            if (live != kTypes) { Log("cartypes: car type limit at 0x%06X is %d", at, live); return false; }
+            const BYTE with = BYTE(total);
+            if (pass) PatchBytesNow(at, &with, 1);
         }
     }
-    g_dryRun = false;
-    if (!ok) { Log("cartypes: car type loops differ from U2 v1.2; no cop car types added"); return; }
-    *reinterpret_cast<BYTE**>(kTypeTable) = g_types;   // the GlobalB copy stays in place for anything holding it
+    FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    return true;
+}
+
+// B122: GlobalB's car type chunk 0x34600 (types at the next 16-byte boundary after its 8-byte header, 0x636BE0) with the
+// cop types already in it, for the mod that counts them (NFSU2Unlimiter: size / 0x890, one config per type name). The
+// header stands in the last 16 bytes of the leading entry while the loaders run.
+char g_copNames[kMaxCopTypes][16];
+namespace {
+int __cdecl CarInfoLoaderHook(DWORD* chunk) {
+    const auto next = reinterpret_cast<int(__cdecl*)(DWORD*)>(g_nextCarInfoLoader);
+    if (chunk[0] != 0x34600 || g_types || g_typesFailed) return next(chunk);
+    const BYTE* old = reinterpret_cast<const BYTE*>((DWORD(chunk) + 0x17) & ~0xFu);
+    const int base = (int(chunk[1]) - int(old - reinterpret_cast<const BYTE*>(chunk + 2))) / kTypeStride;
+    int from = -1, n = 0;
+    if (base > 0) n = CollectCopTypes(old, base, g_copNames, &from);
+    if (!n || !BuildTypeTable(old, base, g_copNames, n, from)) {
+        char why[96];
+        sprintf_s(why, from < 0 ? "car type %s missing (%d types)" : "no cop car could be added (%s, %d types)", kCopTemplate, base);
+        TypesFail(why);
+        return next(chunk);
+    }
+    BYTE saved[16];
+    DWORD* head = reinterpret_cast<DWORD*>(g_types - 16);
+    memcpy(saved, head, 16);
+    head[0] = 0x34600;
+    head[1] = 8 + (base + n) * kTypeStride;
+    const int r = next(head);
+    memcpy(head, saved, 16);
+    if (*reinterpret_cast<BYTE**>(kTypeTable) != g_types || !RaiseTypeLimits(base + n)) {
+        TypesFail("another mod counts the car types in a way this mod doesn't know");
+        return r;
+    }
     g_copTypes = n;
-    for (int k = 0; k < n; ++k) AddCopParts(names[k], kCopTemplate);
+    Log("cartypes: %d car types loaded, %d cop cars added after them", base, n);
+    return r;
+}
+}  // namespace
+
+// The first frame, once GlobalB has loaded the types and before the world first loads, while U2 only reads the table:
+// the cop cars go in (unless they went in as the chunk loaded, CarInfoLoaderHook) and get their car parts.
+void AddCopType() {
+    static bool done = false;
+    if (done || !g_manager || g_typesFailed) return;
+    BYTE* old = *reinterpret_cast<BYTE**>(kTypeTable);
+    if (!old) return;
+    done = true;
+    if (g_nextCarInfoLoader) {
+        if (!g_copTypes) { TypesFail("the car types were loaded in a way this mod didn't see"); return; }
+    } else {
+        int from = -1;
+        const int n = CollectCopTypes(old, kTypes, g_copNames, &from);
+        if (from < 0) { Log("cartypes: template %s missing; no cop car types", kCopTemplate); return; }
+        if (!n) return;
+        if (!BuildTypeTable(old, kTypes, g_copNames, n, from) || !RaiseTypeLimits(kTypes + n)) {
+            TypesFail("car type loops differ from U2 v1.2");
+            return;
+        }
+        *reinterpret_cast<BYTE**>(kTypeTable) = g_types;   // the GlobalB copy stays in place for anything holding it
+        g_copTypes = n;
+    }
+    const int n = g_copTypes;
+    bool parts = true;
+    for (int k = 0; k < n; ++k) parts &= AddCopParts(g_copNames[k], kCopTemplate);
     // U2 lists its traffic models in the manager once, at boot (0x41AAF0, flag +0x90C), before this runs; nothing is
     // streamed yet, so the list is emptied and the flag cleared, and the next traffic setup lists all of them again.
     if (g_manager[0x90C]) {
@@ -1052,12 +1223,18 @@ void AddCopType() {
         g_manager[0x90C] = 0;
         Log("cartypes: traffic model list cleared, to be listed again with the cop cars");
     }
-    for (int k = 0; k < n; ++k) Log("cartypes: %s added as car type %d (a copy of %s)", names[k], kTypes + k, kCopTemplate);
+    if (!parts) {   // a car without parts can't be drawn: U2's traffic must never pick one
+        for (int k = 0; k < n; ++k) memset(g_types + (g_baseTypes + k) * kTypeStride + 0x854, 0, 10);
+        TypesFail("the cop cars got no car parts");
+        return;
+    }
+    for (int k = 0; k < n; ++k) Log("cartypes: %s added as car type %d (a copy of %s)", g_copNames[k], g_baseTypes + k, kCopTemplate);
 }
 
 bool IsPoliceSlotId(int id) { return g_policeSlots > 0 && id >= g_firstPoliceId && id < g_firstPoliceId + g_policeSlots; }
 int PoliceSlotCount() { return g_policeSlots; }
-bool IsCopType(int typeIndex) { return typeIndex >= kTypes && typeIndex < kTypes + g_copTypes; }
+bool IsCopType(int typeIndex) { return IsCop(typeIndex); }
+int BaseTypeCount() { return g_baseTypes; }
 
 const char* CopTypeName(int type) {
     BYTE* types = *reinterpret_cast<BYTE**>(kTypeTable);
@@ -1066,7 +1243,7 @@ const char* CopTypeName(int type) {
 
 int CopTypeByName(const char* vehicle) {
     BYTE* types = *reinterpret_cast<BYTE**>(kTypeTable);
-    for (int i = kTypes; types && vehicle && i < kTypes + g_copTypes; ++i)
+    for (int i = g_baseTypes; types && vehicle && i < g_baseTypes + g_copTypes; ++i)
         if (!_stricmp(reinterpret_cast<const char*>(types + i * kTypeStride), vehicle)) return i;
     return -1;
 }
@@ -1086,7 +1263,7 @@ BYTE* ModelRecord(int type) {
     if (!g_manager) return nullptr;
     BYTE* head = g_manager + 0x900;
     int guard = 0;
-    for (BYTE* e = *reinterpret_cast<BYTE**>(head); e && e != head && guard < 64; e = *reinterpret_cast<BYTE**>(e), ++guard)
+    for (BYTE* e = *reinterpret_cast<BYTE**>(head); e && e != head && guard < kNewRecords; e = *reinterpret_cast<BYTE**>(e), ++guard)
         if (*reinterpret_cast<int*>(e + 0x10) == type) return e;
     return nullptr;
 }
@@ -1149,7 +1326,7 @@ void WriteRideDump(BYTE* car, int phase, int oldType, int newType) {
     if (!typesDone) {
         typesDone = true;
         DeleteFileA("scripts\\cartypes.bin");
-        AppendFile("scripts\\cartypes.bin", *reinterpret_cast<BYTE**>(kTypeTable), kMaxTypes * kTypeStride);
+        AppendFile("scripts\\cartypes.bin", *reinterpret_cast<BYTE**>(kTypeTable), (g_baseTypes + g_copTypes) * kTypeStride);
     }
     int* h = reinterpret_cast<int*>(buf);
     h[0] = 'PMDR'; h[1] = phase; h[2] = int(DWORD(car)); h[3] = oldType; h[4] = newType;
@@ -1287,7 +1464,7 @@ constexpr int kMwHeavySupportCars = 4;   // MW 0x41F130, strategy 4 HEAVY_ROADBL
 constexpr int kMwLeaderSupportCars = 1;  // NF10: MW 0x41F480, strategy 5 CROSS_FOLLOW (copcross)
 void AddPoliceSlots(int want) {
     alignas(16) static BYTE slot[0x960];
-    BYTE* ride = (g_manager ? g_manager : reinterpret_cast<BYTE*>(kManager)) + 0x10;   // 0x40BDE0
+    BYTE* ride = *reinterpret_cast<BYTE**>(0x4FEA71) + 0x10;   // the manager U2's own loop uses;   // 0x40BDE0
     for (int i = 0; i < want; ++i) {
         reinterpret_cast<void(__thiscall*)(void*, int, int, void*, const char*, int, int)>(kSlotBuild)(
             slot, kFirstPoliceId + i, 3, ride, reinterpret_cast<const char*>(0x783FE5), -1, 0);
@@ -1299,6 +1476,7 @@ void AddPoliceSlots(int want) {
 void __cdecl AddTrafficSlotsHook() {
     reinterpret_cast<void(__cdecl*)()>(g_origAddTraffic)();
     g_policeSlots = 0;
+    if (g_typesFailed) return;   // B122: no cop cars, no police slots
     __try {
         int count = *reinterpret_cast<int*>(kRaceParams + 0x74), lastId = -1, traffic = 0;
         BYTE* slots = *reinterpret_cast<BYTE**>(kRaceParams + 0x70);
@@ -1369,7 +1547,7 @@ void LogLoaderRides() {
             if (g_manager) {
                 BYTE* rh = g_manager + 0x900;
                 int g2 = 0;
-                for (BYTE* r = *reinterpret_cast<BYTE**>(rh); r && r != rh && g2 < 64; r = *reinterpret_cast<BYTE**>(r), ++g2)
+                for (BYTE* r = *reinterpret_cast<BYTE**>(rh); r && r != rh && g2 < kNewRecords; r = *reinterpret_cast<BYTE**>(r), ++g2)
                     if (*reinterpret_cast<DWORD*>(r + 0x8F8) == handle) rec = true;
             }
             if (!rec) ++orphans;

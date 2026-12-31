@@ -10,6 +10,8 @@
 namespace carpool {
 
 bool PatchLimits();        // code patches; call once at startup
+void AfterAsis();          // B122: the hooks on code other mods replace; once every ASI is loaded, before U2 runs
+int BaseTypeCount();       // the game's own car types (46, more with NFSU2Unlimiter); the cop types follow
 bool MoveWorldCars();      // P7: the AI world's car array 25 -> 64 (call after every other hook is in)
 void WorldCarStats(int* now, int* cap, int* peak);
 unsigned long WorldCarsOffset();   // where the AI world ([0x890080]) keeps its car array: +0x1C (U2) or +0x1600 (P7)
@@ -21,7 +23,7 @@ bool IsPoliceSlotId(int id);
 int PoliceSlotCount();     // police slots added for the current world
 int __fastcall TrafficHornHook(unsigned char* self);   // B63: 0x475B30, no traffic horn on cop cars
 unsigned long* TrafficHornOriginal();
-bool IsCopType(int typeIndex);   // one of the MW cop car types added after U2's 46
+bool IsCopType(int typeIndex);   // one of the MW cop car types added after the game's own
 const char* CopTypeName(int type);        // a cop car type's name
 int CopTypeByName(const char* vehicle);   // car type of an MW cop vehicle ("copgto"), -1 if not installed
 bool RequestModel(int type);     // streams a cop car model in (as U2's traffic streamer does); true once requested

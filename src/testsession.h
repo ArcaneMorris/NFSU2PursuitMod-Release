@@ -5,6 +5,7 @@
 namespace testsession {
 // Opt-in via [Debug] DebugMenu = 1 or -debugmenu (legacy alias -pursuittest); runs before U2 initializes its profile filesystem.
 bool Init(char* statsIni, bool iniRequested);
+void AfterAsis();   // B123: once every ASI is loaded: chains a mod that moves the save folder
 void OnFrame();
 bool Requested();
 bool Ready();

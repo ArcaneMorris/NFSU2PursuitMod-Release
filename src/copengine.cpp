@@ -114,10 +114,24 @@ bool AssetsPresent() {
     return true;
 }
 
+// B122: NFSU2Unlimiter's sound tuner replaces the engine tables once the game starts (its own ids and bank car ids), and
+// its other sound fixes put back each AI engine's own table row (call 0x476B9F) and count six loading engines (vtable
+// 0x78A3C8). MW's cop record isn't in those tables, so the police get no engine object there: no engine sound.
+bool TablesAreOurs() {
+    bool ours = *reinterpret_cast<const DWORD*>(0x78A3C8) == 0x463D80 &&
+                0x476B9F + 5 + *reinterpret_cast<const DWORD*>(0x476BA0) == 0x463F60;
+    for (DWORD at : kEngineRefs) ours &= *reinterpret_cast<const DWORD*>(at) == DWORD(g_engines);
+    for (DWORD at : kDecelRefs) ours &= *reinterpret_cast<const DWORD*>(at) == DWORD(g_decels);
+    for (DWORD at : kSweetRefs) ours &= *reinterpret_cast<const DWORD*>(at) == DWORD(g_sweets);
+    static bool logged = false;
+    if (!ours && !logged) { logged = true; Log("copengine: another mod manages the engine sounds; police keep no engine sound"); }
+    return ours;
+}
+
 // After U2 picked the racers' engines: one engine object per police slot, with MW's cop records.
 BYTE* __fastcall SetupHook(BYTE* mgr) {
     BYTE* r = reinterpret_cast<BYTE*(__fastcall*)(BYTE*)>(g_origSetup)(mgr);
-    if (!AssetsPresent()) return r;
+    if (!TablesAreOurs() || !AssetsPresent()) return r;
     __try {
         bool used[3] = {};
         for (BYTE* o = *reinterpret_cast<BYTE**>(mgr + 0x10); o; o = *reinterpret_cast<BYTE**>(o + 4)) {

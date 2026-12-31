@@ -15,6 +15,7 @@ bool g_requested = false, g_installed = false;
 bool g_guardInstalled = false;
 unsigned g_redirects = 0, g_blocked = 0;
 char g_dir[MAX_PATH] = "", g_source[MAX_PATH] = "", g_save[MAX_PATH] = "";
+char g_moved[MAX_PATH] = "";   // B123: the save folder another mod moved out of LocalAppData ("" = not moved)
 const char* g_reason = "SET DebugMenu = 1 IN NFSU2Pursuit.ini AND RESTART FOR AN ISOLATED CAREER COPY";
 char g_recent[128][768] = {};
 unsigned g_line = 0;
@@ -24,7 +25,7 @@ char g_audioHistory[48][256] = {};
 unsigned g_audioLine = 0;
 using FolderFn = HRESULT(WINAPI*)(HWND, int, HANDLE, DWORD, LPSTR);
 using CreateFn = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
-FolderFn g_folder = nullptr;
+FolderFn g_folder = nullptr, g_lateFolder = nullptr;
 CreateFn g_create = nullptr;
 
 bool Path(char* out, const char* parent, const char* child) {
@@ -101,12 +102,22 @@ HRESULT WINAPI Folder(HWND wnd, int csidl, HANDLE token, DWORD flags, LPSTR out)
     Log("DB1 sandbox: redirected U2 LocalAppData request %u to %s", g_redirects, g_dir);
     return S_OK;
 }
+// B123 (GitHub issue 7): installed over another mod's hook of U2's LocalAppData request (WidescreenFix's
+// CustomUserFilesDirectoryInGameDir: a direct call in place of U2's call of the import; or the import, after ours).
+// A function of its own, because that hook may call Folder for the other folders.
+HRESULT WINAPI LateFolder(HWND wnd, int csidl, HANDLE token, DWORD flags, LPSTR out) {
+    if ((csidl & 0xFF) != CSIDL_LOCAL_APPDATA) return g_lateFolder(wnd, csidl, token, flags, out);
+    return Folder(wnd, csidl, token, flags, out);
+}
+bool Under(const char* full, const char* root) {
+    const size_t n = strlen(root);
+    return n && !_strnicmp(full, root, n) && (full[n] == '\\' || full[n] == '/' || !full[n]);
+}
 HANDLE WINAPI Create(LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disposition,
                      DWORD flags, HANDLE templ) {
     char full[MAX_PATH];
     if (path && GetFullPathNameA(path, MAX_PATH, full, nullptr) < MAX_PATH) {
-        const size_t n = strlen(g_source);
-        if (!_strnicmp(full, g_source, n) && (full[n] == '\\' || full[n] == '/' || !full[n])) {
+        if (Under(full, g_source) || Under(full, g_moved)) {
             ++g_blocked;
             Log("DB1 sandbox: BLOCKED production profile access %s access=%08X disposition=%u", full, access, disposition);
             SetLastError(ERROR_ACCESS_DENIED);
@@ -114,6 +125,17 @@ HANDLE WINAPI Create(LPCSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUT
         }
     }
     return g_create(path, access, share, sa, disposition, flags, templ);
+}
+constexpr DWORD kFolderCall = 0x4A9C57;   // U2's only LocalAppData request: call [0x7832DC] (FF 15)
+void* FolderCallTarget() {
+    const BYTE* p = reinterpret_cast<const BYTE*>(kFolderCall);
+    if (p[0] == 0xFF && p[1] == 0x15) return **reinterpret_cast<void** const*>(p + 2);
+    if (p[0] == 0xE8 && p[5] == 0x90) return reinterpret_cast<void*>(kFolderCall + 5 + *reinterpret_cast<const DWORD*>(p + 1));
+    return nullptr;
+}
+bool FolderIsOurs() {
+    void* f = FolderCallTarget();
+    return f == reinterpret_cast<void*>(&Folder) || (g_lateFolder && f == reinterpret_cast<void*>(&LateFolder));
 }
 bool NativeRootMatches() {
     // U2 0x4A9CA2..0x4A9CAF -> 0x6FC01E -> 0x6FCCFE:
@@ -156,6 +178,33 @@ bool Init(char* statsIni, bool iniRequested) {
     Log("DB1 sandbox: process-lifetime career copy=%s stats=%s (never copied back)", g_save, ini);
     return true;
 }
+void AfterAsis() {
+    if (!g_installed) return;
+    void* now = FolderCallTarget();
+    if (now == reinterpret_cast<void*>(&Folder)) return;
+    if (!now) { Log("DB1 sandbox: U2's save folder request changed in an unknown way; debug menu stays locked"); return; }
+    // Where does the other mod keep the saves? That career is the one to copy.
+    char root[MAX_PATH] = "", full[MAX_PATH] = "", from[MAX_PATH] = "", dir[MAX_PATH] = "", save[MAX_PATH] = "";
+    const HRESULT hr = reinterpret_cast<FolderFn>(now)(nullptr, CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE, nullptr, 0, root);
+    const bool elsewhere = SUCCEEDED(hr) && root[0] && GetFullPathNameA(root, MAX_PATH, full, nullptr) < MAX_PATH && _stricmp(full, g_dir);
+    if (elsewhere) {
+        if (!Path(from, full, "NFS Underground 2") || !Path(dir, g_dir, "moved") || !CreateDirectoryA(dir, nullptr) ||
+            !Path(save, dir, "NFS Underground 2") || !CopyTree(from, save) || !Mkdir(save)) {
+            Log("DB1 sandbox: the career in %s could not be copied; debug menu stays locked", full);
+            return;
+        }
+        strcpy_s(g_moved, from); strcpy_s(g_dir, dir); strcpy_s(g_save, save);
+    }
+    g_lateFolder = reinterpret_cast<FolderFn>(now);
+    BYTE call[6] = {0xE8, 0, 0, 0, 0, 0x90};
+    *reinterpret_cast<DWORD*>(call + 1) = DWORD(&LateFolder) - (kFolderCall + 5);
+    DWORD prot;
+    if (!VirtualProtect(reinterpret_cast<void*>(kFolderCall), sizeof(call), PAGE_EXECUTE_READWRITE, &prot)) return;
+    memcpy(reinterpret_cast<void*>(kFolderCall), call, sizeof(call));
+    VirtualProtect(reinterpret_cast<void*>(kFolderCall), sizeof(call), prot, &prot);
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(kFolderCall), sizeof(call));
+    Log("DB1 sandbox: another mod's save folder hook chained; career copied from %s", g_moved[0] ? g_moved : g_source);
+}
 void OnFrame() {
     if (g_installed && !g_guardInstalled)
         g_guardInstalled = Import("CreateFileA", reinterpret_cast<void*>(&Create), reinterpret_cast<void**>(&g_create));
@@ -164,7 +213,7 @@ bool Requested() { return g_requested; }
 bool Ready() {
     // Confirm our executable imports still own the boundary after other ASIs load.
     return g_installed && g_guardInstalled && g_redirects && game::Read<void*>(0x7831D0) == reinterpret_cast<void*>(&Create) &&
-        game::Read<void*>(0x7832DC) == reinterpret_cast<void*>(&Folder) && NativeRootMatches();
+        FolderIsOurs() && NativeRootMatches();
 }
 bool VerifyStorage() {
     if (!Ready()) return false;
@@ -191,7 +240,11 @@ bool VerifyStorage() {
 }
 const char* Reason() {
     if (Ready()) return "CAREER COPY + NATIVE SAVE ROOT + SEPARATE MOD STATS VERIFIED";
-    return g_installed ? "WAITING FOR VERIFIED U2 SANDBOX SAVE ROOT" : g_reason;
+    if (!g_installed) return g_reason;
+    if (g_redirects && !NativeRootMatches()) return "UNAVAILABLE: ANOTHER MOD MOVED THE SAVE FOLDER (WIDESCREENFIX: SET CustomUserFilesDirectoryInGameDir = 0)";
+    if (g_guardInstalled && !g_redirects && game::Read<int>(game::kGameFlowManager) >= 3)
+        return "UNAVAILABLE: ANOTHER MOD CHANGED THE SAVE FOLDER (WIDESCREENFIX: SET CustomUserFilesDirectoryInGameDir = 0)";
+    return "WAITING FOR VERIFIED U2 SANDBOX SAVE ROOT";
 }
 const char* Directory() { return g_dir; }
 void LogReady() {

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include "worldray.h"
+#include "carpool.h"
 #include "game.h"
 #include "pursuit.h"
 #include "bgtest.h"
@@ -54,8 +55,8 @@ void ArmTestCar() {
     if (!a) return;
     char name[32] = {};
     sscanf_s(a + 9, "%31s", name, unsigned(sizeof(name)));
-    BYTE* types = *reinterpret_cast<BYTE**>(0x8A1CCC);   // U2's 46 car types, 0x890 bytes each, name first
-    for (int i = 0; types && i < 46; ++i)
+    BYTE* types = *reinterpret_cast<BYTE**>(0x8A1CCC);   // the game's car types, 0x890 bytes each, name first
+    for (int i = 0; types && i < carpool::BaseTypeCount(); ++i)
         if (!_stricmp(reinterpret_cast<const char*>(types + i * 0x890), name)) g_testCarType = i;
     BYTE* site = reinterpret_cast<BYTE*>(0x540681);
     const LONG expect = LONG(0x528600 - 0x540686);
